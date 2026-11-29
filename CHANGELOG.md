@@ -10,6 +10,9 @@ All notable changes to Foldchiyomi are documented here. For the changes it inher
 - Fixed long strip side padding being counted in zoom bounds ([@WizaHX](https://github.com/WizaHX)) ([#4072](https://github.com/mihonapp/mihon/pull/4072))
 - Fixed WebView crashing for sources that set an Origin header ([@AntsyLich](https://github.com/AntsyLich))
 
+### Changed
+- Update the sources with the most entries first during library updates ([@AntsyLich](https://github.com/AntsyLich))
+
 ### Improved
 - **Pages now load in parallel, and the next chapter preloads while you read**, so page turns stall less on big spreads. On mobile data, loading stays near the page you are reading unless you turn off **Settings → Reader → Load ahead only on Wi-Fi** ([@AntsyLich](https://github.com/AntsyLich))
 
