@@ -92,7 +92,7 @@ class DownloadJob(context: Context, workerParams: WorkerParameters) : CoroutineW
         return Result.success()
     }
 
-    private fun checkNetworkState(state: NetworkState, requireWifi: Boolean): Boolean {
+    private suspend fun checkNetworkState(state: NetworkState, requireWifi: Boolean): Boolean {
         return if (state.isOnline) {
             val noWifi = requireWifi && !state.isWifi
             if (noWifi) {
