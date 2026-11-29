@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -91,6 +92,7 @@ import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.i18n.MR
 import tachiyomi.source.local.isLocal
 import kotlin.math.floor
+import kotlin.time.Duration.Companion.milliseconds
 
 @AssistedInject
 class MangaViewModel(
@@ -510,7 +512,8 @@ class MangaViewModel(
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            downloadManager.progressFlow()
+            // Each progress tick rebuilds the shown chapter items, so cap how often that happens
+            downloadManager.progressFlow().sample(200.milliseconds)
                 .filter { it.manga.id == successState?.manga?.id }
                 .catch { error -> logcat(LogPriority.ERROR, error) }
                 .collect(::updateDownloadState)
