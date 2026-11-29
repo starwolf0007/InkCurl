@@ -17,6 +17,9 @@ All notable changes to Foldchiyomi are documented here. For the changes it inher
 ### Improved
 - **Pages now load in parallel, and the next chapter preloads while you read**, so page turns stall less on big spreads. On mobile data, loading stays near the page you are reading unless you turn off **Settings → Reader → Load ahead only on Wi-Fi** ([@AntsyLich](https://github.com/AntsyLich))
 
+### Added
+- **Download all chapters, read ones too.** The download menu on a series page, and the one in the library's multi-select bar, now has **All chapters, read ones too**. It queues every chapter that is not downloaded yet, so a finished comic can be kept whole for offline reading. Chapters already downloaded or queued are skipped.
+
 ## [v1.8.1] - 2026-10-27
 
 ### Fixed
