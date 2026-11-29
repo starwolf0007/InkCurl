@@ -10,6 +10,7 @@ All notable changes to Foldchiyomi are documented here. For the changes it inher
 - Fixed long strip side padding being counted in zoom bounds ([@WizaHX](https://github.com/WizaHX)) ([#4072](https://github.com/mihonapp/mihon/pull/4072))
 - Fixed WebView crashing for sources that set an Origin header ([@AntsyLich](https://github.com/AntsyLich))
 - **Dragging a page turn works better**: dragging backwards by a corner no longer strands or flickers the lifted corner, and a slow drag now turns the page instead of snapping back — the distance needed no longer depends on the screen size ([@arprge](https://github.com/arprge))
+- **Download queue that never started.** If the queue still held old items, adding chapters (for example with **All chapters**) did not start the downloader, so nothing showed progress and nothing finished. It now starts whenever it is stopped.
 
 ### Changed
 - Update the sources with the most entries first during library updates ([@AntsyLich](https://github.com/AntsyLich))
@@ -19,6 +20,7 @@ All notable changes to Foldchiyomi are documented here. For the changes it inher
 
 ### Added
 - **Download all chapters, read ones too.** The download menu on a series page, and the one in the library's multi-select bar, now has **All chapters, read ones too**. It queues every chapter that is not downloaded yet, so a finished comic can be kept whole for offline reading. Chapters already downloaded or queued are skipped.
+- **Several chapters download at once from one source.** Downloads used to run one chapter at a time per source, so a whole comic took very long. Settings → Downloads has a new **Concurrent chapters per source** slider (default 3, up to 10).
 
 ## [v1.8.1] - 2026-10-27
 
