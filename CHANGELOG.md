@@ -8,6 +8,9 @@ All notable changes to Foldchiyomi are documented here. For the changes it inher
 - **The cover on the cover screen crashed the reader** when the phone took the outer screen back and offered it again, as around the notification shade or an app switch: the new window sometimes came before its display. It is now tried again a moment later instead.
 - Fixed a crash when tapping in the long strip reader as it closed ([@AntsyLich](https://github.com/AntsyLich))
 
+### Improved
+- **Pages now load in parallel, and the next chapter preloads while you read**, so page turns stall less on big spreads. On mobile data, loading stays near the page you are reading unless you turn off **Settings → Reader → Load ahead only on Wi-Fi** ([@AntsyLich](https://github.com/AntsyLich))
+
 ## [v1.8.1] - 2026-10-27
 
 ### Fixed

@@ -22,6 +22,11 @@ class ReaderPreferences(
 
     val pageTransitions: Preference<Boolean> = preferenceStore.getBoolean("pref_enable_transitions_key", true)
 
+    val loadAheadOnlyOverWifi: Preference<Boolean> = preferenceStore.getBoolean(
+        "pref_reader_load_ahead_only_over_wifi",
+        true,
+    )
+
     /** The cover of what you're reading on the phone's cover screen while it lies open. */
     val coverScreenCover: Preference<Boolean> = preferenceStore.getBoolean("pref_cover_screen_cover", false)
 
