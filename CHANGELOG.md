@@ -9,6 +9,7 @@ All notable changes to Foldchiyomi are documented here. For the changes it inher
 - Fixed a crash when tapping in the long strip reader as it closed ([@AntsyLich](https://github.com/AntsyLich))
 - Fixed long strip side padding being counted in zoom bounds ([@WizaHX](https://github.com/WizaHX)) ([#4072](https://github.com/mihonapp/mihon/pull/4072))
 - Fixed WebView crashing for sources that set an Origin header ([@AntsyLich](https://github.com/AntsyLich))
+- **Dragging a page turn works better**: dragging backwards by a corner no longer strands or flickers the lifted corner, and a slow drag now turns the page instead of snapping back — the distance needed no longer depends on the screen size ([@arprge](https://github.com/arprge))
 
 ### Changed
 - Update the sources with the most entries first during library updates ([@AntsyLich](https://github.com/AntsyLich))
