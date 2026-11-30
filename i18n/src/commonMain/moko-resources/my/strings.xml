@@ -39,7 +39,6 @@
     <string name="action_settings">ဆက်တင်များ</string>
     <string name="action_menu">မီနူး</string>
     <string name="action_filter">စစ်ထုတ်မှု</string>
-    <string name="action_set_interval">အချိန်ကြားကို သတ်မှတ်ပါ။</string>
     <string name="action_filter_bookmarked">မှတ်သားထားသည်။</string>
     <string name="action_sort_last_read">နောက်ဆုံး ဖတ်ခဲ့သည်အားဖြင့် စီပါ</string>
     <string name="action_sort_last_manga_update">နောက်ဆုံး အပ်ဒိတ်အားဖြင့် စီပါ</string>
@@ -66,13 +65,11 @@
     <string name="pref_library_summary">စာကြည့်တိုက်အနှစ်ချုပ်</string>
     <string name="pref_tracking_summary">လမ်းညွှန်စက်များအနှစ်ချုပ်</string>
     <string name="theme_dark">အမှောင်</string>
-    <string name="action_filter_empty">စစ်ထုတ်မှု ဖယ်သည်။</string>
     <string name="action_filter_tracked">ခြေရာခံထားသည်။</string>
     <string name="action_filter_unread">မဖတ်ရသေးသော</string>
     <string name="action_filter_interval_custom">စိတ်ကြိုက် အပ်ဒိတ် အကြိမ်ရေ</string>
     <string name="action_sort_alpha">အက္ခရာစဉ်အားဖြင့် စီပါ</string>
     <string name="action_sort_count">စာအုပ်စင်တွင်ရှိသော အရေအတွက်စုစုပေါင်း</string>
-    <string name="action_sort_next_updated">နောက်တစ်ခု အပ်ဒိတ်မည်အားဖြင့် စီပါ</string>
     <string name="action_sort_latest_chapter">နောက်ဆုံး အပိုင်းအားဖြင့် စီပါ</string>
     <string name="action_sort_total">အပိုင်းစုစုပေါင်း</string>
     <string name="action_sort_unread_count">မဖတ်ရသေးသော အရေအတွက်အားဖြင့် စီပါ</string>
@@ -152,11 +149,9 @@
     <string name="action_save">သိမ်းမည်</string>
     <string name="action_reset">ပြန်လည်သတ်မှတ်မည်</string>
     <string name="action_revert_to_default">ပုံမှန်ပြန်အလွဲမပြင်</string>
-    <string name="action_undo">မလုပ်တော့</string>
     <string name="action_close">ပိတ်မည်</string>
     <string name="action_webview_forward">ရှေ့သို့</string>
     <string name="action_webview_refresh">Refresh</string>
-    <string name="action_open_log">မှတ်တမ်းဖွင့်မည်</string>
     <string name="action_show_errors">အသေးစိတ် ကြည့်ရန် နှိပ်ပါ</string>
     <string name="action_restore">ပြန်ထားမည်</string>
     <string name="action_webview_back">နောက်သို့</string>
@@ -169,13 +164,11 @@
     <string name="onboarding_heading">ကြိုဆိုပါတယ်။</string>
     <string name="onboarding_description">လိုအပ်တာတွေကို အရင်ဆုံး လုပ်ဆောင်ပါ။ နောက်မှ ဆက်တင်များကို ပြန်လည်သတ်မှတ်လို့ရပါတယ်။</string>
     <string name="onboarding_action_next">နောက်တစ်ဆင့်</string>
-    <string name="onboarding_action_skip">ကျော်မည်။</string>
     <string name="pref_onboarding_guide">လမ်းညွှန်အကြောင်း</string>
     <string name="onboarding_storage_info">အခန်းဒေါင်းလုဒ်များ၊ ဘက်အပ်များနှင့် အခြားသော ဖိုင်များကို %1$s သိမ်းဆည်းမည့် ဖိုလ်ဒါကို ရွေးချယ်ပါ။\n\nသီးခြားဖိုင်တစ်ခု သတ်မှတ်ရန် အကြံပြုပါသည်။\n\nရွေးချယ်ထားသော ဖိုင် - %2$s</string>
     <string name="onboarding_storage_action_select">ဖိုင် ရွေးချယ်ပါ</string>
     <string name="onboarding_permission_install_apps">အက်ပလီကေးရှင်းများတပ်ဆင်ခွင့်</string>
     <string name="onboarding_permission_install_apps_description">အက်ပလီကေးရှင်းတပ်ဆင်ရန်ခွင့်ပြုပါ</string>
-    <string name="onboarding_storage_selection_required">ဖိုင်တစ်ခုကို ရွေးချယ်ရပါမည်</string>
     <string name="onboarding_permission_notifications">သတိပေးချက်များခွင့်ပြုမည်</string>
     <string name="onboarding_storage_help_info">ဗားရှင်းဟောင်းမှ တင်မြှင့်မှု ပြုလုပ်နေပြီး ရွေးချယ်ရန် သေချာမသိပါက သိုလှောင်မှုလမ်းညွှန်ကို ဖတ်ပါ။</string>
     <string name="onboarding_permission_notifications_description">စာအုပ်စင် အပ်ဒေ့များနှင့် အခြားသော အကြောင်းအရာများအတွက် အကြောင်းကြားမှုများ ရယူပါ။</string>
@@ -258,7 +251,6 @@
     <string name="pref_show_page_number">စာမျက်နှာနံပါတ် ပြပါ။</string>
     <string name="pref_library_update_interval">အလိုအလျောက် အပ်ဒိတ်များ</string>
     <string name="landscape">ရှုခင်း</string>
-    <string name="portrait">ပုံတူ</string>
     <string name="pref_library_columns">အတန်းအလိုက် ပစ္စည်းများ</string>
     <string name="pref_category_display">ဖုန်းမျက်နှာပြင်</string>
     <string name="pref_category_library_update">ကမ္ဘာလုံးဆိုင်ရာ အပ်ဒိတ်</string>
