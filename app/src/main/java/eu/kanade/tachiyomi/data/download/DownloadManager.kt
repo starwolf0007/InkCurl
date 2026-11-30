@@ -168,7 +168,9 @@ class DownloadManager(
             val chapterIds = downloads.mapTo(HashSet()) { it.chapter.id }
             downloads + queue.filter { it.chapter.id !in chapterIds }
         }
-        if (!DownloadJob.isRunning(context)) startDownloads()
+        // A queue the user paused on purpose stays paused: moving a chapter to the front of it
+        // (e.g. leaving a reader chapter that was queued) must not restart the downloads.
+        if (!downloader.isPaused && !DownloadJob.isRunning(context)) startDownloads()
     }
 
     /**

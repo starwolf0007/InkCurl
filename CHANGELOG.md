@@ -13,6 +13,7 @@ All notable changes to Foldchiyomi are documented here. For the changes it inher
 - **Download queue that never started.** If the queue still held old items, adding chapters (for example with **All chapters**) did not start the downloader, so nothing showed progress and nothing finished. It now starts whenever it is stopped.
 - Download worker no longer spins at full CPU while downloads run.
 - One chapter's download problem no longer fails the whole download queue
+- Pausing downloads now sticks — queueing new chapters no longer restarts them
 
 ### Changed
 - Update the sources with the most entries first during library updates ([@AntsyLich](https://github.com/AntsyLich))
