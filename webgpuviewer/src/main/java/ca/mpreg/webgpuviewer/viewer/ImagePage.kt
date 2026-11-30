@@ -1158,13 +1158,31 @@ open class ImagePage {
         }
 
         /**
+         * The width a side contributes once trimmed: its content span measured from the
+         * seam outward, so the outer margin is what the fit gives up - the inner edge is
+         * never trimmed (see [trimWidth]). Full width for a side with no trim.
+         */
+        private fun trimmedSideWidth(side: ImagePage?): Float {
+            val single = side as? ImageSingle ?: return (side?.width ?: 0).toFloat()
+            val image = single.image ?: return (side?.width ?: 0).toFloat()
+            val trim = image.trim ?: return image.width.toFloat()
+            return if (side === left) {
+                (image.width - trim.left).toFloat()
+            } else {
+                trim.right.toFloat()
+            }
+        }
+
+        /**
          * Each side fit to its own half independently, since the two can differ in size - unlike
-         * [ImagePage]'s default, which fits [width]/[height]'s combined span.
+         * [ImagePage]'s default, which fits [width]/[height]'s combined span. The fit is by
+         * trimmed size, so a trimmed spread grows to fill its half the way a trimmed single
+         * page grows to fill the screen; with no trim anywhere this is the raw fit, unchanged.
          */
         override fun halfWidthScale(halfWidth: Float, parentHeight: Float): Float =
             listOfNotNull(left, right).filter { it.width > 0 && it.height > 0 }
                 .minOfOrNull { side ->
-                    minOf(halfWidth / side.width, parentHeight / side.height)
+                    minOf(halfWidth / trimmedSideWidth(side), parentHeight / side.trimHeight)
                 }?.coerceAtLeast(0.01f) ?: 0.01f
     }
 

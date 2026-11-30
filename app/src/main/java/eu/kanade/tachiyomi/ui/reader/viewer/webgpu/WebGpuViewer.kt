@@ -40,6 +40,7 @@ import ca.mpreg.webgpuviewer.transition.TransitionStackUp
 import ca.mpreg.webgpuviewer.viewer.ImagePage
 import ca.mpreg.webgpuviewer.viewer.ImageViewerContinuousState
 import com.google.android.material.color.MaterialColors
+import eu.kanade.domain.manga.model.trimOverride
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
@@ -74,6 +75,7 @@ import java.util.TreeSet
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val STREAM_CHUNK = 1 shl 18
@@ -162,6 +164,63 @@ open class WebGpuViewer(
 
     /** Chapters [preloadChapterThenRetry] is already waiting on, by id. */
     private val chapterPreloadsInFlight = HashSet<Long?>()
+
+    /**
+     * Every page's measured trim by (chapter, index), kept at viewer level like
+     * [loneIndices] so a page's trim survives its [ViewerReaderPage] being evicted and
+     * recreated - the chapter lock below is derived from these, not from whichever pages
+     * happen to still be cached. Under [lock].
+     */
+    private val measuredTrims = HashMap<Pair<Long?, Int>, Rect>()
+
+    /** The locked trim per chapter - see [lockedTrimFor]. Under [lock]. */
+    private val chapterTrimLocks = HashMap<Long?, ChapterTrimLock>()
+
+    /**
+     * The breathing guard: one chapter, one trim. A chapter's pages are one scan run, so
+     * their margins should sit still - a trim recomputed page by page makes the artwork
+     * grow and shrink a few percent per turn ("breathing"). The lock is the element-wise
+     * median of the chapter's first [LOCK_SAMPLES] measured pages; once locked, a page
+     * whose own trim stays within [LOCK_TOLERANCE] of it is shown with the locked trim,
+     * and only a page differing by more replaces the lock (a genuinely different scan -
+     * a colour insert, a differently-cropped chapter section). Changes apply at decode
+     * time only; nothing ever animates a trim change.
+     *
+     * Rects are held as fractions of the page size, so one lock serves every page in the
+     * chapter even if a page was scanned at a different resolution.
+     */
+    private class ChapterTrimLock {
+        val samples = ArrayList<FloatArray>()
+        var locked: FloatArray? = null
+
+        /** Offers [candidate] (fractions l/t/r/b); returns the fractions to actually show. */
+        fun resolve(candidate: FloatArray): FloatArray {
+            val current = locked
+            if (current == null) {
+                samples.add(candidate)
+                if (samples.size >= LOCK_SAMPLES) {
+                    locked = FloatArray(4) { i ->
+                        samples.map { it[i] }.sorted()[samples.size / 2]
+                    }
+                }
+                return candidate
+            }
+            val differs = (0 until 4).any { i ->
+                abs(candidate[i] - current[i]) > LOCK_TOLERANCE
+            }
+            if (differs) {
+                locked = candidate
+                samples.clear()
+                samples.add(candidate)
+            }
+            return locked!!
+        }
+
+        companion object {
+            const val LOCK_SAMPLES = 3
+            const val LOCK_TOLERANCE = 0.25f
+        }
+    }
 
     /**
      * Which side of a dual-page spread a [ViewerReaderPage] belongs on - app-level bookkeeping
@@ -774,12 +833,27 @@ open class WebGpuViewer(
         @Volatile
         internal var taggedSpreadPosition: SpreadPosition? = null
 
-        /** The decoded image's shape, or null while this page is still a placeholder. */
+        /**
+         * The decoded image's shape, or null while this page is still a placeholder.
+         *
+         * Deliberately the UNTRIMMED shape: pairing ([canPairShapes]) and lone-spread
+         * detection ([standsAlone]) must judge the sheet as scanned, never the trimmed
+         * result - letting trim feed either would re-pair a chapter differently depending
+         * on a display setting, and a heavily trimmed pair could stop pairing at all.
+         */
         internal val aspectRatio: Float?
             get() = (imagePage as? ImagePage.ImageSingle)?.let {
-                val height = it.trimHeight
-                if (it.isDecoded && height > 0) it.trimWidth.toFloat() / height else null
+                val height = it.height
+                if (it.isDecoded && height > 0) it.width.toFloat() / height else null
             }
+
+        /**
+         * This page's measured trim, exactly as its own pixels gave it - before the
+         * chapter lock (see [lockedTrimFor]) rewrites what is actually shown. Null until
+         * the page has decoded with trim on, and for a page trim must leave alone.
+         */
+        @Volatile
+        internal var measuredTrim: Rect? = null
 
         /**
          * Which half of a spread this page is on - derived until the file tags it. Without that a
@@ -1097,6 +1171,73 @@ open class WebGpuViewer(
         return shifted
     }
 
+    /**
+     * The trim this viewer should apply right now. Resolution order: the continuous
+     * viewer keeps its own Boolean path; a series' own override wins over everything;
+     * then the global preference - except on the cover screen (a window narrower than
+     * [UNFOLDED_MIN_WIDTH_DP], the same line dual-page mode draws), where the default
+     * is Off whatever the global choice says. An explicit per-series choice still wins
+     * there: Bryan picked it for that series on purpose.
+     */
+    internal fun effectiveTrimMode(): ReaderPreferences.TrimMode {
+        if (isContinuous) {
+            return if (config.imageCropBorders) {
+                ReaderPreferences.TrimMode.SAFE
+            } else {
+                ReaderPreferences.TrimMode.OFF
+            }
+        }
+        activity.viewModel.state.value.manga?.trimOverride?.mode?.let { return it }
+        val width = pager.state.width
+        val widthDp = if (width > 0) {
+            width / activity.resources.displayMetrics.density
+        } else {
+            activity.resources.configuration.screenWidthDp.toFloat()
+        }
+        if (widthDp < UNFOLDED_MIN_WIDTH_DP) return ReaderPreferences.TrimMode.OFF
+        return config.trimMode
+    }
+
+    /**
+     * Runs [page]'s freshly measured trim through the chapter breathing guard and caches
+     * it: sets [ViewerReaderPage.measuredTrim], records it in [measuredTrims], and
+     * returns the trim to actually show (the chapter's locked trim, scaled to this page),
+     * or null to show the page untrimmed. Must hold [lock].
+     */
+    private fun lockedTrimFor(page: ViewerReaderPage, image: Image): Rect? {
+        val measured = image.trim ?: return null
+        val width = image.width
+        val height = image.height
+        if (width <= 0 || height <= 0) return measured
+        // A source page that is itself a whole spread is never cropped in dual mode:
+        // cutting into it would eat the far page's art. It keeps its measured trim in
+        // single mode, where it is simply a wide page. Judged from the image itself -
+        // the page's own shape getters still see the placeholder at decode time, and
+        // the judgement is the untrimmed aspect, as [ViewerReaderPage.standsAlone] makes.
+        val isSpreadItself = page.taggedSpreadPosition == SpreadPosition.SINGLE ||
+            width.toFloat() / height > wideAspect
+        if (isDualPageMode() && isSpreadItself) {
+            page.measuredTrim = null
+            return null
+        }
+        page.measuredTrim = Rect(measured)
+        val chapterId = page.page.chapter.chapter.id
+        measuredTrims[chapterId to page.page.index] = Rect(measured)
+        val candidate = floatArrayOf(
+            measured.left.toFloat() / width,
+            measured.top.toFloat() / height,
+            measured.right.toFloat() / width,
+            measured.bottom.toFloat() / height,
+        )
+        val shown = chapterTrimLocks.getOrPut(chapterId) { ChapterTrimLock() }.resolve(candidate)
+        return Rect(
+            (shown[0] * width).roundToInt(),
+            (shown[1] * height).roundToInt(),
+            (shown[2] * width).roundToInt(),
+            (shown[3] * height).roundToInt(),
+        )
+    }
+
     /** Registers whether [page] stands alone, for [spreadStartIndex]. Must hold [lock]. */
     private fun noteIfLone(page: ViewerReaderPage) {
         val indices = loneIndices.getOrPut(page.page.chapter.chapter.id) { TreeSet() }
@@ -1397,6 +1538,8 @@ open class WebGpuViewer(
             deferredCleanup.clear()
             loneIndices.clear()
             shiftedChapters.clear()
+            measuredTrims.clear()
+            chapterTrimLocks.clear()
             chapterPreloadsInFlight.clear()
             lock.notifyAll()
         }
@@ -1747,8 +1890,14 @@ open class WebGpuViewer(
             }
             val hdrHeadroom = gainmap?.headroomStops ?: dec.hdrHeadroom
 
-            // Only trim when not animated and not in dual page mode
-            val trimColors = if (!animated && config.imageCropBorders && !isDualPageMode()) {
+            // Trim is measured per page - in dual mode that is per half, since each half
+            // is its own image and buildSpreadPage() composes the two trimmed halves.
+            // Animated pages are never trimmed. The black entry is what lets dark pages
+            // trim: measurePixels picks the tighter of the two backgrounds, and its
+            // edge probe (Trim.detectBackgroundCpu) names the background colour when
+            // neither wins.
+            val trimMode = effectiveTrimMode()
+            val trimColors = if (!animated && trimMode != ReaderPreferences.TrimMode.OFF) {
                 listOf(
                     floatArrayOf(1f, 1f, 1f),
                     floatArrayOf(0f, 0f, 0f),
@@ -1756,6 +1905,7 @@ open class WebGpuViewer(
             } else {
                 null
             }
+            val trimThreshold = trimMode.threshold
 
             // The preview's textures become the image, or frame 0; one since replaced or freed
             // (a settings reset) leaves a fresh image to install instead.
@@ -1765,20 +1915,27 @@ open class WebGpuViewer(
             val firstImage = shown?.image?.also {
                 it.update(firstFrame.image)
                 if (!animated) it.createMipMaps(firstFrame.image)
-                it.measure(firstFrame.image, trimColors, trimThreshold = 0.15f, backgroundColor = backgroundColor)
+                it.measure(firstFrame.image, trimColors, trimThreshold = trimThreshold, backgroundColor = backgroundColor)
             } ?: Image(
                 firstFrame.image,
                 firstFrame.width,
                 firstFrame.height,
                 createMipMaps = !animated,
                 trimColors = trimColors,
-                trimThreshold = 0.15f,
+                trimThreshold = trimThreshold,
                 backgroundColor = backgroundColor,
                 hdr = dec.isHdr,
                 hdrHeadroom = hdrHeadroom,
                 gainmap = gainmap?.toInput(),
             )
             firstFrame.close()
+
+            // The breathing guard: what this page measured is cached as measured, but
+            // what it shows is its chapter's locked trim - see [lockedTrimFor]. Applied
+            // here, at decode time, so no shown page ever changes trim under the reader.
+            if (!animated) {
+                synchronized(lock) { firstImage.trim = lockedTrimFor(page, firstImage) }
+            }
 
             // A still is one frame of duration 0.
             val frames = ArrayList<Pair<Image, Int>>(if (animated) dec.pages else 1)
@@ -1838,7 +1995,7 @@ open class WebGpuViewer(
                         page.preview = null
                         shown.highQuality = true
                         if (animated) shown.startAnimationLoop(frames)
-                        if (wasHome && firstImage.trim != null && !isDualPageMode()) rehome(shown)
+                        if (wasHome && firstImage.trim != null) rehome(shown)
                         noteIfLone(page)
                         // Bumps frameVersion, so a transition's cached render of the preview is stale.
                         shown.invalidate()

@@ -15,8 +15,26 @@ import tachiyomi.i18n.MR
 @Inject
 @SingleIn(AppScope::class)
 class ReaderPreferences(
-    preferenceStore: PreferenceStore,
+    private val preferenceStore: PreferenceStore,
 ) {
+
+    init {
+        migrateCropBorders()
+    }
+
+    /**
+     * One-time rewrite of the pre-TrimMode Boolean stored under `crop_borders`, if one is
+     * still there. Runs at construction - this singleton exists before any reader code can
+     * read [cropBorders], and reading the enum against a stored Boolean would otherwise
+     * throw inside the preference store and drop the value. A stored String (the enum form)
+     * or a missing key needs nothing.
+     */
+    private fun migrateCropBorders() {
+        val stored = preferenceStore.getAll()["crop_borders"] ?: return
+        if (stored is Boolean) {
+            cropBorders.set(if (stored) TrimMode.SAFE else TrimMode.OFF)
+        }
+    }
 
     // region General
 
@@ -100,7 +118,14 @@ class ReaderPreferences(
         true,
     )
 
-    val cropBorders: Preference<Boolean> = preferenceStore.getBoolean("crop_borders", false)
+    /**
+     * "Trim page margins" for the paged reader, stored under the historical
+     * `crop_borders` key. It used to be a Boolean (true = trim on); [migrateCropBorders]
+     * rewrites a stored Boolean in place - true -> [TrimMode.SAFE], false -> [TrimMode.OFF] -
+     * before anything reads it, so an upgrade keeps the reader's choice and the value stays
+     * under the one key backups already carry.
+     */
+    val cropBorders: Preference<TrimMode> = preferenceStore.getEnum("crop_borders", TrimMode.SAFE)
 
     val navigateToPan: Preference<Boolean> = preferenceStore.getBoolean("navigate_pan", true)
 
@@ -246,6 +271,42 @@ class ReaderPreferences(
     val continuousGap: Preference<Int> = preferenceStore.getInt("webgpu_continuous_gap", 10)
 
     // endregion
+
+    /**
+     * How much of a page's blank margin "Trim page margins" cuts. [threshold] is the
+     * colour-distance from the page background a pixel must exceed to count as content -
+     * a higher value cuts closer to the ink. The numbers are an implementation detail and
+     * never surface in the UI; only [titleRes]/[summaryRes] do.
+     */
+    enum class TrimMode(
+        val titleRes: StringResource,
+        val summaryRes: StringResource,
+        val threshold: Float,
+    ) {
+        OFF(MR.strings.trim_mode_off, MR.strings.trim_mode_off_summary, 0f),
+        SAFE(MR.strings.trim_mode_safe, MR.strings.trim_mode_safe_summary, 0.15f),
+        AGGRESSIVE(MR.strings.trim_mode_aggressive, MR.strings.trim_mode_aggressive_summary, 0.25f),
+    }
+
+    /**
+     * A series' own trim choice, held in the manga's viewer flags alongside its reading
+     * mode and orientation. [DEFAULT] defers to the global [cropBorders] preference (with
+     * the cover screen's Off default under it). This is the only way [TrimMode.AGGRESSIVE]
+     * can be picked - it is never a global default.
+     */
+    enum class TrimOverride(val titleRes: StringResource, val flagValue: Long, val mode: TrimMode?) {
+        DEFAULT(MR.strings.trim_mode_default, 0x00000000L, null),
+        OFF(MR.strings.trim_mode_off, 0x00000040L, TrimMode.OFF),
+        SAFE(MR.strings.trim_mode_safe, 0x00000080L, TrimMode.SAFE),
+        AGGRESSIVE(MR.strings.trim_mode_aggressive, 0x000000C0L, TrimMode.AGGRESSIVE),
+        ;
+
+        companion object {
+            const val MASK = 0x000000C0L
+
+            fun fromFlag(flag: Long): TrimOverride = entries.find { it.flagValue == flag } ?: DEFAULT
+        }
+    }
 
     enum class FlashColor {
         BLACK,

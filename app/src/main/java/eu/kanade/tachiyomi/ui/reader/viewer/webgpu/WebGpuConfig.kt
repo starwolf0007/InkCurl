@@ -41,6 +41,15 @@ class WebGpuConfig(
     var imageCropBorders = false
         private set
 
+    /**
+     * The global "Trim page margins" choice for the paged viewer. The continuous viewer
+     * keeps the older Boolean path through [imageCropBorders]; the paged viewer resolves
+     * this together with the series' own override and the screen it is on - see
+     * WebGpuViewer.effectiveTrimMode.
+     */
+    var trimMode = ReaderPreferences.TrimMode.SAFE
+        private set
+
     var navigateToPan = false
         private set
 
@@ -110,8 +119,13 @@ class WebGpuConfig(
 
         readerPreferences.zoomStart.register({ zoomTypeFromPreference(it) }, { imagePropertyChangedListener?.invoke() })
 
-        (if (continuous) readerPreferences.cropBordersWebtoon else readerPreferences.cropBorders)
-            .register({ imageCropBorders = it }, { imagePropertyChangedListener?.invoke() })
+        if (continuous) {
+            readerPreferences.cropBordersWebtoon
+                .register({ imageCropBorders = it }, { imagePropertyChangedListener?.invoke() })
+        } else {
+            readerPreferences.cropBorders
+                .register({ trimMode = it }, { imagePropertyChangedListener?.invoke() })
+        }
 
         readerPreferences.navigateToPan.register({ navigateToPan = it })
 
