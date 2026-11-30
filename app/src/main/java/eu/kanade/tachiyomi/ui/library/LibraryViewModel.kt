@@ -527,7 +527,7 @@ class LibraryViewModel(
         val mangas = selectedManga
         appScope.launch {
             mangas.forEach { manga ->
-                val chapters = getChaptersByMangaId.await(manga.id)
+                val chapters = getChaptersByMangaId.await(manga.id, applyScanlatorFilter = true)
                     .fastFilterNot { chapter ->
                         downloadManager.getQueuedDownloadOrNull(chapter.id) != null ||
                             downloadManager.isChapterDownloaded(

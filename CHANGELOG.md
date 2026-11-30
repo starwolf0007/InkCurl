@@ -14,6 +14,7 @@ All notable changes to Foldchiyomi are documented here. For the changes it inher
 - Download worker no longer spins at full CPU while downloads run.
 - One chapter's download problem no longer fails the whole download queue
 - Pausing downloads now sticks — queueing new chapters no longer restarts them
+- Download All from the library now respects your scanlator filter, like the series page does
 
 ### Changed
 - Update the sources with the most entries first during library updates ([@AntsyLich](https://github.com/AntsyLich))
