@@ -321,7 +321,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
 
         if (newUpdates.isNotEmpty()) {
             notifier.showUpdateNotifications(newUpdates)
-            if (hasDownloads.load()) {
+            if (hasDownloads.load() && !downloadManager.isPaused) {
                 downloadManager.startDownloads()
             }
         }

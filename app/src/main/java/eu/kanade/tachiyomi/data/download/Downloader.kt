@@ -149,6 +149,12 @@ class Downloader(
     suspend fun pause() = lock.withLock {
         pauseLocked()
         stopLocked()
+        // stopLocked clears isPaused once it has shown the paused notification, but a deliberate
+        // pause has to outlive it: auto-starts check isPaused to leave a paused queue alone until
+        // the user explicitly resumes (startLocked clears it again).
+        if (queueState.value.isNotEmpty()) {
+            isPaused = true
+        }
     }
 
     /**
@@ -158,6 +164,8 @@ class Downloader(
         cancelDownloaderJob()
 
         internalClearQueue()
+        // Nothing is left to keep paused, so a deliberate pause ends with its queue.
+        isPaused = false
         notifier.dismissProgress()
     }
 
@@ -320,8 +328,9 @@ class Downloader(
             addAllToQueue(chaptersToQueue)
 
             // Start downloader if needed. Also when the queue was not empty but the downloader is
-            // stopped (stale queue after an error/pause), otherwise new chapters never start.
-            if (autoStart && (wasEmpty || !isRunning)) {
+            // stopped (stale queue after an error), otherwise new chapters never start. A queue the
+            // user paused on purpose is the exception: queueing more chapters must not restart it.
+            if (autoStart && !isPaused && (wasEmpty || !isRunning)) {
                 val queuedDownloads = queueState.value.count { it.source !is UnmeteredSource }
                 val maxDownloadsFromSource = queueState.value
                     .groupBy { it.source }
