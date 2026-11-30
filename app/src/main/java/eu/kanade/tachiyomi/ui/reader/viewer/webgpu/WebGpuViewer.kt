@@ -69,7 +69,6 @@ import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
 import java.io.FilterInputStream
 import java.lang.ref.WeakReference
-import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.TreeSet
 import java.util.concurrent.Executors
@@ -329,16 +328,21 @@ open class WebGpuViewer(
     @Volatile
     private var configurationChangeSize: Pair<Int, Int>? = null
 
+    /** A page's transform at record time, kept solely as a change detector - see [pendingRefitSingles]. */
+    private data class RecordedTransform(val x: Float, val y: Float, val scale: Float)
+
     /**
      * Phase 1 of a configuration refresh: the single pages found sitting at home, judged
-     * against the still-current old size in [recordAtHomeSingles]. Identities only - no fit
-     * values are captured, because any value read before the resize is an old-size value.
-     * Phase 2 ([applyPendingRefit]) re-fits exactly these pages once the new size lands.
-     * An identity set, so two pages can never collapse into one record however equal they
-     * look. Guarded by [lock].
+     * against the still-current old size in [recordAtHomeSingles], each with the transform
+     * it had at that moment. The recorded transform is a change detector only - Phase 2
+     * ([applyPendingRefit]) compares it against the page's live transform to tell whether
+     * the user zoomed or panned in between; it is never used as a fit value, because any
+     * value read before the resize is an old-size value. Phase 2 re-fits exactly the
+     * recorded pages whose transform is unchanged once the new size lands. An identity
+     * map, so two pages can never collapse into one record however equal they look.
+     * Guarded by [lock].
      */
-    private val pendingRefitSingles =
-        Collections.newSetFromMap(IdentityHashMap<ImagePage.ImageSingle, Boolean>())
+    private val pendingRefitSingles = IdentityHashMap<ImagePage.ImageSingle, RecordedTransform>()
 
     /** The size Phase 1 was judged against; Phase 2 runs only once [pager.state] leaves it. Guarded by [lock]. */
     private var pendingRefitFromSize: Pair<Int, Int>? = null
@@ -911,6 +915,15 @@ open class WebGpuViewer(
         // Still the old size here - the surface delivers the new one later. Phase 2 of the
         // refresh compares against this to tell whether that delivery already happened.
         configurationChangeSize = pager.state.width to pager.state.height
+        // Phase 1 of the single-page re-fit, recorded here - not in the refresh below -
+        // so the at-home judgement and the transform snapshot belong to this moment,
+        // while the state still holds the old size. On the mid-turn path the refresh
+        // itself is deferred until the turn settles, but the record must not wait with
+        // it: by then the resize may already have landed, and judging at home against
+        // the new size (or snapshotting a post-resize transform) would misclassify the
+        // very pages this record exists to protect. The re-fit itself is Phase 2 - see
+        // [applyPendingRefit].
+        synchronized(lock) { recordAtHomeSinglesLocked() }
         if (isTurnInFlight()) {
             if (!configurationRefreshPending) {
                 configurationRefreshPending = true
@@ -926,10 +939,6 @@ open class WebGpuViewer(
         if (destroyed) return
         val current = currentPage
         synchronized(lock) {
-            // Phase 1 of the single-page re-fit: record who is at home, while the state
-            // still holds the old size that judgement belongs to. The re-fit itself is
-            // Phase 2 - see [applyPendingRefit].
-            recordAtHomeSinglesLocked()
             for (cached in pageCache.values) {
                 val reader = cached as? ViewerReaderPage ?: continue
                 reader.spreadPage?.let(::cleanupImage)
@@ -948,18 +957,20 @@ open class WebGpuViewer(
     }
 
     /**
-     * Phase 1 of the single-page re-fit, called under [lock] from [applyConfigurationRefresh].
+     * Phase 1 of the single-page re-fit, called under [lock] from [onConfigurationChanged]
+     * itself, before any mid-turn deferral of the refresh.
      *
      * A spread rebuilds at the new size on the next frame, but a single page's fit lives in
      * its cached home fields, sized for the old surface - left alone it would render at the
      * old fit indefinitely, double-tap home included. Those fields can only be rebuilt once
      * the new size exists, and the configuration callback fires while [pager.state] still
      * holds the old one, so all that happens here is recording which cached singles are
-     * sitting at home, judged against that still-current old size. Only their identities
-     * are kept: snapshotting scale or position values here would snapshot old-size values,
-     * the very thing being fixed. Repeated configuration changes before the resize simply
-     * re-judge and add to the same record. The continuous viewer's strip lays its pages
-     * out itself, so it records nothing.
+     * sitting at home, judged against that still-current old size, together with each one's
+     * current transform. That transform is recorded solely as a change detector for
+     * Phase 2: it is an old-size value like any other and must never be used as a fit
+     * value, the very thing being fixed. Repeated configuration changes before the resize
+     * simply re-judge and refresh the same record. The continuous viewer's strip lays its
+     * pages out itself, so it records nothing.
      */
     private fun recordAtHomeSinglesLocked() {
         pendingRefitFromSize = configurationChangeSize ?: (pager.state.width to pager.state.height)
@@ -968,7 +979,7 @@ open class WebGpuViewer(
             val reader = cached as? ViewerReaderPage ?: continue
             val single = reader.imagePage as? ImagePage.ImageSingle ?: continue
             if (single is ImagePage.ImageSpread || !single.atHome) continue
-            pendingRefitSingles.add(single)
+            pendingRefitSingles[single] = RecordedTransform(single.x, single.y, single.scale)
         }
     }
 
@@ -992,13 +1003,25 @@ open class WebGpuViewer(
             ) {
                 return
             }
-            val singles = pendingRefitSingles.toList()
+            val recorded = pendingRefitSingles.entries.map { it.key to it.value }
             pendingRefitSingles.clear()
             pendingRefitFromSize = null
-            for (single in singles) {
+            for ((single, transform) in recorded) {
                 // Zoomed or panned since Phase 1 recorded it: its transform is the user's
-                // now, and preserving it is the point of surviving the fold.
-                if (!single.atHome) continue
+                // now, and preserving it is the point of surviving the fold. The recorded
+                // transform is the only yardstick - the live at-home predicate must NOT be
+                // re-judged here: for the default fit modes homeScale is a sentinel whose
+                // getter already recomputes from the new size, so a page that was at home
+                // at record time can read as away from home now and would be skipped for
+                // good, the record already being drained. The recorded floats were copied
+                // verbatim, so an untouched page still matches them exactly and any real
+                // zoom or pan moves at least one of them - an exact comparison, no
+                // tolerance.
+                if (single.x != transform.x || single.y != transform.y ||
+                    single.scale != transform.scale
+                ) {
+                    continue
+                }
                 // [rehome] semantics, applied instantly rather than animated, against the
                 // new size: the sentinel resets make the home getters recompute from it.
                 single.parent = pager.state
