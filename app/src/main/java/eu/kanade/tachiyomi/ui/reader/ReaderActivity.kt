@@ -361,6 +361,11 @@ class ReaderActivity : BaseActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        viewModel.flushPendingProgress()
+        super.onStop()
+    }
+
     /**
      * Set menu visibility again on activity resume to apply immersive mode again if needed.
      * Helps with rotations.
