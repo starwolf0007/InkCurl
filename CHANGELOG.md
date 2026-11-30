@@ -2,6 +2,14 @@
 
 All notable changes to Foldchiyomi are documented here. For the changes it inherits from Mihon, see [Mihon's changelog](https://github.com/mihonapp/mihon/blob/main/CHANGELOG.md).
 
+## [v1.8.4]
+
+### Fixed
+- **Folding or unfolding no longer loses your place or your spread.** The reader now survives the fold in place: it remembers exactly where every page was, re-fits only pages you hadn't touched, and single pages re-fit to the smaller screen when you fold closed. A page you deliberately zoomed or panned stays exactly as you left it.
+
+### Added
+- **Trim page margins.** Pages with big empty borders can have those borders trimmed so the artwork fills more of the screen. **Settings → Reader → Trim page margins**: Off, Safe (gentle — the default), or Aggressive (per-series only). The trim is measured per page half, locked in per chapter so pages don't jump around as you read, works in two-page spreads, and a page is never trimmed past its own measured borders.
+
 ## [v1.8.3]
 
 ### Fixed
