@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">Foldchiyomi</string>
+    <string name="app_name" translatable="false">InkCurl</string>
 
     <!-- Generic strings -->
     <string name="on">On</string>
@@ -1002,7 +1002,7 @@
     <string name="information_no_entries_found">No entries found in this category</string>
     <string name="getting_started_guide">Getting started guide</string>
     <string name="local_guide_intro">Got comics or manga on your phone? Here is how to read them, in three steps.</string>
-    <string name="local_guide_step_storage">Pick a storage folder for Foldchiyomi, if you haven\'t yet. It gets a folder called \"local\" inside it.</string>
+    <string name="local_guide_step_storage">Pick a storage folder for InkCurl, if you haven\'t yet. It gets a folder called \"local\" inside it.</string>
     <string name="local_guide_step_series">In \"local\", make a folder for each series, named after it.</string>
     <string name="local_guide_step_files">Put the chapters or volumes in that folder. Then open Local source and add the series to your library.</string>
     <string name="local_guide_tree_storage">Your storage folder</string>
