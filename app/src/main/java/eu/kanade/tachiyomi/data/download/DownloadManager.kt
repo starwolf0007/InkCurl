@@ -59,6 +59,9 @@ class DownloadManager(
     val isRunning: Boolean
         get() = downloader.isRunning
 
+    val isPaused: Boolean
+        get() = downloader.isPaused
+
     val queueState
         get() = downloader.queueState
 
