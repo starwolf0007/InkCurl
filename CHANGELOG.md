@@ -17,6 +17,7 @@ All notable changes to Foldchiyomi are documented here. For the changes it inher
 - Download All from the library now respects your scanlator filter, like the series page does
 
 ### Changed
+- Update checks now look for new versions of this fork, not the original project
 - Update the sources with the most entries first during library updates ([@AntsyLich](https://github.com/AntsyLich))
 
 ### Improved
