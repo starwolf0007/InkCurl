@@ -18,7 +18,9 @@ import eu.kanade.tachiyomi.util.system.activeNetworkState
 import eu.kanade.tachiyomi.util.system.networkStateFlow
 import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combineTransform
 import kotlinx.coroutines.flow.launchIn
@@ -62,11 +64,15 @@ class DownloadJob(context: Context, workerParams: WorkerParameters) : CoroutineW
     }
 
     override suspend fun doWork(): Result {
-        var networkCheck = checkNetworkState(
-            applicationContext.activeNetworkState(),
-            downloadPreferences.downloadOnlyOverWifi.get(),
+        // Written by the network-state collector below and read by the wait loop;
+        // atomic so a network change is always visible to the loop.
+        val networkCheck = AtomicBoolean(
+            checkNetworkState(
+                applicationContext.activeNetworkState(),
+                downloadPreferences.downloadOnlyOverWifi.get(),
+            ),
         )
-        var active = networkCheck && downloadManager.downloaderStart()
+        var active = networkCheck.get() && downloadManager.downloaderStart()
 
         if (!active) {
             return Result.failure()
@@ -80,13 +86,15 @@ class DownloadJob(context: Context, workerParams: WorkerParameters) : CoroutineW
                 downloadPreferences.downloadOnlyOverWifi.changes(),
                 transform = { a, b -> emit(checkNetworkState(a, b)) },
             )
-                .onEach { networkCheck = it }
+                .onEach { networkCheck.set(it) }
                 .launchIn(this)
         }
 
-        // Keep the worker running when needed
+        // Keep the worker running when needed. Wait between checks instead of
+        // spinning, which burned a full CPU core for the whole download session.
         while (active) {
-            active = !isStopped && downloadManager.isRunning && networkCheck
+            delay(250)
+            active = !isStopped && downloadManager.isRunning && networkCheck.get()
         }
 
         return Result.success()
