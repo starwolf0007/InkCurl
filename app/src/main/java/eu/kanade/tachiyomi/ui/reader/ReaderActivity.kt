@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
@@ -364,6 +365,19 @@ class ReaderActivity : BaseActivity() {
     override fun onStop() {
         viewModel.flushPendingProgress()
         super.onStop()
+    }
+
+    /**
+     * The manifest declares configChanges for fold/unfold (and rotation/size changes), so the
+     * activity - and its viewer - survive instead of being recreated. Hand the change to the
+     * WebGPU viewer, which re-evaluates spreads against the new surface size and resets its
+     * decode/page queues for it; its page position and spread-pairing state live in the viewer
+     * instance and are preserved. Other viewers are plain views that re-layout with the new
+     * size on their own.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        (viewModel.state.value.viewer as? WebGpuViewer)?.onConfigurationChanged()
     }
 
     /**
