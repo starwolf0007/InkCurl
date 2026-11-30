@@ -17,6 +17,9 @@ import eu.kanade.core.util.fastFilterNot
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.domain.manga.interactor.UpdateManga
+import eu.kanade.domain.source.interactor.GetSourceTags
+import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.presentation.library.components.HomeChip
 import eu.kanade.presentation.library.components.LibraryToolbarTitle
 import eu.kanade.presentation.manga.DownloadAction
 import eu.kanade.tachiyomi.data.cache.CoverCache
@@ -51,6 +54,7 @@ import mihon.domain.library.model.search.QueryNode
 import mihon.feature.library.matches
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.TriState
+import tachiyomi.core.common.preference.getAndSet
 import tachiyomi.core.common.util.lang.SubscriberGate
 import tachiyomi.core.common.util.lang.compareToWithCollator
 import tachiyomi.core.common.util.lang.pausedWhileUnsubscribed
@@ -60,7 +64,9 @@ import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.chapter.interactor.GetBookmarkedChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.history.interactor.GetNextChapters
+import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.library.model.LibraryDisplayMode
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.library.model.LibrarySort
@@ -74,6 +80,7 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.track.interactor.GetTracksPerManga
 import tachiyomi.domain.track.model.Track
 import tachiyomi.source.local.isLocal
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 
@@ -98,6 +105,9 @@ class LibraryViewModel(
     private val downloadManager: DownloadManager,
     private val downloadCache: DownloadCache,
     private val trackerManager: TrackerManager,
+    private val getHistory: GetHistory,
+    private val uiPreferences: UiPreferences,
+    private val getSourceTags: GetSourceTags,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -109,6 +119,42 @@ class LibraryViewModel(
     private val dialog = MutableStateFlow<Dialog?>(null)
 
     private val activeCategoryIndex = MutableStateFlow(libraryPreferences.lastUsedCategory.get())
+
+    private val homeChip = MutableStateFlow(HomeChip.All)
+
+    private val homeData = combine(
+        uiPreferences.libraryHomeEnabled.changes(),
+        homeChip,
+        getSourceTags.subscribe(),
+        libraryPreferences.magazineMangaIds.changes(),
+        getHistory.subscribe(""),
+    ) { enabled, chip, tags, magazineIds, history ->
+        HomeData(
+            enabled = enabled,
+            chip = chip,
+            comicsSourceIds = tags.comicsSourceIds,
+            mangaSourceIds = tags.mangaSourceIds,
+            magazineIds = magazineIds.mapNotNullTo(mutableSetOf()) { it.toLongOrNull() },
+            continueReading = history
+                .sortedByDescending { it.readAt }
+                .take(CONTINUE_READING_LIMIT),
+        )
+    }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), HomeData())
+
+    /**
+     * True cover aspects (width / height) learned from Coil loads this session, keyed by manga id.
+     * In-memory only; an item's aspect is never re-measured once learned.
+     */
+    private val coverAspectCache = ConcurrentHashMap<Long, Float>()
+
+    fun learnedCoverAspect(mangaId: Long): Float? = coverAspectCache[mangaId]
+
+    fun onCoverAspectLearned(mangaId: Long, aspect: Float) {
+        if (aspect > 0f) {
+            coverAspectCache.putIfAbsent(mangaId, aspect)
+        }
+    }
 
     private val displayPreferences = combine(
         libraryPreferences.categoryTabs.changes(),
@@ -180,7 +226,27 @@ class LibraryViewModel(
         library,
         combine(searchQuery, selection, dialog, ::Triple),
         combine(activeCategoryIndex, displayPreferences, hasActiveFilters, ::Triple),
-    ) { library, (searchQuery, selection, dialog), (activeCategoryIndex, display, hasActiveFilters) ->
+        homeData,
+    ) { library, (searchQuery, selection, dialog), (activeCategoryIndex, display, hasActiveFilters), home ->
+        val favoritesById = library?.data?.favoritesById.orEmpty()
+        val orderedHomeItems = library?.let { lib ->
+            lib.groupedFavorites.entries
+                .firstOrNull { it.key.isSystemCategory }
+                ?.value
+                ?.mapNotNull { favoritesById[it] }
+                ?: lib.data.favorites
+        }.orEmpty()
+        val magazineItems = orderedHomeItems.filter { it.id in home.magazineIds }
+        val nonMagazineItems = orderedHomeItems.filter { it.id !in home.magazineIds }
+        val homeItems = when (home.chip) {
+            HomeChip.All -> nonMagazineItems
+            HomeChip.Manga -> nonMagazineItems.filter {
+                it.libraryManga.manga.source in home.mangaSourceIds
+            }
+            HomeChip.Comics -> nonMagazineItems.filter {
+                it.libraryManga.manga.source in home.comicsSourceIds
+            }
+        }
         State(
             isLoading = library == null,
             searchQuery = searchQuery,
@@ -193,6 +259,12 @@ class LibraryViewModel(
             libraryData = library?.data ?: LibraryData(),
             activeCategoryIndex = activeCategoryIndex,
             groupedFavorites = library?.groupedFavorites.orEmpty(),
+            homeEnabled = home.enabled,
+            homeChip = home.chip,
+            homeItems = homeItems,
+            magazineItems = magazineItems,
+            magazineIds = home.magazineIds,
+            continueReading = home.continueReading,
         )
     }
         .stateIn(viewModelScope + subscriberGate, subscriberGate.whileSubscribed(5.seconds), State())
@@ -207,6 +279,10 @@ class LibraryViewModel(
         val data: LibraryData,
         val groupedFavorites: Map<Category, List</* LibraryItem */ Long>>,
     )
+
+    private companion object {
+        const val CONTINUE_READING_LIMIT = 12
+    }
 
     private fun List<LibraryItem>.applyFilters(
         trackMap: Map<Long, List<Track>>,
@@ -633,6 +709,21 @@ class LibraryViewModel(
         return libraryPreferences.displayMode.asState(viewModelScope)
     }
 
+    fun getHomeColumnsForOrientation(isLandscape: Boolean): PreferenceMutableState<Int> {
+        return (if (isLandscape) libraryPreferences.homeLandscapeColumns else libraryPreferences.homePortraitColumns)
+            .asState(viewModelScope)
+    }
+
+    fun setHomeChip(chip: HomeChip) {
+        homeChip.update { chip }
+    }
+
+    fun toggleMagazine(mangaId: Long) {
+        libraryPreferences.magazineMangaIds.getAndSet { ids ->
+            if ("$mangaId" in ids) ids - "$mangaId" else ids + "$mangaId"
+        }
+    }
+
     fun getColumnsForOrientation(isLandscape: Boolean): PreferenceMutableState<Int> {
         return (if (isLandscape) libraryPreferences.landscapeColumns else libraryPreferences.portraitColumns)
             .asState(viewModelScope)
@@ -783,6 +874,16 @@ class LibraryViewModel(
     }
 
     @Immutable
+    private data class HomeData(
+        val enabled: Boolean = false,
+        val chip: HomeChip = HomeChip.All,
+        val comicsSourceIds: Set<Long> = emptySet(),
+        val mangaSourceIds: Set<Long> = emptySet(),
+        val magazineIds: Set<Long> = emptySet(),
+        val continueReading: List<HistoryWithRelations> = emptyList(),
+    )
+
+    @Immutable
     private data class ItemPreferences(
         val downloadBadge: Boolean,
         val unreadBadge: Boolean,
@@ -825,6 +926,12 @@ class LibraryViewModel(
         val libraryData: LibraryData = LibraryData(),
         private val activeCategoryIndex: Int = 0,
         private val groupedFavorites: Map<Category, List</* LibraryItem */ Long>> = emptyMap(),
+        val homeEnabled: Boolean = false,
+        val homeChip: HomeChip = HomeChip.All,
+        val homeItems: List<LibraryItem> = emptyList(),
+        val magazineItems: List<LibraryItem> = emptyList(),
+        val magazineIds: Set<Long> = emptySet(),
+        val continueReading: List<HistoryWithRelations> = emptyList(),
     ) {
         val displayedCategories: List<Category> = groupedFavorites.keys.toList()
 
