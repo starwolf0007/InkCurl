@@ -10,7 +10,9 @@ import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.source.interactor.GetEnabledSources
 import eu.kanade.domain.source.interactor.ToggleSource
+import eu.kanade.domain.source.interactor.ToggleSourceComics
 import eu.kanade.domain.source.interactor.ToggleSourcePin
+import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.browse.SourceUiModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -39,6 +41,8 @@ class SourcesViewModel(
     private val getEnabledSources: GetEnabledSources,
     private val toggleSource: ToggleSource,
     private val toggleSourcePin: ToggleSourcePin,
+    private val toggleSourceComics: ToggleSourceComics,
+    sourcePreferences: SourcePreferences,
 ) : ViewModel() {
 
     private val _events = Channel<Event>(Int.MAX_VALUE)
@@ -56,8 +60,14 @@ class SourcesViewModel(
     val state: StateFlow<State> = combine(
         enabledSources,
         dialog,
-    ) { items, dialog ->
-        State(dialog = dialog, isLoading = false, items = items)
+        sourcePreferences.comicsSources.changes(),
+    ) { items, dialog, comicsSourceIds ->
+        State(
+            dialog = dialog,
+            isLoading = false,
+            items = items,
+            comicsSourceIds = comicsSourceIds.mapNotNullTo(mutableSetOf()) { it.toLongOrNull() },
+        )
     }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), State())
@@ -101,6 +111,10 @@ class SourcesViewModel(
         toggleSourcePin.await(source)
     }
 
+    fun toggleComicsSource(source: Source) {
+        toggleSourceComics.await(source)
+    }
+
     fun showSourceDialog(source: Source) {
         dialog.update { Dialog(source) }
     }
@@ -120,6 +134,7 @@ class SourcesViewModel(
         val dialog: Dialog? = null,
         val isLoading: Boolean = true,
         val items: List<SourceUiModel> = listOf(),
+        val comicsSourceIds: Set<Long> = emptySet(),
     ) {
         val isEmpty = items.isEmpty()
     }

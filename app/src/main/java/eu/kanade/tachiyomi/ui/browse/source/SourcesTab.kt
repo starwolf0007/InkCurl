@@ -65,6 +65,11 @@ fun Screen.sourcesTab(): TabContent {
                         viewModel.toggleSource(source)
                         viewModel.closeDialog()
                     },
+                    isComicsSource = source.id in state.comicsSourceIds,
+                    onClickToggleComics = {
+                        viewModel.toggleComicsSource(source)
+                        viewModel.closeDialog()
+                    },
                     onDismiss = viewModel::closeDialog,
                 )
             }

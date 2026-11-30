@@ -166,6 +166,8 @@ fun SourceOptionsDialog(
     source: Source,
     onClickPin: () -> Unit,
     onClickDisable: () -> Unit,
+    isComicsSource: Boolean = false,
+    onClickToggleComics: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -182,6 +184,20 @@ fun SourceOptionsDialog(
                         .fillMaxWidth()
                         .padding(vertical = 16.dp),
                 )
+                if (!source.isLocal()) {
+                    val comicsTextId = if (isComicsSource) {
+                        MR.strings.action_untag_comics_source
+                    } else {
+                        MR.strings.action_tag_comics_source
+                    }
+                    Text(
+                        text = stringResource(comicsTextId),
+                        modifier = Modifier
+                            .clickable(onClick = onClickToggleComics)
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp),
+                    )
+                }
                 if (!source.isLocal()) {
                     Text(
                         text = stringResource(MR.strings.action_disable),
