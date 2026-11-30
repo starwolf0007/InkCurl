@@ -234,6 +234,14 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
      * of the middle settles back and isn't one.
      */
     var onPageTurn: (() -> Unit)? = null
+
+    /**
+     * The surface's size actually changed - sent from [resize] once [width]/[height] already
+     * read the new size, and invoked outside this state's monitor so the listener may take
+     * its own locks. Anything size-specific that must be rebuilt against the new size belongs
+     * here, not in a configuration callback: that fires while the old size is still current.
+     */
+    var onResized: (() -> Unit)? = null
     var onTap: ((Offset) -> Unit)? = null
     var onLongTap: ((Offset) -> Unit)? = null
 
@@ -535,10 +543,15 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
         }
     }
 
-    @Synchronized
     fun resize(width: Int, height: Int) {
-        renderer.resize(width, height)
-        invalidate()
+        val changed = synchronized(this) {
+            val oldWidth = this.width
+            val oldHeight = this.height
+            renderer.resize(width, height)
+            invalidate()
+            this.width != oldWidth || this.height != oldHeight
+        }
+        if (changed) onResized?.invoke()
     }
 
     var firstPos = Offset.Zero
