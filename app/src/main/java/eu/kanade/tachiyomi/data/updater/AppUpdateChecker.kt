@@ -14,11 +14,6 @@ class AppUpdateChecker(
 ) {
 
     suspend fun checkForUpdate(forceCheck: Boolean = false): GetApplicationRelease.Result {
-        // Disable app update checks for older Android versions that we're going to drop support for
-        // if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-        //     return GetApplicationRelease.Result.OsTooOld
-        // }
-
         return withContext(Dispatchers.IO) {
             val result = getApplicationRelease.await(
                 GetApplicationRelease.Arguments(
@@ -36,8 +31,8 @@ class AppUpdateChecker(
     }
 }
 
-// Foldchiyomi releases, not Mihon's: an upstream APK would replace the page curl.
-const val GITHUB_REPO: String = "GarrettKK/Foldchiyomi"
+// This fork's own releases, not the original Foldchiyomi's or Mihon's: an upstream APK would replace the page curl.
+const val GITHUB_REPO: String = "starwolf0007/Foldchiyomi"
 
 val RELEASE_TAG: String by lazy {
     if (isNightlyBuildType) {
