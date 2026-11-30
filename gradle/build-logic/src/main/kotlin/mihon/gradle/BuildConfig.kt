@@ -4,7 +4,6 @@ import org.gradle.api.Project
 
 interface BuildConfig {
     val includeTelemetry: Boolean
-    val uploadCrashlyticsMapping: Boolean
     val enableUpdater: Boolean
     val includeDependencyInfo: Boolean
 }
@@ -26,8 +25,6 @@ val Project.Config: BuildConfig get() = object : BuildConfig {
 
     // Foldchiyomi never ships Firebase analytics or crash reporting, whatever the distribution.
     override val includeTelemetry: Boolean = false
-
-    override val uploadCrashlyticsMapping: Boolean = includeTelemetry && (distribution == Distribution.GITHUB)
 
     override val enableUpdater: Boolean = project.flag("enable-updater")
         ?: (distribution != Distribution.LOCAL)
