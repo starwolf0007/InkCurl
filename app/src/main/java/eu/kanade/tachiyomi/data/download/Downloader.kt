@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.download
 
 import android.content.Context
+import android.os.StatFs
 import com.hippo.unifile.UniFile
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
@@ -63,6 +64,7 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.i18n.MR
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import kotlin.time.Duration.Companion.seconds
 
@@ -113,6 +115,12 @@ class Downloader(
      */
     @Volatile
     var isPaused: Boolean = false
+
+    // True while the current deliberate pause was caused by low storage. Guards the failure-time
+    // path so concurrent chapters hitting a full disk post the warning only once, and is cleared
+    // by the next start that finds enough space.
+    @Volatile
+    private var pausedForLowSpace: Boolean = false
 
     init {
         scope.launch(Dispatchers.Main, CoroutineStart.UNDISPATCHED) {
@@ -166,6 +174,7 @@ class Downloader(
         internalClearQueue()
         // Nothing is left to keep paused, so a deliberate pause ends with its queue.
         isPaused = false
+        pausedForLowSpace = false
         notifier.dismissProgress()
     }
 
@@ -177,7 +186,15 @@ class Downloader(
         val pending = queueState.value.filter { it.status != Download.State.DOWNLOADED }
         pending.forEach { if (it.status != Download.State.QUEUE) it.status = Download.State.QUEUE }
 
+        // Smart Downloads (Item 2): one StatFs check at queue start, no polling. Below the
+        // safety floor the queue deliberately pauses instead of failing chapter by chapter.
+        if (SpaceChecker.isLowSpace(SpaceChecker.freeSpaceBytes(context.filesDir))) {
+            pauseForLowSpaceLocked()
+            return false
+        }
+
         isPaused = false
+        pausedForLowSpace = false
 
         launchDownloaderJob()
 
@@ -213,6 +230,37 @@ class Downloader(
             .forEach { it.status = Download.State.QUEUE }
         isPaused = true
     }
+
+    /**
+     * Deliberately pauses the queue because storage is almost full. Caller must hold [lock].
+     *
+     * This is the F3 deliberate pause, not an error stop: it goes through [pauseLocked], so
+     * in-flight chapters go back to QUEUE (never ERROR), [isPaused] stays set so auto-starts
+     * leave the queue alone, and Resume is just [startLocked] clearing the pause once space is
+     * back — exactly like a manual pause. The only difference from [pause] is the message: one
+     * plain-words warning instead of the paused notification, so the user learns *why* it
+     * paused and what to do. [stopLocked] with a reason is deliberately not used: it marks
+     * DOWNLOADING chapters as ERROR.
+     */
+    private fun pauseForLowSpaceLocked() {
+        val alreadyWarned = pausedForLowSpace
+        pauseLocked()
+        pausedForLowSpace = true
+        DownloadJob.stop(context)
+        if (queueState.value.isEmpty()) {
+            isPaused = false
+            pausedForLowSpace = false
+            return
+        }
+        if (!alreadyWarned) {
+            // The warning is the one message for this pause; drop the progress notification
+            // a manual pause would have replaced with its paused notification.
+            notifier.dismissProgress()
+            notifier.onWarning(context.stringResource(MR.strings.download_paused_low_space))
+        }
+    }
+
+    private suspend fun pauseForLowSpace() = lock.withLock { pauseForLowSpaceLocked() }
 
     /**
      * Prepares the subscriptions to start downloading.
@@ -327,6 +375,39 @@ class Downloader(
         if (chaptersToQueue.isNotEmpty()) {
             addAllToQueue(chaptersToQueue)
 
+            // Smart Downloads (Item 2) estimate: when chapters of this same series are already
+            // downloaded, average their on-disk sizes to estimate what the pending chapters
+            // need, and pause up front with the same single low-space message if they won't
+            // fit. No downloaded chapters means no basis — stay silent, never invent a number.
+            // The plain floor check still runs at the actual start in startLocked().
+            if (autoStart && !isPaused) {
+                val freeSpace = SpaceChecker.freeSpaceBytes(context.filesDir)
+                val estimatedBytes = if (SpaceChecker.isLowSpace(freeSpace)) {
+                    null // The floor already decides this one; skip the disk walk entirely.
+                } else {
+                    withContext(Dispatchers.IO) {
+                        val pendingForManga = queueState.value.count {
+                            it.manga.id == manga.id && it.status != Download.State.DOWNLOADED
+                        }
+                        SpaceChecker.estimateQueuedBytes(
+                            downloadedEntries = provider.findMangaDir(manga.title, source)
+                                ?.listFiles()
+                                .orEmpty()
+                                .filter { entry ->
+                                    val name = entry.name.orEmpty()
+                                    !name.endsWith(TMP_DIR_SUFFIX) && name != NOMEDIA_FILE
+                                },
+                            queuedCount = pendingForManga,
+                        )
+                    }
+                }
+                if (SpaceChecker.isLowSpace(freeSpace) ||
+                    (estimatedBytes != null && freeSpace != -1L && freeSpace < estimatedBytes)
+                ) {
+                    pauseForLowSpace()
+                }
+            }
+
             // Start downloader if needed. Also when the queue was not empty but the downloader is
             // stopped (stale queue after an error), otherwise new chapters never start. A queue the
             // user paused on purpose is the exception: queueing more chapters must not restart it.
@@ -368,14 +449,11 @@ class Downloader(
         }
 
         val availSpace = DiskUtil.getAvailableStorageSpace(mangaDir)
-        if (availSpace != -1L && availSpace < MIN_DISK_SPACE) {
-            download.status = Download.State.ERROR
-            notifier.onError(
-                context.stringResource(MR.strings.download_insufficient_space),
-                download.chapter.name,
-                download.manga.title,
-                download.manga.id,
-            )
+        if (availSpace != -1L && availSpace < SpaceChecker.SAFETY_FLOOR_BYTES) {
+            // Almost full before this chapter even starts: pause the whole queue cleanly
+            // instead of failing this chapter (and then every chapter after it).
+            download.status = Download.State.QUEUE
+            withContext(NonCancellable) { pauseForLowSpace() }
             return
         }
 
@@ -453,6 +531,15 @@ class Downloader(
             download.status = Download.State.DOWNLOADED
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
+            if (SpaceChecker.isNoSpaceError(error)) {
+                // The disk filled up mid-chapter: pause the whole queue with the one
+                // low-space message instead of an error per chapter. NonCancellable because
+                // the pause cancels this download's own job.
+                logcat(LogPriority.ERROR, error)
+                download.status = Download.State.QUEUE
+                withContext(NonCancellable) { pauseForLowSpace() }
+                return
+            }
             // If the page list threw, it will resume here
             logcat(LogPriority.ERROR, error)
             download.status = Download.State.ERROR
@@ -499,6 +586,9 @@ class Downloader(
             page.status = Page.State.Ready
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
+            // A full disk is not a per-page error: bubble it up so downloadChapter turns it
+            // into the single deliberate low-space pause instead of an error per page.
+            if (SpaceChecker.isNoSpaceError(e)) throw e
             // Mark this page as error and allow to download the remaining
             page.progress = 0
             page.status = Page.State.Error(e)
@@ -810,5 +900,84 @@ class Downloader(
     }
 }
 
-// Arbitrary minimum required space to start a download: 200 MB
-private const val MIN_DISK_SPACE = 200L * 1024 * 1024
+/**
+ * Smart Downloads (Item 2) storage checks. Deliberately lean: a [StatFs] lookup only when a
+ * queue starts or a download fails — no polling, no watchers, no background work, in keeping
+ * with the RAM/smoothness priority on the lower-end devices.
+ */
+private object SpaceChecker {
+
+    /** Free space must stay above this floor; below it the download queue pauses itself. */
+    const val SAFETY_FLOOR_BYTES = 250L * 1024 * 1024
+
+    /** Downloaded chapters sampled for the up-front estimate; caps the disk walk. */
+    private const val MAX_ESTIMATE_SAMPLES = 10
+
+    /** Depth cap for sizing a downloaded chapter entry (chapter dir -> page files). */
+    private const val MAX_SIZE_DEPTH = 3
+
+    /**
+     * Free bytes on the volume holding [dir] (the app's files dir at queue start), or -1 when
+     * it can't be determined — unknown space never pauses anything.
+     */
+    fun freeSpaceBytes(dir: File?): Long {
+        val path = dir?.absolutePath ?: return -1L
+        return try {
+            val stat = StatFs(path)
+            stat.availableBlocksLong * stat.blockSizeLong
+        } catch (_: Exception) {
+            -1L
+        }
+    }
+
+    fun isLowSpace(freeSpaceBytes: Long): Boolean =
+        freeSpaceBytes != -1L && freeSpaceBytes < SAFETY_FLOOR_BYTES
+
+    /**
+     * True when [error] or any cause in its chain reports a full disk: an [IOException] (or a
+     * wrapped errno) whose message contains "no space", e.g. "No space left on device".
+     */
+    fun isNoSpaceError(error: Throwable?): Boolean {
+        var current = error
+        while (current != null) {
+            val message = current.message.orEmpty()
+            val reportsNoSpace = message.contains("no space", ignoreCase = true) ||
+                message.contains("ENOSPC")
+            if (reportsNoSpace && (current is IOException || current.javaClass.simpleName.contains("Errno"))) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
+    }
+
+    /**
+     * Estimates the bytes needed for [queuedCount] queued chapters from the on-disk sizes of
+     * chapters of the same series that are already downloaded: the average sampled chapter
+     * size times the queued count. Returns null when there is no basis (nothing downloaded
+     * yet, or every sampled entry measured zero) — callers must stay silent on null.
+     */
+    fun estimateQueuedBytes(downloadedEntries: List<UniFile>, queuedCount: Int): Long? {
+        if (queuedCount <= 0) return null
+        val sizes = downloadedEntries
+            .take(MAX_ESTIMATE_SAMPLES)
+            .map { entrySizeBytes(it, depth = 0) }
+            .filter { it > 0 }
+        if (sizes.isEmpty()) return null
+        return sizes.sum() / sizes.size * queuedCount
+    }
+
+    /** Recursive on-disk size of a chapter entry (a folder of pages or a single CBZ file). */
+    private fun entrySizeBytes(entry: UniFile, depth: Int): Long {
+        return try {
+            when {
+                entry.isFile -> entry.length().coerceAtLeast(0L)
+                entry.isDirectory && depth < MAX_SIZE_DEPTH ->
+                    entry.listFiles().orEmpty().sumOf { entrySizeBytes(it, depth + 1) }
+                else -> 0L
+            }
+        } catch (_: Exception) {
+            0L
+        }
+    }
+}
