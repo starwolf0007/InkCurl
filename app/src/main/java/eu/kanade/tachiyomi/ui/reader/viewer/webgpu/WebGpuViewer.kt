@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.graphics.PointF
 import android.graphics.Rect
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -312,6 +313,35 @@ open class WebGpuViewer(
 
     /** True while [pinnedFromPage] is drawing [page]'s image, as itself or as a spread side. */
     private fun isPinned(page: ViewerPage): Boolean = isPinnedImage(page.imagePage)
+
+    /** A fold/unfold refresh is waiting for a page turn to settle - see [onConfigurationChanged]. */
+    @Volatile
+    private var configurationRefreshPending = false
+
+    /**
+     * Re-checks once per frame while a turn is in flight, then applies the deferred refresh.
+     * A vsync callback chain, not a watcher: it posts only while a refresh is pending, and
+     * stops for good when the turn settles or the viewer is destroyed.
+     */
+    private val configurationRefreshFrameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (destroyed || !configurationRefreshPending) return
+            if (isTurnInFlight()) {
+                Choreographer.getInstance().postFrameCallback(this)
+            } else {
+                configurationRefreshPending = false
+                applyConfigurationRefresh()
+            }
+        }
+    }
+
+    /**
+     * True while a page turn is under the finger or animating: the finger holds it
+     * ([ca.mpreg.webgpuviewer.viewer.ImageViewerState.turnHeld]), it sits part-turned
+     * (pageOffset), or its settle/turn animation is still running (animationJob).
+     */
+    private fun isTurnInFlight(): Boolean =
+        pager.state.turnHeld || pager.state.pageOffset != 0f || pager.state.animationJob?.isActive == true
 
     /** Images swapped out while [pinnedFromPage] was still drawing them, i.e. mid page turn. */
     private val deferredCleanup = mutableListOf<ImagePage>()
@@ -836,6 +866,52 @@ open class WebGpuViewer(
         }
     }
 
+    /**
+     * The activity survived a fold/unfold (it declares configChanges for it), so this viewer -
+     * and with it the current page, its scroll/zoom state and the [loneIndices]/[shiftedChapters]
+     * pairing state - is still the live one. The surface resizes on its own and [isDualPageMode]
+     * reads its width live, so spreads re-pair on the next frame; what remains is dropping the
+     * size-specific state built for the old surface: cached spread compositions and transition
+     * renders, and the decode/download queues, which [preloadPages] resets via [resetQueues] so
+     * queued pages are re-asked for (and decode) in the new size's window and order. Decoded
+     * pages are full-resolution and not sized to the surface, so they are kept as they are.
+     *
+     * Mid-turn this must not yank the page out from under the finger, so while a turn is in
+     * flight the refresh is deferred until it settles - see
+     * [configurationRefreshFrameCallback]. Nothing here touches [loneIndices] or
+     * [shiftedChapters]: the pairing a wide page established survives the fold.
+     */
+    fun onConfigurationChanged() {
+        if (destroyed) return
+        if (isTurnInFlight()) {
+            if (!configurationRefreshPending) {
+                configurationRefreshPending = true
+                Choreographer.getInstance().postFrameCallback(configurationRefreshFrameCallback)
+            }
+            return
+        }
+        applyConfigurationRefresh()
+    }
+
+    /** [onConfigurationChanged] with no turn in flight. */
+    private fun applyConfigurationRefresh() {
+        if (destroyed) return
+        val current = currentPage
+        synchronized(lock) {
+            for (cached in pageCache.values) {
+                val reader = cached as? ViewerReaderPage ?: continue
+                reader.spreadPage?.let(::cleanupImage)
+                reader.spreadPage = null
+            }
+        }
+        Transition.invalidateCache()
+        if (current != null) {
+            // resetQueues(window) runs inside, over the current page's preload window.
+            preloadPages(current)
+        }
+        pager.state.invalidate()
+    }
+
     /** The half a spread opens on: right reading right-to-left, left otherwise. */
     private val anchorPosition get() = if (isReversed) SpreadPosition.RIGHT else SpreadPosition.LEFT
 
@@ -1160,6 +1236,8 @@ open class WebGpuViewer(
     override fun destroy() {
         // Before the interrupt: taken mid-decode, only the flag stops the worker parking.
         destroyed = true
+        configurationRefreshPending = false
+        Choreographer.getInstance().removeFrameCallback(configurationRefreshFrameCallback)
         scope.cancel()
         pageTurnSound?.release()
         pageTurnSound = null
