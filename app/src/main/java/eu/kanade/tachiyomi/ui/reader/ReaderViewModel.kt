@@ -323,6 +323,7 @@ class ReaderViewModel(
     }
 
     override fun onCleared() {
+        flushPendingProgress()
         val currentChapters = state.value.viewerChapters
         if (currentChapters != null) {
             currentChapters.unref()
@@ -685,6 +686,18 @@ class ReaderViewModel(
                 saveChapterProgress()
             }
         }
+    }
+
+    /**
+     * Flushes any pending chapter progress immediately.
+     *
+     * Belt-and-braces cover for lifecycle paths that bypass the
+     * [ReaderActivity.onPause] -> [saveHistory] flush (e.g. ViewModel
+     * clearance or Activity stop). Safe to call unconditionally:
+     * [saveChapterProgress] no-ops when there is no pending progress.
+     */
+    fun flushPendingProgress() {
+        saveChapterProgress()
     }
 
     /**
