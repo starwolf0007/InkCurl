@@ -9,7 +9,7 @@ import tachiyomi.domain.source.service.SourceManager
 
 /**
  * Resolves which installed sources count as "comics" sources and which count as "manga"
- * sources. One tag system, two consumers: the Library Home chips and Get New Books scoping.
+ * sources. One tag system, two consumers: the Library Home chips and Get New Stories scoping.
  *
  * A source is comics when the user tagged it (stored by id in [SourcePreferences.comicsSources],
  * same fragility tolerance as pins) or when it matches the built-in starter list. The built-in

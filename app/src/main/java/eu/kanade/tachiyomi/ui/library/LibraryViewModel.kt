@@ -140,7 +140,7 @@ class LibraryViewModel(
                 .take(CONTINUE_READING_LIMIT),
         )
     }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), HomeData())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeData())
 
     /**
      * True cover aspects (width / height) learned from Coil loads this session, keyed by manga id.
