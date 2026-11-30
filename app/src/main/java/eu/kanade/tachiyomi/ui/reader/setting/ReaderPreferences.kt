@@ -32,7 +32,12 @@ class ReaderPreferences(
     private fun migrateCropBorders() {
         val stored = preferenceStore.getAll()["crop_borders"] ?: return
         if (stored is Boolean) {
-            cropBorders.set(if (stored) TrimMode.SAFE else TrimMode.OFF)
+            // Through the store directly, never through [cropBorders]: this init block
+            // runs before that property is initialised, so touching it here would NPE
+            // during construction - a crash on launch for exactly the upgrading users
+            // carrying a stored Boolean this migration exists for.
+            preferenceStore.getEnum("crop_borders", TrimMode.SAFE)
+                .set(if (stored) TrimMode.SAFE else TrimMode.OFF)
         }
     }
 

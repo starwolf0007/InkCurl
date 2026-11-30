@@ -183,8 +183,11 @@ open class WebGpuViewer(
      * median of the chapter's first [LOCK_SAMPLES] measured pages; once locked, a page
      * whose own trim stays within [LOCK_TOLERANCE] of it is shown with the locked trim,
      * and only a page differing by more replaces the lock (a genuinely different scan -
-     * a colour insert, a differently-cropped chapter section). Changes apply at decode
-     * time only; nothing ever animates a trim change.
+     * a colour insert, a differently-cropped chapter section). The page that completes
+     * the lock shows the locked trim too, and the earlier sample pages still cached are
+     * rewritten with it, so the opening never breathes. The locked trim is always
+     * clamped per page so it never crops past that page's own measured trim - artwork
+     * is never cut. Changes apply at decode time only; nothing ever animates a trim change.
      *
      * Rects are held as fractions of the page size, so one lock serves every page in the
      * chapter even if a page was scanned at a different resolution.
@@ -193,8 +196,35 @@ open class WebGpuViewer(
         val samples = ArrayList<FloatArray>()
         var locked: FloatArray? = null
 
+        /** True only for the [resolve] call that completed the lock - see [lockedTrimFor]. */
+        var justLocked: Boolean = false
+            private set
+
+        /**
+         * [locked] clamped so it never crops more than [candidate]'s own page measured.
+         * Fractions are content-box coordinates (l/t/r/b), so the clamp runs on crop
+         * amounts per edge, not on the coordinates themselves: the left/top crops are
+         * the coordinates (lesser crop = lesser coordinate), while the right/bottom
+         * crops are what is past the coordinate (lesser crop = GREATER coordinate).
+         * The result is the union of the two boxes - every bit of the page's own ink
+         * survives, and the lock only ever shrinks a crop toward the chapter norm,
+         * never enlarges one past this page's own measured trim. A full-bleed page
+         * (candidate ≈ the whole page, all crops ≈ 0) therefore comes out untrimmed
+         * whatever the lock says.
+         */
+        fun clampLockedTo(candidate: FloatArray): FloatArray {
+            val current = locked ?: return candidate
+            return floatArrayOf(
+                minOf(current[0], candidate[0]),
+                minOf(current[1], candidate[1]),
+                maxOf(current[2], candidate[2]),
+                maxOf(current[3], candidate[3]),
+            )
+        }
+
         /** Offers [candidate] (fractions l/t/r/b); returns the fractions to actually show. */
         fun resolve(candidate: FloatArray): FloatArray {
+            justLocked = false
             val current = locked
             if (current == null) {
                 samples.add(candidate)
@@ -202,6 +232,11 @@ open class WebGpuViewer(
                     locked = FloatArray(4) { i ->
                         samples.map { it[i] }.sorted()[samples.size / 2]
                     }
+                    justLocked = true
+                    // The completing page shows the lock too, not its own candidate:
+                    // returning the candidate here would give the opening pages three
+                    // different trims and then a jump to the median on the next page.
+                    return clampLockedTo(candidate)
                 }
                 return candidate
             }
@@ -212,8 +247,9 @@ open class WebGpuViewer(
                 locked = candidate
                 samples.clear()
                 samples.add(candidate)
+                return candidate
             }
-            return locked!!
+            return clampLockedTo(candidate)
         }
 
         companion object {
@@ -1229,13 +1265,55 @@ open class WebGpuViewer(
             measured.right.toFloat() / width,
             measured.bottom.toFloat() / height,
         )
-        val shown = chapterTrimLocks.getOrPut(chapterId) { ChapterTrimLock() }.resolve(candidate)
+        val trimLock = chapterTrimLocks.getOrPut(chapterId) { ChapterTrimLock() }
+        val shown = trimLock.resolve(candidate)
+        if (trimLock.justLocked) {
+            // The pages that supplied the earlier samples already had their own
+            // candidate assigned as Image.trim in buildPage - rewrite them with the
+            // lock (clamped to each page's own measured trim, as resolve does) so the
+            // whole opening shows the one locked trim instead of three sample trims.
+            reapplyLockedTrim(trimLock, chapterId, except = page)
+        }
         return Rect(
             (shown[0] * width).roundToInt(),
             (shown[1] * height).roundToInt(),
             (shown[2] * width).roundToInt(),
             (shown[3] * height).roundToInt(),
         )
+    }
+
+    /**
+     * Re-applies a just-completed chapter [lock] to the earlier sample pages still in
+     * [pageCache]: each cached page of the chapter with a [ViewerReaderPage.measuredTrim]
+     * gets its [Image.trim] rewritten to the lock clamped against its own measured trim
+     * (see [ChapterTrimLock.clampLockedTo]), scaled to that page's own size. Pages no
+     * longer cached need nothing - if one is decoded again it resolves against the
+     * finished lock. Must hold [lock] (the viewer lock; [trimLock] is the trim lock).
+     */
+    private fun reapplyLockedTrim(trimLock: ChapterTrimLock, chapterId: Long?, except: ViewerReaderPage) {
+        if (trimLock.locked == null) return
+        for (cached in pageCache.values) {
+            val reader = cached as? ViewerReaderPage ?: continue
+            if (reader === except) continue
+            if (reader.page.chapter.chapter.id != chapterId) continue
+            val own = reader.measuredTrim ?: continue
+            val image = (reader.imagePage as? ImagePage.ImageSingle)?.image ?: continue
+            if (image.width <= 0 || image.height <= 0) continue
+            val ownFractions = floatArrayOf(
+                own.left.toFloat() / image.width,
+                own.top.toFloat() / image.height,
+                own.right.toFloat() / image.width,
+                own.bottom.toFloat() / image.height,
+            )
+            val applied = trimLock.clampLockedTo(ownFractions)
+            image.trim = Rect(
+                (applied[0] * image.width).roundToInt(),
+                (applied[1] * image.height).roundToInt(),
+                (applied[2] * image.width).roundToInt(),
+                (applied[3] * image.height).roundToInt(),
+            )
+        }
+        pager.state.invalidate()
     }
 
     /** Registers whether [page] stands alone, for [spreadStartIndex]. Must hold [lock]. */
