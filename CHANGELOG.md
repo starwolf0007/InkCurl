@@ -11,6 +11,7 @@ All notable changes to Foldchiyomi are documented here. For the changes it inher
 - Fixed WebView crashing for sources that set an Origin header ([@AntsyLich](https://github.com/AntsyLich))
 - **Dragging a page turn works better**: dragging backwards by a corner no longer strands or flickers the lifted corner, and a slow drag now turns the page instead of snapping back — the distance needed no longer depends on the screen size ([@arprge](https://github.com/arprge))
 - **Download queue that never started.** If the queue still held old items, adding chapters (for example with **All chapters**) did not start the downloader, so nothing showed progress and nothing finished. It now starts whenever it is stopped.
+- Download worker no longer spins at full CPU while downloads run.
 
 ### Changed
 - Update the sources with the most entries first during library updates ([@AntsyLich](https://github.com/AntsyLich))
