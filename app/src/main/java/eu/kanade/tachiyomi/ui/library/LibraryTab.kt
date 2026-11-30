@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.library
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.graphics.res.animatedVectorResource
@@ -15,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
@@ -30,6 +32,7 @@ import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.library.DeleteLibraryMangaDialog
 import eu.kanade.presentation.library.LibrarySettingsDialog
 import eu.kanade.presentation.library.components.LibraryContent
+import eu.kanade.presentation.library.components.LibraryHomeContent
 import eu.kanade.presentation.library.components.LibraryToolbar
 import eu.kanade.presentation.library.components.LocalComicsGuide
 import eu.kanade.presentation.manga.components.LibraryBottomActionMenu
@@ -172,6 +175,52 @@ data object LibraryTab : Tab {
                         onOpenLocalSource = { navigator.push(BrowseSourceScreen(LocalSource.ID, null)) },
                         onOpenGettingStarted = { handler.openUri(GETTING_STARTED_URL) },
                         modifier = Modifier.padding(contentPadding),
+                    )
+                }
+                state.homeEnabled && state.searchQuery.isNullOrEmpty() -> {
+                    val configuration = LocalConfiguration.current
+                    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                    val homeColumns by remember(isLandscape) {
+                        viewModel.getHomeColumnsForOrientation(isLandscape)
+                    }
+                    LibraryHomeContent(
+                        continueReading = state.continueReading,
+                        items = state.homeItems,
+                        magazineItems = state.magazineItems,
+                        magazineIds = state.magazineIds,
+                        chip = state.homeChip,
+                        onChipChange = viewModel::setHomeChip,
+                        selection = state.selection,
+                        contentPadding = contentPadding,
+                        columns = homeColumns,
+                        onRefresh = { onClickRefresh(null) },
+                        onClickManga = { navigator.push(MangaScreen(it)) },
+                        onContinueReadingClicked = { entry ->
+                            val libraryManga = state.libraryData.favoritesById[entry.mangaId]?.libraryManga
+                            if (libraryManga != null) {
+                                scope.launch {
+                                    val chapter = viewModel.getNextUnreadChapter(libraryManga.manga)
+                                    if (chapter != null) {
+                                        context.startActivity(
+                                            ReaderActivity.newIntent(context, chapter.mangaId, chapter.id),
+                                        )
+                                    } else {
+                                        snackbarHostState.showSnackbar(
+                                            context.stringResource(MR.strings.no_next_chapter),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        onToggleSelection = { libraryManga ->
+                            val category = state.activeCategory ?: state.displayedCategories.firstOrNull()
+                            if (category != null) {
+                                viewModel.toggleSelection(category, libraryManga)
+                            }
+                        },
+                        onToggleMagazine = viewModel::toggleMagazine,
+                        getLearnedAspect = viewModel::learnedCoverAspect,
+                        onAspectLearned = viewModel::onCoverAspectLearned,
                     )
                 }
                 else -> {

@@ -1109,4 +1109,24 @@
     <string name="donationCampaign.paragraph3">Regardless, Mihon will continue to be maintained by me and the volunteers, and it will stay open source.</string>
     <string name="donationCampaign.contactPlatform">Discord</string>
     <string name="donationCampaign.dismiss">Dismiss</string>
+
+    <!-- Library Home -->
+    <string name="label_my_library">My Library</string>
+    <string name="get_new_stories">Get New Stories</string>
+    <string name="label_manga">Manga</string>
+    <string name="label_comics">Comics</string>
+    <string name="label_your_magazines">Your Magazines</string>
+    <string name="label_continue_reading">Continue Reading</string>
+    <string name="magazines_empty">Nothing here yet. Long-press a book in your library and choose "Mark as magazine" to put it in this section.</string>
+    <string name="home_chip_empty">Nothing in this section yet.</string>
+    <string name="action_mark_as_magazine">Mark as magazine</string>
+    <string name="action_remove_from_magazines">Remove from Magazines</string>
+    <string name="action_select_item">Select</string>
+    <string name="pref_library_home">Open app to My Library</string>
+    <string name="pref_library_home_summary">Show the Library Home view (big true-shape covers, Continue Reading, Magazines) instead of the classic category view</string>
+    <string name="action_tag_comics_source">This is a comics source</string>
+    <string name="action_untag_comics_source">Not a comics source</string>
+    <string name="get_new_stories_scope_all">Searching all sources</string>
+    <string name="get_new_stories_scope_manga">Searching manga sources only</string>
+    <string name="get_new_stories_scope_comics">Searching comics sources only</string>
 </resources>

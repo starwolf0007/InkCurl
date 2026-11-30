@@ -52,3 +52,52 @@ enum class MangaCover(val ratio: Float) {
 }
 
 private val CoverPlaceholderColor = Color(0x1F888888)
+
+/** Placeholder aspect (width / height) used until a cover's true shape has been learned. */
+const val COVER_PLACEHOLDER_ASPECT = 2f / 3f
+
+/**
+ * Cover shown at its natural (true) aspect ratio instead of being cropped into a fixed
+ * [MangaCover] ratio. The caller owns the aspect: pass the learned aspect for this cover, or
+ * [COVER_PLACEHOLDER_ASPECT] until the first load reports the image's intrinsic size through
+ * [onAspectLearned]. Once an aspect is learned for an item it must never be re-measured.
+ */
+@Composable
+fun MangaCoverNatural(
+    data: Any?,
+    aspectRatio: Float,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "",
+    shape: Shape = MaterialTheme.shapes.extraSmall,
+    onAspectLearned: ((Float) -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    AsyncImage(
+        model = data,
+        placeholder = ColorPainter(CoverPlaceholderColor),
+        error = rememberResourceBitmapPainter(id = R.drawable.cover_error),
+        contentDescription = contentDescription,
+        modifier = modifier
+            .aspectRatio(aspectRatio.coerceIn(0.2f, 5f))
+            .clip(shape)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
+        contentScale = ContentScale.Crop,
+        onSuccess = { state ->
+            if (onAspectLearned != null) {
+                val image = state.result.image
+                if (image.width > 0 && image.height > 0) {
+                    onAspectLearned(image.width.toFloat() / image.height.toFloat())
+                }
+            }
+        },
+    )
+}

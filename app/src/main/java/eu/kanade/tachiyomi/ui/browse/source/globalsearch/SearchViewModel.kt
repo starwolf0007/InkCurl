@@ -232,6 +232,8 @@ abstract class SearchViewModel(
 enum class SourceFilter {
     All,
     PinnedOnly,
+    MangaOnly,
+    ComicsOnly,
 }
 
 sealed interface SearchItemResult {

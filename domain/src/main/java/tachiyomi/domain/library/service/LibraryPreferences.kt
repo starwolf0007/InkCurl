@@ -131,6 +131,17 @@ class LibraryPreferences(
 
     val lastUsedCategory: Preference<Int> = preferenceStore.getInt(Preference.appStateKey("last_used_category"), 0)
 
+    // region Library Home
+
+    /** Manga ids (as strings) the user has marked as magazines for the Library Home section. */
+    val magazineMangaIds: Preference<Set<String>> = preferenceStore.getStringSet("library_home_magazines", emptySet())
+
+    val homePortraitColumns: Preference<Int> = preferenceStore.getInt("library_home_columns_portrait", 2)
+
+    val homeLandscapeColumns: Preference<Int> = preferenceStore.getInt("library_home_columns_landscape", 3)
+
+    // endregion
+
     val categoryTabs: Preference<Boolean> = preferenceStore.getBoolean("display_category_tabs", true)
 
     val categoryNumberOfItems: Preference<Boolean> = preferenceStore.getBoolean("display_number_of_items", false)
