@@ -871,8 +871,8 @@ open class WebGpuViewer(
      * and with it the current page, its scroll/zoom state and the [loneIndices]/[shiftedChapters]
      * pairing state - is still the live one. The surface resizes on its own and [isDualPageMode]
      * reads its width live, so spreads re-pair on the next frame; what remains is dropping the
-     * size-specific state built for the old surface: cached spread compositions and transition
-     * renders, and the decode/download queues, which [preloadPages] resets via [resetQueues] so
+     * size-specific state built for the old surface: cached spread compositions, single pages'
+     * cached fit, and transition renders, and the decode/download queues, which [preloadPages] resets via [resetQueues] so
      * queued pages are re-asked for (and decode) in the new size's window and order. Decoded
      * pages are full-resolution and not sized to the surface, so they are kept as they are.
      *
@@ -902,6 +902,25 @@ open class WebGpuViewer(
                 val reader = cached as? ViewerReaderPage ?: continue
                 reader.spreadPage?.let(::cleanupImage)
                 reader.spreadPage = null
+                // A spread rebuilds at the new size on the next frame, but a single page's
+                // fit lives in its cached home fields, sized for the old surface - left
+                // alone it would render at the old fit indefinitely, double-tap home
+                // included. Re-fit the ones sitting at home, [rehome]-style minus the
+                // animation; a zoomed or panned page keeps its transform, as preserving
+                // it is the point of surviving the fold. The continuous viewer's strip
+                // lays its pages out itself, so it is left to that.
+                if (isContinuous) continue
+                val single = reader.imagePage as? ImagePage.ImageSingle ?: continue
+                if (single is ImagePage.ImageSpread || !single.atHome) continue
+                single.parent = pager.state
+                single.homeScale = -1f
+                single.minScale = 0f
+                single.homeX = 0f
+                single.homeY = 0f
+                single.x = single.homeX
+                single.y = single.homeY
+                single.scale = single.homeScale
+                if (!applyWideZoomIfNeeded(single)) applyFitModeAnchor(single)
             }
         }
         Transition.invalidateCache()
