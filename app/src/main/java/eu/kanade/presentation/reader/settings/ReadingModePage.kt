@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import eu.kanade.domain.manga.model.readerOrientation
 import eu.kanade.domain.manga.model.readingMode
+import eu.kanade.domain.manga.model.trimOverride
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
@@ -153,10 +154,18 @@ private fun ColumnScope.PagerViewerSettings(viewModel: ReaderSettingsViewModel) 
         }
     }
 
-    CheckboxItem(
-        label = stringResource(MR.strings.pref_crop_borders),
-        pref = viewModel.preferences.cropBorders,
-    )
+    // The global trim choice, Off/Safe here as in Settings - Aggressive is per-series
+    // only and lives in the WebGPU sheet above.
+    val cropBorders by viewModel.preferences.cropBorders.collectAsState()
+    SettingsChipRow(MR.strings.pref_trim_page_margins) {
+        listOf(ReaderPreferences.TrimMode.OFF, ReaderPreferences.TrimMode.SAFE).map {
+            FilterChip(
+                selected = it == cropBorders,
+                onClick = { viewModel.preferences.cropBorders.set(it) },
+                label = { Text(stringResource(it.titleRes)) },
+            )
+        }
+    }
 
     CheckboxItem(
         label = stringResource(MR.strings.pref_landscape_zoom),
@@ -335,10 +344,8 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
     )
 
     if (continuous) {
-        CheckboxItem(
-            label = stringResource(MR.strings.pref_crop_borders),
-            pref = viewModel.preferences.cropBordersWebtoon,
-        )
+        // No trim control at all here: trim can never work in the continuous modes, so
+        // the sheet shows only what works in this mode (hide, don't grey out).
     } else {
         val bubbleZoom by viewModel.preferences.bubbleZoom.collectAsState()
         CheckboxItem(
@@ -364,6 +371,27 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
         CheckboxItem(
             label = stringResource(MR.strings.pref_page_turn_sound),
             pref = viewModel.preferences.pageTurnSound,
+        )
+
+        // This series' own trim choice. Aggressive exists only here - it is never a
+        // global default - and "Use default" hands the series back to the global choice.
+        val trimOverride = remember(manga) {
+            manga?.trimOverride ?: ReaderPreferences.TrimOverride.DEFAULT
+        }
+        val globalTrimMode by viewModel.preferences.cropBorders.collectAsState()
+        SettingsChipRow(MR.strings.pref_trim_page_margins) {
+            ReaderPreferences.TrimOverride.entries.map {
+                FilterChip(
+                    selected = it == trimOverride,
+                    onClick = { viewModel.onChangeTrimOverride(it) },
+                    label = { Text(stringResource(it.titleRes)) },
+                )
+            }
+        }
+        Text(
+            text = stringResource((trimOverride.mode ?: globalTrimMode).summaryRes),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
@@ -418,11 +446,6 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
                 )
             }
         }
-
-        CheckboxItem(
-            label = stringResource(MR.strings.pref_crop_borders),
-            pref = viewModel.preferences.cropBorders,
-        )
 
         CheckboxItem(
             label = stringResource(MR.strings.pref_landscape_zoom),

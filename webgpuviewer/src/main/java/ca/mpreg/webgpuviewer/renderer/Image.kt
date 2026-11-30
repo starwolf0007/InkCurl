@@ -296,7 +296,12 @@ class Image private constructor(
                         .minByOrNull { it.second.width().toLong() * it.second.height() }
 
                 if (best != null) {
-                    trim = best.second
+                    // A "trim" that leaves under 3% of the page is not a margin - the
+                    // detector has mistaken content for background (a near-solid page).
+                    // Keeping it would all but erase the page, so it is no trim at all.
+                    val rect = best.second
+                    val kept = rect.width().toLong() * rect.height()
+                    trim = if (kept * 100 >= width.toLong() * height * 3) rect else null
                     // The winning trim colour, unless the caller named one.
                     if (background == null) {
                         val c = best.first

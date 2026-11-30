@@ -15,13 +15,17 @@ import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.source.sourcePreferences
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import tachiyomi.core.common.preference.AndroidPreferenceStore
 import tachiyomi.core.common.preference.PreferenceStore
+import tachiyomi.core.common.preference.getEnum
 import tachiyomi.core.common.preference.plusAssign
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
+
+private const val CROP_BORDERS_KEY = "crop_borders"
 
 @Inject
 class PreferenceRestorer(
@@ -90,7 +94,18 @@ class PreferenceRestorer(
                         }
                     }
                     is BooleanPreferenceValue -> {
-                        if (prefs[key] is Boolean?) {
+                        if (key == CROP_BORDERS_KEY) {
+                            // Backups from before "Trim page margins" carry this key as a
+                            // Boolean; the preference itself is an enum now. Translate it
+                            // the way the in-app migration does instead of dropping it.
+                            val mode = if (value.value) {
+                                ReaderPreferences.TrimMode.SAFE
+                            } else {
+                                ReaderPreferences.TrimMode.OFF
+                            }
+                            preferenceStore.getEnum(CROP_BORDERS_KEY, ReaderPreferences.TrimMode.SAFE)
+                                .set(mode)
+                        } else if (prefs[key] is Boolean?) {
                             preferenceStore.getBoolean(key).set(value.value)
                         }
                     }

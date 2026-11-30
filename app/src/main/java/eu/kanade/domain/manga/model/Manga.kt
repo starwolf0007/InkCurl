@@ -4,6 +4,7 @@ import android.content.Context
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
@@ -24,6 +25,10 @@ val Manga.readingMode: Long
 
 val Manga.readerOrientation: Long
     get() = viewerFlags and ReaderOrientation.MASK.toLong()
+
+/** This series' own "Trim page margins" choice, or [ReaderPreferences.TrimOverride.DEFAULT]. */
+val Manga.trimOverride: ReaderPreferences.TrimOverride
+    get() = ReaderPreferences.TrimOverride.fromFlag(viewerFlags and ReaderPreferences.TrimOverride.MASK)
 
 val Manga.downloadedFilter: TriState
     get() {

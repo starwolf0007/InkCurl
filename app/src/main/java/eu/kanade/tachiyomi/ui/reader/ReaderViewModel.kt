@@ -916,10 +916,40 @@ class ReaderViewModel(
         }
     }
 
+    private var trimOverrideJob: Job? = null
+
+    /**
+     * Updates the trim choice for the open manga. Trim is measured at decode time, so the
+     * viewer chapters reload - the same handoff [setMangaReadingMode] makes - and the new
+     * viewer re-measures its pages under the new choice.
+     */
+    fun setMangaTrimOverride(override: ReaderPreferences.TrimOverride) {
+        val manga = manga ?: return
+        trimOverrideJob?.cancel()
+        trimOverrideJob = viewModelScope.launch(Dispatchers.IO) {
+            setMangaViewerFlags.awaitSetTrimOverride(manga.id, override.flagValue)
+            val updatedManga = getManga.await(manga.id)
+            val currChapters = state.value.viewerChapters
+            if (currChapters != null) {
+                val currChapter = currChapters.currChapter
+                currChapter.requestedPage = currChapter.chapter.last_page_read
+
+                mutableState.update { it.copy(manga = updatedManga) }
+                eventChannel.send(Event.ReloadViewerChapters)
+            }
+        }
+    }
+
     fun toggleCropBorders(): Boolean {
         val isPagerType = ReadingMode.isPagerType(getMangaReadingMode())
         return if (isPagerType) {
-            readerPreferences.cropBorders.toggle()
+            val next = if (readerPreferences.cropBorders.get() == ReaderPreferences.TrimMode.OFF) {
+                ReaderPreferences.TrimMode.SAFE
+            } else {
+                ReaderPreferences.TrimMode.OFF
+            }
+            readerPreferences.cropBorders.set(next)
+            next != ReaderPreferences.TrimMode.OFF
         } else {
             readerPreferences.cropBordersWebtoon.toggle()
         }

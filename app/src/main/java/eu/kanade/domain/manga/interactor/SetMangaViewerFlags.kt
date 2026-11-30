@@ -2,6 +2,7 @@ package eu.kanade.domain.manga.interactor
 
 import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
@@ -16,6 +17,15 @@ class SetMangaViewerFlags(
         mangaRepository.update(
             MangaUpdate(id) {
                 viewerFlags = manga.viewerFlags.setFlag(flag, ReadingMode.MASK.toLong())
+            },
+        )
+    }
+
+    suspend fun awaitSetTrimOverride(id: Long, flag: Long) {
+        val manga = mangaRepository.getMangaById(id)
+        mangaRepository.update(
+            MangaUpdate(id) {
+                viewerFlags = manga.viewerFlags.setFlag(flag, ReaderPreferences.TrimOverride.MASK)
             },
         )
     }

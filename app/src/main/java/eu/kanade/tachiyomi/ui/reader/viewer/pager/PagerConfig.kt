@@ -64,7 +64,10 @@ class PagerConfig(
             .register({ zoomTypeFromPreference(it) }, { imagePropertyChangedListener?.invoke() })
 
         readerPreferences.cropBorders
-            .register({ imageCropBorders = it }, { imagePropertyChangedListener?.invoke() })
+            .register(
+                { imageCropBorders = it != ReaderPreferences.TrimMode.OFF },
+                { imagePropertyChangedListener?.invoke() },
+            )
 
         readerPreferences.navigateToPan
             .register({ navigateToPan = it })

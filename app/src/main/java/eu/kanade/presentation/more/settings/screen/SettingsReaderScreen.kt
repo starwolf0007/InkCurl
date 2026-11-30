@@ -255,9 +255,15 @@ object SettingsReaderScreen : SearchableSettings {
                         .toMap(),
                     title = stringResource(MR.strings.pref_zoom_start),
                 ),
-                Preference.PreferenceItem.SwitchPreference(
+                // The global choice is Off/Safe only: Aggressive is a per-series
+                // choice in the reader sheet, never a global default.
+                Preference.PreferenceItem.ListPreference(
                     preference = readerPreferences.cropBorders,
-                    title = stringResource(MR.strings.pref_crop_borders),
+                    entries = listOf(
+                        ReaderPreferences.TrimMode.OFF,
+                        ReaderPreferences.TrimMode.SAFE,
+                    ).associateWith { stringResource(it.titleRes) },
+                    title = stringResource(MR.strings.pref_trim_page_margins),
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.landscapeZoom,
