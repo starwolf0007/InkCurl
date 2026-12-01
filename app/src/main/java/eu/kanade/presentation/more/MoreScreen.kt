@@ -67,137 +67,139 @@ fun MoreScreen(
     val uriHandler = LocalUriHandler.current
 
     Scaffold(containerColor = MaterialTheme.paperBackground) { contentPadding ->
-        ScrollbarLazyColumn(contentPadding = contentPadding) {
-            item {
-                MoreSummaryCard(
-                    libraryTitlesCount = libraryTitlesCount,
-                    downloadedChaptersCount = downloadedChaptersCount,
-                )
-            }
-
-            item {
-                ListGroupHeader(
-                    text = stringResource(MR.strings.pref_category_reading),
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-            item {
-                MoreGroupCard {
-                    SwitchPreferenceWidget(
-                        title = stringResource(MR.strings.label_downloaded_only),
-                        subtitle = stringResource(MR.strings.downloaded_only_summary),
-                        icon = MaterialSymbols.Rounded.CloudOff,
-                        checked = downloadedOnly,
-                        onCheckedChanged = onDownloadedOnlyChange,
-                    )
-                    MoreGroupDivider()
-                    SwitchPreferenceWidget(
-                        title = stringResource(MR.strings.pref_incognito_mode),
-                        subtitle = stringResource(MR.strings.pref_incognito_mode_summary),
-                        icon = ImageVector.vectorResource(R.drawable.ic_glasses_24dp),
-                        checked = incognitoMode,
-                        onCheckedChanged = onIncognitoModeChange,
+        tachiyomi.presentation.core.components.adaptive.AdaptiveContentContainer {
+            ScrollbarLazyColumn(contentPadding = contentPadding) {
+                item {
+                    MoreSummaryCard(
+                        libraryTitlesCount = libraryTitlesCount,
+                        downloadedChaptersCount = downloadedChaptersCount,
                     )
                 }
-            }
 
-            item {
-                ListGroupHeader(text = stringResource(MR.strings.pref_category_downloads))
-            }
-            item {
-                MoreGroupCard {
-                    val downloadQueueState = downloadQueueStateProvider()
-                    TextPreferenceWidget(
-                        title = stringResource(MR.strings.label_download_queue),
-                        subtitle = when (downloadQueueState) {
-                            DownloadQueueState.Stopped -> null
-                            is DownloadQueueState.Paused -> {
-                                val pending = downloadQueueState.pending
-                                if (pending == 0) {
-                                    stringResource(MR.strings.paused)
-                                } else {
-                                    "${stringResource(MR.strings.paused)} • ${
-                                        pluralStringResource(
-                                            MR.plurals.download_queue_summary,
-                                            count = pending,
-                                            pending,
-                                        )
-                                    }"
+                item {
+                    ListGroupHeader(
+                        text = stringResource(MR.strings.pref_category_reading),
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                item {
+                    MoreGroupCard {
+                        SwitchPreferenceWidget(
+                            title = stringResource(MR.strings.label_downloaded_only),
+                            subtitle = stringResource(MR.strings.downloaded_only_summary),
+                            icon = MaterialSymbols.Rounded.CloudOff,
+                            checked = downloadedOnly,
+                            onCheckedChanged = onDownloadedOnlyChange,
+                        )
+                        MoreGroupDivider()
+                        SwitchPreferenceWidget(
+                            title = stringResource(MR.strings.pref_incognito_mode),
+                            subtitle = stringResource(MR.strings.pref_incognito_mode_summary),
+                            icon = ImageVector.vectorResource(R.drawable.ic_glasses_24dp),
+                            checked = incognitoMode,
+                            onCheckedChanged = onIncognitoModeChange,
+                        )
+                    }
+                }
+
+                item {
+                    ListGroupHeader(text = stringResource(MR.strings.pref_category_downloads))
+                }
+                item {
+                    MoreGroupCard {
+                        val downloadQueueState = downloadQueueStateProvider()
+                        TextPreferenceWidget(
+                            title = stringResource(MR.strings.label_download_queue),
+                            subtitle = when (downloadQueueState) {
+                                DownloadQueueState.Stopped -> null
+                                is DownloadQueueState.Paused -> {
+                                    val pending = downloadQueueState.pending
+                                    if (pending == 0) {
+                                        stringResource(MR.strings.paused)
+                                    } else {
+                                        "${stringResource(MR.strings.paused)} • ${
+                                            pluralStringResource(
+                                                MR.plurals.download_queue_summary,
+                                                count = pending,
+                                                pending,
+                                            )
+                                        }"
+                                    }
                                 }
-                            }
-                            is DownloadQueueState.Downloading -> {
-                                val pending = downloadQueueState.pending
-                                pluralStringResource(
-                                    MR.plurals.download_queue_summary,
-                                    count = pending,
-                                    pending,
-                                )
-                            }
-                        },
-                        icon = MaterialSymbols.Rounded.Download,
-                        onPreferenceClick = onClickDownloadQueue,
-                    )
+                                is DownloadQueueState.Downloading -> {
+                                    val pending = downloadQueueState.pending
+                                    pluralStringResource(
+                                        MR.plurals.download_queue_summary,
+                                        count = pending,
+                                        pending,
+                                    )
+                                }
+                            },
+                            icon = MaterialSymbols.Rounded.Download,
+                            onPreferenceClick = onClickDownloadQueue,
+                        )
+                    }
                 }
-            }
 
-            item {
-                ListGroupHeader(text = stringResource(MR.strings.label_library))
-            }
-            item {
-                MoreGroupCard {
-                    TextPreferenceWidget(
-                        title = stringResource(MR.strings.categories),
-                        icon = MaterialSymbols.AutoMirroredRounded.Label,
-                        onPreferenceClick = onClickCategories,
-                    )
-                    MoreGroupDivider()
-                    TextPreferenceWidget(
-                        title = stringResource(MR.strings.label_stats),
-                        icon = MaterialSymbols.Rounded.QueryStats,
-                        onPreferenceClick = onClickStats,
-                    )
+                item {
+                    ListGroupHeader(text = stringResource(MR.strings.label_library))
                 }
-            }
-
-            item {
-                ListGroupHeader(text = stringResource(MR.strings.more_group_app))
-            }
-            item {
-                MoreGroupCard {
-                    TextPreferenceWidget(
-                        title = stringResource(MR.strings.label_settings),
-                        icon = MaterialSymbols.Rounded.Settings,
-                        onPreferenceClick = onClickSettings,
-                    )
-                    MoreGroupDivider()
-                    TextPreferenceWidget(
-                        title = stringResource(MR.strings.label_data_storage),
-                        icon = MaterialSymbols.Rounded.Storage,
-                        onPreferenceClick = onClickDataAndStorage,
-                    )
-                    MoreGroupDivider()
-                    TextPreferenceWidget(
-                        title = stringResource(MR.strings.label_support_us),
-                        icon = MaterialSymbols.Rounded.VolunteerActivism,
-                        onPreferenceClick = onClickSupport,
-                    )
-                    MoreGroupDivider()
-                    TextPreferenceWidget(
-                        title = stringResource(MR.strings.pref_category_about),
-                        icon = MaterialSymbols.Rounded.Info,
-                        onPreferenceClick = onClickAbout,
-                    )
-                    MoreGroupDivider()
-                    TextPreferenceWidget(
-                        title = stringResource(MR.strings.label_help),
-                        icon = MaterialSymbols.AutoMirroredRounded.Help,
-                        onPreferenceClick = { uriHandler.openUri(Constants.URL_HELP) },
-                    )
+                item {
+                    MoreGroupCard {
+                        TextPreferenceWidget(
+                            title = stringResource(MR.strings.categories),
+                            icon = MaterialSymbols.AutoMirroredRounded.Label,
+                            onPreferenceClick = onClickCategories,
+                        )
+                        MoreGroupDivider()
+                        TextPreferenceWidget(
+                            title = stringResource(MR.strings.label_stats),
+                            icon = MaterialSymbols.Rounded.QueryStats,
+                            onPreferenceClick = onClickStats,
+                        )
+                    }
                 }
-            }
 
-            item {
-                Spacer(modifier = Modifier.height(24.dp))
+                item {
+                    ListGroupHeader(text = stringResource(MR.strings.more_group_app))
+                }
+                item {
+                    MoreGroupCard {
+                        TextPreferenceWidget(
+                            title = stringResource(MR.strings.label_settings),
+                            icon = MaterialSymbols.Rounded.Settings,
+                            onPreferenceClick = onClickSettings,
+                        )
+                        MoreGroupDivider()
+                        TextPreferenceWidget(
+                            title = stringResource(MR.strings.label_data_storage),
+                            icon = MaterialSymbols.Rounded.Storage,
+                            onPreferenceClick = onClickDataAndStorage,
+                        )
+                        MoreGroupDivider()
+                        TextPreferenceWidget(
+                            title = stringResource(MR.strings.label_support_us),
+                            icon = MaterialSymbols.Rounded.VolunteerActivism,
+                            onPreferenceClick = onClickSupport,
+                        )
+                        MoreGroupDivider()
+                        TextPreferenceWidget(
+                            title = stringResource(MR.strings.pref_category_about),
+                            icon = MaterialSymbols.Rounded.Info,
+                            onPreferenceClick = onClickAbout,
+                        )
+                        MoreGroupDivider()
+                        TextPreferenceWidget(
+                            title = stringResource(MR.strings.label_help),
+                            icon = MaterialSymbols.AutoMirroredRounded.Help,
+                            onPreferenceClick = { uriHandler.openUri(Constants.URL_HELP) },
+                        )
+                    }
+                }
+
+                item {
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
             }
         }
     }

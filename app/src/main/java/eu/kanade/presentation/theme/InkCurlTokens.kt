@@ -15,32 +15,70 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 
 /**
- * InkCurl visual tokens shared by the five main screens (Library, Get New Stories,
- * History, Updates, More): a warm paper background on light themes and one fake-glass
- * treatment for floating chrome. Dark themes keep their own background — paper is a
- * light-theme warmth, not a forced colour.
+ * InkCurl visual tokens shared by the main screens (Library, Get New Stories,
+ * History, Updates, More): a warm paper background on light themes, deep ink dark
+ * surface tokens, physical book page-edge slabs, shelf ledges, and one fake-glass
+ * treatment for floating chrome (zero stacked backdrop blur so lower-performance
+ * tablets keep smooth frame pacing).
  */
 val MaterialTheme.paperBackground: Color
     @Composable
     get() = if (colorScheme.background.luminance() > 0.6f) {
         Color(0xFFFBF7F2)
     } else {
-        colorScheme.background
+        Color(0xFF100F12)
+    }
+
+/** Signature InkCurl warm red-orange accent for active reading indicators and subtle highlights. */
+val MaterialTheme.inkCurlAccent: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFD93A1E)
+    } else {
+        Color(0xFFFF5A36)
+    }
+
+/** Opaque paper-slab color for physical page-edge stacks behind manga and comic covers. */
+val MaterialTheme.paperEdgeColor: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFEAE2D6)
+    } else {
+        Color(0xFF2B2831)
+    }
+
+/** Secondary deeper page-edge slab for multi-volume / stacked physical depth. */
+val MaterialTheme.paperEdgeDeepColor: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFDDD3C4)
+    } else {
+        Color(0xFF211E26)
+    }
+
+/** Subtle shelf ledge tone for immersive Shelf mode. */
+val MaterialTheme.shelfLedgeColor: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFE4DACB)
+    } else {
+        Color(0xFF26232C)
     }
 
 /**
- * Fake glass for floating chrome: a translucent surface gradient (never below the ~68%
+ * Fake glass for floating chrome: a translucent surface gradient (never below the ~74%
  * legibility floor at its weakest stop), a bright lifting edge, and a soft shadow, with
- * the content scrolling beneath. There is no backdrop-blur library in the codebase; this
- * is deliberately the strongest honest fake — translucency + edge + shadow together.
+ * the content scrolling beneath. Deliberately avoids stacked backdrop-blur passes so
+ * NXTPAPER / Adreno 613 / Mali-G57 tablets maintain smooth 60-120 Hz scrolling.
  */
 @Composable
 fun Modifier.glassChrome(shape: Shape): Modifier {
     val surface = MaterialTheme.colorScheme.surface
-    val edge = if (MaterialTheme.colorScheme.surface.luminance() > 0.6f) {
-        Color.White.copy(alpha = 0.65f)
+    val isLight = surface.luminance() > 0.6f
+    val edge = if (isLight) {
+        Color.White.copy(alpha = 0.72f)
     } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
     }
     return this
         .shadow(elevation = 8.dp, shape = shape)
@@ -48,8 +86,8 @@ fun Modifier.glassChrome(shape: Shape): Modifier {
         .background(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    surface.copy(alpha = 0.86f),
-                    surface.copy(alpha = 0.72f),
+                    surface.copy(alpha = 0.90f),
+                    surface.copy(alpha = 0.78f),
                 ),
             ),
             shape = shape,

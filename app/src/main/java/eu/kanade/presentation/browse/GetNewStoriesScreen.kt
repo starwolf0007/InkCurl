@@ -74,91 +74,94 @@ fun GetNewStoriesScreen(
     onLongClickItem: (Manga) -> Unit,
     onClickJumpBackIn: (Long) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.paperBackground)
-            .padding(
-                top = contentPadding.calculateTopPadding(),
-                start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
-                end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
-            ),
+    tachiyomi.presentation.core.components.adaptive.AdaptiveContentContainer(
+        modifier = Modifier.background(MaterialTheme.paperBackground),
     ) {
-        OutlinedTextField(
-            value = state.searchQuery ?: "",
-            onValueChange = onChangeSearchQuery,
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            placeholder = { Text(text = stringResource(MR.strings.action_global_search_hint)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = MaterialSymbols.Rounded.Search,
-                    contentDescription = null,
-                )
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-            ),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-        )
-
-        val scopeRes = when (state.sourceFilter) {
-            SourceFilter.MangaOnly -> MR.strings.get_new_stories_scope_manga
-            SourceFilter.ComicsOnly -> MR.strings.get_new_stories_scope_comics
-            else -> MR.strings.get_new_stories_scope_all
-        }
-        Text(
-            text = stringResource(scopeRes),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .fillMaxSize()
+                .padding(
+                    top = contentPadding.calculateTopPadding(),
+                    start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
+                    end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
+                ),
         ) {
-            FilterChip(
-                selected = state.sourceFilter == SourceFilter.All,
-                onClick = { onChangeSearchFilter(SourceFilter.All) },
-                label = { Text(text = stringResource(MR.strings.all)) },
-                colors = inkSelectedChipColors(),
+            OutlinedTextField(
+                value = state.searchQuery ?: "",
+                onValueChange = onChangeSearchQuery,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                placeholder = { Text(text = stringResource(MR.strings.action_global_search_hint)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = MaterialSymbols.Rounded.Search,
+                        contentDescription = null,
+                    )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
             )
-            FilterChip(
-                selected = state.sourceFilter == SourceFilter.MangaOnly,
-                onClick = { onChangeSearchFilter(SourceFilter.MangaOnly) },
-                label = { Text(text = stringResource(MR.strings.label_manga)) },
-                colors = inkSelectedChipColors(),
-            )
-            FilterChip(
-                selected = state.sourceFilter == SourceFilter.ComicsOnly,
-                onClick = { onChangeSearchFilter(SourceFilter.ComicsOnly) },
-                label = { Text(text = stringResource(MR.strings.label_comics)) },
-                colors = inkSelectedChipColors(),
-            )
-        }
 
-        if (state.items.isEmpty()) {
-            // Never searched yet (items only exist once a search runs): discovery state.
-            DiscoveryContent(
-                jumpBackIn = jumpBackIn,
-                bottomPadding = contentPadding.calculateBottomPadding(),
-                onClickJumpBackIn = onClickJumpBackIn,
+            val scopeRes = when (state.sourceFilter) {
+                SourceFilter.MangaOnly -> MR.strings.get_new_stories_scope_manga
+                SourceFilter.ComicsOnly -> MR.strings.get_new_stories_scope_comics
+                else -> MR.strings.get_new_stories_scope_all
+            }
+            Text(
+                text = stringResource(scopeRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
-        } else {
-            GlobalSearchContent(
-                items = state.filteredItems,
-                contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
-                getManga = getManga,
-                onClickSource = onClickSource,
-                onClickItem = onClickItem,
-                onLongClickItem = onLongClickItem,
-            )
+
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = state.sourceFilter == SourceFilter.All,
+                    onClick = { onChangeSearchFilter(SourceFilter.All) },
+                    label = { Text(text = stringResource(MR.strings.all)) },
+                    colors = inkSelectedChipColors(),
+                )
+                FilterChip(
+                    selected = state.sourceFilter == SourceFilter.MangaOnly,
+                    onClick = { onChangeSearchFilter(SourceFilter.MangaOnly) },
+                    label = { Text(text = stringResource(MR.strings.label_manga)) },
+                    colors = inkSelectedChipColors(),
+                )
+                FilterChip(
+                    selected = state.sourceFilter == SourceFilter.ComicsOnly,
+                    onClick = { onChangeSearchFilter(SourceFilter.ComicsOnly) },
+                    label = { Text(text = stringResource(MR.strings.label_comics)) },
+                    colors = inkSelectedChipColors(),
+                )
+            }
+
+            if (state.items.isEmpty()) {
+                // Never searched yet (items only exist once a search runs): discovery state.
+                DiscoveryContent(
+                    jumpBackIn = jumpBackIn,
+                    bottomPadding = contentPadding.calculateBottomPadding(),
+                    onClickJumpBackIn = onClickJumpBackIn,
+                )
+            } else {
+                GlobalSearchContent(
+                    items = state.filteredItems,
+                    contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
+                    getManga = getManga,
+                    onClickSource = onClickSource,
+                    onClickItem = onClickItem,
+                    onLongClickItem = onLongClickItem,
+                )
+            }
         }
     }
 }
