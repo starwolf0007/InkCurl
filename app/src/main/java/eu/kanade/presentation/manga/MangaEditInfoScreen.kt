@@ -73,8 +73,30 @@ fun MangaEditInfoScreen(
     // stays silent. Save pops the screen via Event.Saved -> navigator.pop(),
     // which does not go through either back path below, so a successful save
     // never prompts.
-    val initialForm = remember { state.editFormSnapshot() }
+    var initialForm by remember { mutableStateOf(state.editFormSnapshot()) }
     val isDirty = state.editFormSnapshot() != initialForm
+
+    // Accepting a suggestion is NOT an unsaved edit: the ViewModel persists
+    // it straight away and rewrites that one form field to the source value.
+    // Rebase just that field in the baseline to the value the ViewModel
+    // applies (the suggestion's source value, in form shape), so an
+    // accept-only visit stays clean. Typing in any other field is untouched
+    // by this and still reads dirty. Tracker fill deliberately does NOT go
+    // through here — filled values are unsaved and must stay dirty.
+    val handleAcceptSuggestion: (MetadataSuggestion) -> Unit = { suggestion ->
+        onAcceptSuggestion(suggestion.field)
+        val source = suggestion.sourceValue
+        initialForm = when (suggestion.field) {
+            MetadataField.TITLE -> initialForm.copy(title = source ?: "")
+            MetadataField.AUTHOR -> initialForm.copy(author = source ?: "")
+            MetadataField.ARTIST -> initialForm.copy(artist = source ?: "")
+            MetadataField.DESCRIPTION -> initialForm.copy(description = source ?: "")
+            MetadataField.GENRE -> initialForm.copy(genres = source ?: "")
+            MetadataField.STATUS -> source?.toLongOrNull()
+                ?.let { initialForm.copy(status = it) }
+                ?: initialForm
+        }
+    }
     val requestNavigateUp: () -> Unit = {
         if (isDirty) {
             showDiscardConfirm = true
@@ -142,7 +164,7 @@ fun MangaEditInfoScreen(
                     locked = book.userEdits.title != null,
                     sourceValue = book.remoteTitle,
                     suggestion = state.suggestions.forField(MetadataField.TITLE),
-                    onAcceptSuggestion = onAcceptSuggestion,
+                    onAcceptSuggestion = handleAcceptSuggestion,
                     onDismissSuggestion = onDismissSuggestion,
                 )
             }
@@ -154,7 +176,7 @@ fun MangaEditInfoScreen(
                     locked = book.userEdits.author != null,
                     sourceValue = book.remoteAuthor,
                     suggestion = state.suggestions.forField(MetadataField.AUTHOR),
-                    onAcceptSuggestion = onAcceptSuggestion,
+                    onAcceptSuggestion = handleAcceptSuggestion,
                     onDismissSuggestion = onDismissSuggestion,
                 )
             }
@@ -166,7 +188,7 @@ fun MangaEditInfoScreen(
                     locked = book.userEdits.artist != null,
                     sourceValue = book.remoteArtist,
                     suggestion = state.suggestions.forField(MetadataField.ARTIST),
-                    onAcceptSuggestion = onAcceptSuggestion,
+                    onAcceptSuggestion = handleAcceptSuggestion,
                     onDismissSuggestion = onDismissSuggestion,
                 )
             }
@@ -178,7 +200,7 @@ fun MangaEditInfoScreen(
                     locked = book.userEdits.genre != null,
                     sourceValue = book.remoteGenre?.joinToString(", "),
                     suggestion = state.suggestions.forField(MetadataField.GENRE),
-                    onAcceptSuggestion = onAcceptSuggestion,
+                    onAcceptSuggestion = handleAcceptSuggestion,
                     onDismissSuggestion = onDismissSuggestion,
                     supportingHint = stringResource(MR.strings.edit_info_genres_hint),
                 )
@@ -190,7 +212,7 @@ fun MangaEditInfoScreen(
                     locked = book.userEdits.status != null,
                     sourceValue = statusLabel(book.remoteStatus),
                     suggestion = state.suggestions.forField(MetadataField.STATUS),
-                    onAcceptSuggestion = onAcceptSuggestion,
+                    onAcceptSuggestion = handleAcceptSuggestion,
                     onDismissSuggestion = onDismissSuggestion,
                 )
             }
@@ -202,7 +224,7 @@ fun MangaEditInfoScreen(
                     locked = book.userEdits.description != null,
                     sourceValue = book.remoteDescription,
                     suggestion = state.suggestions.forField(MetadataField.DESCRIPTION),
-                    onAcceptSuggestion = onAcceptSuggestion,
+                    onAcceptSuggestion = handleAcceptSuggestion,
                     onDismissSuggestion = onDismissSuggestion,
                     singleLine = false,
                     minLines = 4,
@@ -320,7 +342,7 @@ private fun EditField(
     locked: Boolean,
     sourceValue: String?,
     suggestion: MetadataSuggestion?,
-    onAcceptSuggestion: (MetadataField) -> Unit,
+    onAcceptSuggestion: (MetadataSuggestion) -> Unit,
     onDismissSuggestion: (MetadataSuggestion) -> Unit,
     supportingHint: String? = null,
     singleLine: Boolean = true,
@@ -360,7 +382,7 @@ private fun EditField(
             SuggestionCard(
                 suggestion = suggestion,
                 displayValue = suggestion.sourceValue?.truncatedForDisplay(singleLine),
-                onAccept = { onAcceptSuggestion(suggestion.field) },
+                onAccept = { onAcceptSuggestion(suggestion) },
                 onDismiss = { onDismissSuggestion(suggestion) },
             )
         }
@@ -384,7 +406,7 @@ private fun StatusField(
     locked: Boolean,
     sourceValue: String,
     suggestion: MetadataSuggestion?,
-    onAcceptSuggestion: (MetadataField) -> Unit,
+    onAcceptSuggestion: (MetadataSuggestion) -> Unit,
     onDismissSuggestion: (MetadataSuggestion) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall)) {
@@ -429,7 +451,7 @@ private fun StatusField(
             SuggestionCard(
                 suggestion = suggestion,
                 displayValue = suggestion.sourceValue?.toLongOrNull()?.let { statusLabel(it) },
-                onAccept = { onAcceptSuggestion(suggestion.field) },
+                onAccept = { onAcceptSuggestion(suggestion) },
                 onDismiss = { onDismissSuggestion(suggestion) },
             )
         }
