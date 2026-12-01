@@ -1,6 +1,7 @@
 package eu.kanade.presentation.library.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -40,13 +42,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.SubcomposeAsyncImageContent
 import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
-import eu.kanade.presentation.manga.components.MangaCoverNatural
 import eu.kanade.presentation.theme.glassChrome
 import eu.kanade.presentation.theme.inkSelectedChipColors
 import eu.kanade.presentation.theme.paperBackground
@@ -422,6 +426,67 @@ private fun HomeChipButton(
     )
 }
 
+/**
+ * Library Home's cover: same true-shape behaviour as MangaCoverNatural (aspect
+ * learned from the first successful load, art never cropped beyond its own
+ * shape), but a failed or loading cover is a designed paper-toned card bearing
+ * the title in theme type — never the stock grey image glyph. Scoped to Library
+ * Home surfaces (grid + rail); other screens keep the stock error painter.
+ */
+@Composable
+private fun HomeCover(
+    data: Any?,
+    title: String,
+    aspectRatio: Float,
+    modifier: Modifier = Modifier,
+    onAspectLearned: ((Float) -> Unit)? = null,
+) {
+    SubcomposeAsyncImage(
+        model = data,
+        contentDescription = "",
+        modifier = modifier
+            .aspectRatio(aspectRatio.coerceIn(0.2f, 5f))
+            .clip(MaterialTheme.shapes.extraSmall),
+        contentScale = ContentScale.Crop,
+        loading = { CoverFallbackCard(title = title) },
+        error = { CoverFallbackCard(title = title) },
+        success = { SubcomposeAsyncImageContent() },
+        onSuccess = { state ->
+            if (onAspectLearned != null) {
+                val image = state.result.image
+                if (image.width > 0 && image.height > 0) {
+                    onAspectLearned(image.width.toFloat() / image.height.toFloat())
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun CoverFallbackCard(title: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.paperBackground)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+                shape = MaterialTheme.shapes.extraSmall,
+            )
+            .padding(8.dp),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @Composable
 private fun ContinueReadingRail(
     entries: List<HistoryWithRelations>,
@@ -475,8 +540,9 @@ private fun ContinueReadingCard(
             .combinedClickable(onClick = onClick)
             .padding(4.dp),
     ) {
-        MangaCoverNatural(
+        HomeCover(
             data = entry.coverData,
+            title = entry.title,
             aspectRatio = aspect,
             modifier = Modifier.fillMaxWidth(),
             onAspectLearned = if (learnedAspect == null) {
@@ -583,7 +649,7 @@ private fun HomeGridItem(
             )
             .padding(4.dp),
     ) {
-        MangaCoverNatural(
+        HomeCover(
             data = MangaCoverModel(
                 mangaId = manga.id,
                 sourceId = manga.source,
@@ -591,6 +657,7 @@ private fun HomeGridItem(
                 url = manga.thumbnailUrl,
                 lastModified = manga.coverLastModified,
             ),
+            title = manga.title,
             aspectRatio = aspect,
             modifier = Modifier
                 .fillMaxWidth()
