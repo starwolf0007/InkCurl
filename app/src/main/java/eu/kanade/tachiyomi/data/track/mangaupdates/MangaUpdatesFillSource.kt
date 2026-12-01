@@ -9,6 +9,7 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.parseAs
+import eu.kanade.tachiyomi.util.lang.htmlDecode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -59,10 +60,21 @@ class MangaUpdatesFillSource(
                     .awaitSuccess()
                     .parseAs<MUSearchResult>()
                     .results
-                    .map { it.record }
+                    .map { it.record.decodedForFill() }
             }
         }
     }
+
+    /**
+     * Titles and descriptions arrive with HTML entities (and the odd tag);
+     * decode them here, at the network boundary — the same place the tracker
+     * path decodes (MURecord.toTrackSearch) — so the record-to-form mapping
+     * downstream stays a pure field mapping.
+     */
+    private fun MURecord.decodedForFill(): MURecord = copy(
+        title = title?.htmlDecode(),
+        description = description?.htmlDecode(),
+    )
 
     companion object {
         private const val BASE_URL = "https://api.mangaupdates.com"

@@ -22,7 +22,6 @@ import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdatesFillSource
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MURecord
 import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.util.lang.htmlDecode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -231,6 +230,13 @@ class MangaEditInfoScreen(
             if (query.isEmpty()) return
             state.update { it.copy(searching = true, searchResults = emptyList(), searchDone = false) }
             viewModelScope.launch {
+                val mangaUpdatesDeferred = async {
+                    // A MangaUpdates outage must not sink the tracker results,
+                    // so its failure reads as "no matches from there".
+                    runCatching { mangaUpdatesFillSource.search(query) }
+                        .getOrDefault(emptyList())
+                        .map { it.toFillSearchResult() }
+                }
                 val trackerResults = trackerManager.loggedInTrackers()
                     .map { tracker ->
                         async {
@@ -251,15 +257,10 @@ class MangaEditInfoScreen(
                     }
                     .awaitAll()
                     .flatten()
-                // A MangaUpdates outage must not sink the tracker results, so
-                // its failure reads as "no matches from there", nothing more.
-                val mangaUpdatesResults = runCatching { mangaUpdatesFillSource.search(query) }
-                    .getOrDefault(emptyList())
-                    .map { it.toFillSearchResult() }
                 state.update {
                     it.copy(
                         searching = false,
-                        searchResults = trackerResults + mangaUpdatesResults,
+                        searchResults = trackerResults + mangaUpdatesDeferred.await(),
                         searchDone = true,
                     )
                 }
@@ -296,6 +297,10 @@ class MangaEditInfoScreen(
         val coverUrl: String,
         /** Only MangaUpdates supplies these; empty means "leave the field alone". */
         val genres: List<String> = emptyList(),
+        /** MangaUpdates' series type (Manga/Manhwa/…), shown in the result row to help pick the right record. Display only — never filled or stored. */
+        val type: String = "",
+        /** True when this row came from the MangaUpdates fill source rather than a tracker, so the dialog can group the two apart. */
+        val fromMangaUpdatesFill: Boolean = false,
     )
 
     @Immutable
@@ -352,18 +357,21 @@ private fun String.toGenreList(): List<String> =
  * free text ("2 Volumes (Complete) / …") and rides along verbatim; the form
  * fill maps it through the same text matcher the tracker fills use. The
  * record's release year is deliberately not carried — the app has nowhere to
- * store a year, so it is ignored here (Bryan's ruling, Nov 30, 2026).
+ * store a year, so it is ignored here (Bryan's ruling, Nov 30, 2026). Title
+ * and description reach this mapper already HTML-decoded by the fill source.
  */
 internal fun MURecord.toFillSearchResult(): MangaEditInfoScreen.SearchResult =
     MangaEditInfoScreen.SearchResult(
         trackerName = "MangaUpdates",
-        title = title?.htmlDecode().orEmpty(),
+        title = title.orEmpty(),
         authors = authors.filter { it.type == "Author" }.map { it.name },
         artists = authors.filter { it.type == "Artist" }.map { it.name },
-        summary = description?.htmlDecode().orEmpty(),
+        summary = description.orEmpty(),
         publishingStatus = status.orEmpty(),
         coverUrl = image?.url?.original.orEmpty(),
         genres = genres.map { it.genre },
+        type = type.orEmpty(),
+        fromMangaUpdatesFill = true,
     )
 
 /** Trackers describe status in their own words; map the common ones, else leave his. */
