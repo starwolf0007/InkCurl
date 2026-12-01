@@ -81,3 +81,39 @@ fun inkSelectedChipColors() = FilterChipDefaults.filterChipColors(
     selectedLeadingIconColor = MaterialTheme.colorScheme.surface,
     selectedTrailingIconColor = MaterialTheme.colorScheme.surface,
 )
+
+/**
+ * Warm selected-indicator for the shared navigation rail / bottom bar, replacing
+ * the stock Material lavender (secondaryContainer). A pale tan on light themes,
+ * a deep warm brown on dark ones — both read as paper/leather, never lavender.
+ */
+val MaterialTheme.warmNavIndicatorColor: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFEADBC0)
+    } else {
+        Color(0xFF5A4630)
+    }
+
+/**
+ * A slightly deeper, elevated paper tone: warm enough to hold its place against
+ * [paperBackground] without leaving the paper family. Used for meta pills, the
+ * designed cover-fallback card, and the stacked-cover slabs behind a front cover.
+ * Dark themes take an elevated surface instead.
+ */
+val MaterialTheme.paperElevatedColor: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFF1E5D2)
+    } else {
+        colorScheme.surfaceColorAtElevation(3.dp)
+    }
+
+/** Warm track colour for Library Home progress bars, replacing the blue-grey surfaceVariant. */
+val MaterialTheme.warmProgressTrackColor: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFE6D6BC)
+    } else {
+        Color(0xFF4A3E30)
+    }
