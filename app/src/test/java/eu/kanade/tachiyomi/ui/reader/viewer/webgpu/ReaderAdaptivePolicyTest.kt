@@ -148,4 +148,41 @@ class ReaderAdaptivePolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `content-aware pairing pairs standard manga on razr fold but keeps square graphic novels single`() {
+        assertTrue(
+            ReaderAdaptivePolicy.shouldPairPageShapes(
+                anchorAspect = 0.68f,
+                partnerAspect = 0.68f,
+                pairAspectTolerance = 0.15f,
+                viewportWidthPx = 2232,
+                viewportHeightPx = 2484,
+            ),
+        )
+        assertFalse(
+            ReaderAdaptivePolicy.shouldPairPageShapes(
+                anchorAspect = 0.98f,
+                partnerAspect = 0.98f,
+                pairAspectTolerance = 0.15f,
+                viewportWidthPx = 2232,
+                viewportHeightPx = 2484,
+            ),
+        )
+    }
+
+    @Test
+    fun `normalizedHingeX computes physical vertical hinge centerline and returns null when flat`() {
+        val hinge = ReaderFoldState(
+            hasVerticalHinge = true,
+            hingeLeftPx = 1106,
+            hingeRightPx = 1126,
+            hingeWidthPx = 20,
+        )
+        val norm = ReaderAdaptivePolicy.normalizedHingeX(hinge, surfaceWidthPx = 2232)
+        org.junit.jupiter.api.Assertions.assertEquals(0.5f, norm!!, 0.001f)
+        org.junit.jupiter.api.Assertions.assertNull(
+            ReaderAdaptivePolicy.normalizedHingeX(ReaderFoldState.Flat, surfaceWidthPx = 2232),
+        )
+    }
 }

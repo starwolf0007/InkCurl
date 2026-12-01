@@ -988,6 +988,8 @@ open class WebGpuViewer(
         if (destroyed || newState == foldState) return
         val wasDual = isDualPageMode()
         foldState = newState
+        ca.mpreg.webgpuviewer.transition.TransitionCurl.physicalHingeSpineX =
+            ReaderAdaptivePolicy.normalizedHingeX(newState, pager.state.width)
         val isNowDual = isDualPageMode()
         if (wasDual != isNowDual) {
             onConfigurationChanged()
@@ -1336,7 +1338,13 @@ open class WebGpuViewer(
         if (anchor.taggedSpreadPosition != null && partner.taggedSpreadPosition != null) return true
         val a = anchor.aspectRatio ?: return true
         val b = partner.aspectRatio ?: return true
-        return abs(a - b) <= pairAspectTolerance
+        return ReaderAdaptivePolicy.shouldPairPageShapes(
+            anchorAspect = a,
+            partnerAspect = b,
+            pairAspectTolerance = pairAspectTolerance,
+            viewportWidthPx = pager.state.width,
+            viewportHeightPx = pager.state.height,
+        )
     }
 
     /**

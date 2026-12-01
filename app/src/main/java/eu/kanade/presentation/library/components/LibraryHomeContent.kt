@@ -123,6 +123,7 @@ fun LibraryHomeContent(
     items: List<LibraryItem>,
     magazineItems: List<LibraryItem>,
     magazineIds: Set<Long>,
+    comicsSourceIds: Set<Long> = emptySet(),
     chip: HomeChip,
     onChipChange: (HomeChip) -> Unit,
     selection: Set<Long>,
@@ -195,6 +196,7 @@ fun LibraryHomeContent(
                     continueReadingPages = continueReadingPages,
                     items = items,
                     magazineItems = magazineItems,
+                    comicsSourceIds = comicsSourceIds,
                     selection = selection,
                     resolvedColumns = resolvedColumns,
                     cardWidth = windowState.continueReadingCardWidth,
@@ -212,6 +214,7 @@ fun LibraryHomeContent(
                     continueReadingPages = continueReadingPages,
                     items = items,
                     magazineItems = magazineItems,
+                    comicsSourceIds = comicsSourceIds,
                     selection = selection,
                     shelfColumns = resolvedColumns,
                     cardWidth = windowState.continueReadingCardWidth,
@@ -356,6 +359,7 @@ private fun LibraryGridBody(
     continueReadingPages: Map<Long, Long>,
     items: List<LibraryItem>,
     magazineItems: List<LibraryItem>,
+    comicsSourceIds: Set<Long>,
     selection: Set<Long>,
     resolvedColumns: Int,
     cardWidth: Dp,
@@ -402,9 +406,14 @@ private fun LibraryGridBody(
                 key = { it.id },
                 contentType = { "library_home_grid_item" },
             ) { item ->
+                val format = if (item.libraryManga.manga.source in comicsSourceIds) {
+                    BookPresentationFormat.COMIC_FLOPPY
+                } else {
+                    BookPresentationFormat.BOOK
+                }
                 HomeGridItem(
                     item = item,
-                    format = BookPresentationFormat.BOOK,
+                    format = format,
                     learnedAspect = getLearnedAspect(item.id),
                     onAspectLearned = { onAspectLearned(item.id, it) },
                     isSelected = item.id in selection,
@@ -485,6 +494,7 @@ private fun LibraryShelfBody(
     continueReadingPages: Map<Long, Long>,
     items: List<LibraryItem>,
     magazineItems: List<LibraryItem>,
+    comicsSourceIds: Set<Long>,
     selection: Set<Long>,
     shelfColumns: Int,
     cardWidth: Dp,
@@ -534,7 +544,8 @@ private fun LibraryShelfBody(
                 ShelfRow(
                     rowItems = rowItems,
                     slotsPerRow = shelfColumns,
-                    format = BookPresentationFormat.BOOK,
+                    isMagazineRow = false,
+                    comicsSourceIds = comicsSourceIds,
                     selection = selection,
                     onClickManga = onClickManga,
                     onToggleSelection = onToggleSelection,
@@ -570,7 +581,8 @@ private fun LibraryShelfBody(
                 ShelfRow(
                     rowItems = rowItems,
                     slotsPerRow = shelfColumns,
-                    format = BookPresentationFormat.MAGAZINE,
+                    isMagazineRow = true,
+                    comicsSourceIds = comicsSourceIds,
                     selection = selection,
                     onClickManga = onClickManga,
                     onToggleSelection = onToggleSelection,
@@ -587,7 +599,8 @@ private fun LibraryShelfBody(
 private fun ShelfRow(
     rowItems: List<LibraryItem>,
     slotsPerRow: Int,
-    format: BookPresentationFormat,
+    isMagazineRow: Boolean,
+    comicsSourceIds: Set<Long>,
     selection: Set<Long>,
     onClickManga: (Long) -> Unit,
     onToggleSelection: (LibraryManga) -> Unit,
@@ -602,6 +615,11 @@ private fun ShelfRow(
             verticalAlignment = Alignment.Bottom,
         ) {
             rowItems.forEach { item ->
+                val format = when {
+                    isMagazineRow -> BookPresentationFormat.MAGAZINE
+                    item.libraryManga.manga.source in comicsSourceIds -> BookPresentationFormat.COMIC_FLOPPY
+                    else -> BookPresentationFormat.BOOK
+                }
                 Box(modifier = Modifier.weight(1f)) {
                     HomeGridItem(
                         item = item,

@@ -80,4 +80,40 @@ object ReaderAdaptivePolicy {
             }
         }
     }
+
+    /**
+     * Normalized [0, 1] x-coordinate of the physical vertical hinge centerline inside the
+     * reader surface, or null when flat/hingeless or outside a reasonable center band.
+     */
+    fun normalizedHingeX(foldState: ReaderFoldState, surfaceWidthPx: Int): Float? {
+        if (!foldState.hasVerticalHinge || surfaceWidthPx <= 0) return null
+        val centerPx = (foldState.hingeLeftPx + foldState.hingeRightPx) * 0.5f
+        val norm = centerPx / surfaceWidthPx.toFloat()
+        return norm.takeIf { it in 0.25f..0.75f }
+    }
+
+    /**
+     * Content-aware spread pairing check: verifies both that the two pages share a compatible
+     * shape AND that pairing them in the current viewport will not overly shrink wide/square
+     * artwork compared to single-page presentation.
+     */
+    fun shouldPairPageShapes(
+        anchorAspect: Float,
+        partnerAspect: Float,
+        pairAspectTolerance: Float,
+        viewportWidthPx: Int,
+        viewportHeightPx: Int,
+    ): Boolean {
+        if (kotlin.math.abs(anchorAspect - partnerAspect) > pairAspectTolerance) return false
+        if (anchorAspect >= WIDE_SINGLE_ASPECT || partnerAspect >= WIDE_SINGLE_ASPECT) return false
+        if (viewportWidthPx > 0 && viewportHeightPx > 0) {
+            val viewportAspect = viewportWidthPx.toFloat() / viewportHeightPx.toFloat()
+            val combinedAspect = (anchorAspect + partnerAspect).coerceAtLeast(0.1f)
+            if (viewportAspect / combinedAspect < MIN_PAIR_VIEWPORT_FIT_RATIO) return false
+        }
+        return true
+    }
+
+    private const val WIDE_SINGLE_ASPECT = 0.95f
+    private const val MIN_PAIR_VIEWPORT_FIT_RATIO = 0.55f
 }

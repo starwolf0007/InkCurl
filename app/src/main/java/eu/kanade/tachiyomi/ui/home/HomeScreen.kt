@@ -110,8 +110,12 @@ object HomeScreen : Screen() {
         val windowState = LocalInkCurlWindowState.current
         val density = LocalDensity.current
 
+        val context = LocalContext.current
+        val uiPreferences = remember(context) { context.appGraph.uiPreferences }
+        val dockEnd by produceState(initialValue = uiPreferences.floatingNavDockEnd.get(), uiPreferences) {
+            uiPreferences.floatingNavDockEnd.changes().collectLatest { value = it }
+        }
         var navVisible by remember { mutableStateOf(true) }
-        var dockEnd by rememberSaveable { mutableStateOf(true) }
         var measuredPillHeightPx by remember { mutableIntStateOf(0) }
 
         val floatingNavClearance = if (navVisible && measuredPillHeightPx > 0) {
@@ -176,7 +180,7 @@ object HomeScreen : Screen() {
                         FloatingGlassNavBar(
                             showDockFlip = windowState.useExpandedLayout,
                             dockEnd = dockEnd,
-                            onFlipDock = { dockEnd = !dockEnd },
+                            onFlipDock = { uiPreferences.floatingNavDockEnd.set(!dockEnd) },
                         )
                     }
                 }

@@ -19,21 +19,26 @@ import eu.kanade.presentation.theme.paperEdgeColor
 import eu.kanade.presentation.theme.paperEdgeDeepColor
 
 enum class BookPresentationFormat {
-    /** Manga, graphic novels, and comics: opaque physical paper-edge slabs + subtle spine crease. */
+    /** Manga tankobon and graphic novels: double opaque paper-edge slabs + subtle spine crease. */
     BOOK,
+
+    /** Western floppy comics: sleek crisp corners + single thin opaque paper edge, no deep spine groove. */
+    COMIC_FLOPPY,
 
     /** Magazines: rendered completely flat on every surface with a clean hairline edge. */
     MAGAZINE,
 }
 
 private val BookCoverShape = RoundedCornerShape(10.dp)
+private val ComicCoverShape = RoundedCornerShape(6.dp)
 
 /**
  * Physical book presentation wrapper around [MangaCoverNatural].
  *
  * Preserves the cover's true aspect ratio with zero overlay chrome on the artwork.
  * Books receive opaque paper-slab page edges behind the trailing edge and a subtle
- * left spine crease; magazines stay completely flat on every surface.
+ * left spine crease; floppy comics receive a thinner single paper edge; magazines
+ * stay completely flat on every surface.
  */
 @Composable
 fun PhysicalBookCover(
@@ -68,6 +73,36 @@ fun PhysicalBookCover(
     val slabPrimary = MaterialTheme.paperEdgeColor
     val slabSecondary = MaterialTheme.paperEdgeDeepColor
     val edgeOutline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+
+    if (format == BookPresentationFormat.COMIC_FLOPPY) {
+        Box(modifier = modifier) {
+            // Single slim opaque paper edge for floppy comic issues
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(start = 2.5.dp, top = 2.dp, bottom = 0.5.dp)
+                    .background(slabPrimary, ComicCoverShape)
+                    .border(0.5.dp, edgeOutline, ComicCoverShape),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 2.5.dp, bottom = 1.5.dp)
+                    .shadow(elevation = 3.dp, shape = ComicCoverShape),
+            ) {
+                MangaCoverNatural(
+                    data = data,
+                    aspectRatio = aspectRatio,
+                    contentDescription = contentDescription,
+                    shape = ComicCoverShape,
+                    onAspectLearned = onAspectLearned,
+                    onClick = onClick,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        return
+    }
 
     Box(modifier = modifier) {
         // Back opaque paper-edge slab (never translucent ghost art)

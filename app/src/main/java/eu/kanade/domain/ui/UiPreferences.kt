@@ -44,6 +44,8 @@ class UiPreferences(
 
     val libraryHomeEnabled: Preference<Boolean> = preferenceStore.getBoolean("pref_library_home_enabled", true)
 
+    val floatingNavDockEnd: Preference<Boolean> = preferenceStore.getBoolean("pref_floating_nav_dock_end", true)
+
     companion object {
         fun dateFormat(format: String): DateTimeFormatter = when (format) {
             "" -> DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT)
