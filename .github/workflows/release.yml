@@ -1,4 +1,4 @@
-name: Release Foldchiyomi
+name: Release InkCurl
 
 # Push a tag named after the app's versionName (e.g. v1.0.0) to publish a release.
 #
@@ -85,9 +85,9 @@ jobs:
           set -e
           out=app/build/outputs/apk/foss
           for abi in universal arm64-v8a armeabi-v7a x86 x86_64; do
-            mv "$out/app-$abi-foss.apk" "Foldchiyomi-$TAG-$abi.apk"
+            mv "$out/app-$abi-foss.apk" "InkCurl-$TAG-$abi.apk"
           done
-          sha256sum Foldchiyomi-*.apk > SHA256SUMS.txt
+          sha256sum InkCurl-*.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Remove the keystore
@@ -98,19 +98,19 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: Foldchiyomi ${{ github.ref_name }}
+          name: InkCurl ${{ github.ref_name }}
           body: |
-            Mihon for foldables, with a page curl that follows your finger.
+            Art first, everything else second.
 
-            **Which file?** `Foldchiyomi-${{ github.ref_name }}-arm64-v8a.apk` for almost every modern phone. If you're not sure, `Foldchiyomi-${{ github.ref_name }}-universal.apk` works everywhere.
+            **Which file?** `InkCurl-${{ github.ref_name }}-arm64-v8a.apk` for almost every modern phone. If you're not sure, `InkCurl-${{ github.ref_name }}-universal.apk` works everywhere.
 
             No analytics, no crash reporting. Built by GitHub Actions from this tag; checksums are in `SHA256SUMS.txt`.
 
-            **Found a bug?** Please [open an issue](https://github.com/GarrettKK/Foldchiyomi/issues/new/choose) rather than a Reddit comment, with your device, the app version and a screenshot. Comments get lost; issues get fixed.
+            **Found a bug?** Please [open an issue](https://github.com/starwolf0007/InkCurl/issues/new/choose) rather than a Reddit comment, with your device, the app version and a screenshot. Comments get lost; issues get fixed.
 
             <!-->
           files: |
-            Foldchiyomi-*.apk
+            InkCurl-*.apk
             SHA256SUMS.txt
           draft: false
           prerelease: false
