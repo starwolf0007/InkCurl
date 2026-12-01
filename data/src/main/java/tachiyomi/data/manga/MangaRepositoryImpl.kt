@@ -23,6 +23,7 @@ import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaRemoteUpdate
 import tachiyomi.domain.manga.model.MangaUpdate
+import tachiyomi.domain.manga.model.MangaUserEdits
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.repository.MangaRepository
 import kotlin.time.Clock
@@ -195,12 +196,12 @@ class MangaRepositoryImpl(
                 database.mangaQueries.insertNetworkManga(
                     sourceId = it.source,
                     remoteUrl = it.url,
-                    remoteArtist = it.artist,
-                    remoteAuthor = it.author,
-                    remoteDescription = it.description,
-                    remoteGenre = it.genre,
-                    remoteTitle = it.title,
-                    remoteStatus = it.status,
+                    remoteArtist = it.remoteArtist,
+                    remoteAuthor = it.remoteAuthor,
+                    remoteDescription = it.remoteDescription,
+                    remoteGenre = it.remoteGenre,
+                    remoteTitle = it.remoteTitle,
+                    remoteStatus = it.remoteStatus,
                     remoteCover = it.thumbnailUrl,
                     userFavoriteAt = it.favoriteAt,
                     stateChapterLastUpdate = it.lastUpdate,
@@ -212,7 +213,14 @@ class MangaRepositoryImpl(
                     stateCoverLastModified = it.coverLastModified,
                     remoteUpdateStrategy = it.updateStrategy,
                     remoteMemo = it.memo,
-                    updateTitle = it.title.isNotBlank(),
+                    userTitle = it.userEdits.title,
+                    userAuthor = it.userEdits.author,
+                    userArtist = it.userEdits.artist,
+                    userDescription = it.userEdits.description,
+                    userGenre = it.userEdits.genre,
+                    userStatus = it.userEdits.status,
+                    userDismissedSuggestions = it.userEdits.dismissedSuggestions,
+                    updateTitle = it.remoteTitle.isNotBlank(),
                     updateCover = !it.thumbnailUrl.isNullOrBlank(),
                     updateDetails = it.initialized,
                     mapper = MangaMapper::mapManga,
@@ -237,6 +245,25 @@ class MangaRepositoryImpl(
                 remoteUpdateStrategy = update.updateStrategy,
                 remoteMemo = update.memo,
                 id = update.id,
+            )
+            true
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e)
+            false
+        }
+    }
+
+    override suspend fun updateUserMetadata(id: Long, edits: MangaUserEdits): Boolean {
+        return try {
+            database.mangaQueries.updateUserMetadata(
+                userTitle = edits.title,
+                userAuthor = edits.author,
+                userArtist = edits.artist,
+                userDescription = edits.description,
+                userGenre = edits.genre,
+                userStatus = edits.status,
+                userDismissedSuggestions = edits.dismissedSuggestions,
+                id = id,
             )
             true
         } catch (e: Exception) {

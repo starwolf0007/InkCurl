@@ -27,7 +27,7 @@ fun List<Chapter>.applyFilters(manga: Manga, downloadManager: DownloadManager): 
                     chapter.name,
                     chapter.scanlator,
                     chapter.url,
-                    manga.title,
+                    manga.remoteTitle,
                     manga.source,
                 )
                 downloaded || isLocalManga

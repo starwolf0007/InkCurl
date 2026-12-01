@@ -47,12 +47,14 @@ fun Manga.chaptersFiltered(): Boolean {
 
 fun Manga.toSManga(): SManga = SManga.create().also {
     it.url = url
-    it.title = title
-    it.artist = artist
-    it.author = author
-    it.description = description
-    it.genre = genre.orEmpty().joinToString()
-    it.status = status.toInt()
+    // The source-facing representation carries the source's own facts; the reader's
+    // edits live in his layer and are never sent back to a source
+    it.title = remoteTitle
+    it.artist = remoteArtist
+    it.author = remoteAuthor
+    it.description = remoteDescription
+    it.genre = remoteGenre.orEmpty().joinToString()
+    it.status = remoteStatus.toInt()
     it.thumbnail_url = thumbnailUrl
     it.initialized = initialized
     it.memo = memo

@@ -602,7 +602,7 @@ class LibraryViewModel(
                                 chapter.name,
                                 chapter.scanlator,
                                 chapter.url,
-                                manga.title,
+                                manga.remoteTitle,
                                 manga.source,
                             )
                     }
@@ -625,7 +625,7 @@ class LibraryViewModel(
                                 chapter.name,
                                 chapter.scanlator,
                                 chapter.url,
-                                manga.title,
+                                manga.remoteTitle,
                                 manga.source,
                             )
                     }
@@ -645,7 +645,7 @@ class LibraryViewModel(
                                 chapter.name,
                                 chapter.scanlator,
                                 chapter.url,
-                                manga.title,
+                                manga.remoteTitle,
                                 manga.source,
                             )
                     }

@@ -248,7 +248,7 @@ class ReaderViewModel(
                                             it.name,
                                             it.scanlator,
                                             it.url,
-                                            manga.title,
+                                            manga.remoteTitle,
                                             manga.source,
                                         )
                                     ) ||
@@ -258,7 +258,7 @@ class ReaderViewModel(
                                             it.name,
                                             it.scanlator,
                                             it.url,
-                                            manga.title,
+                                            manga.remoteTitle,
                                             manga.source,
                                         )
                                     ) ||
@@ -586,7 +586,7 @@ class ReaderViewModel(
                 nextChapter.name,
                 nextChapter.scanlator,
                 nextChapter.url,
-                manga.title,
+                manga.remoteTitle,
                 manga.source,
             )
             if (!isNextChapterDownloaded) return@launch

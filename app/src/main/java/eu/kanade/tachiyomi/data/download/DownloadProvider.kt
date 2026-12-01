@@ -131,7 +131,7 @@ class DownloadProvider(
         manga: Manga,
         source: Source,
     ): Pair<UniFile?, List<UniFile>> = withContext(Dispatchers.IO) {
-        val mangaDir = findMangaDir(manga.title, source) ?: return@withContext null to emptyList()
+        val mangaDir = findMangaDir(manga.remoteTitle, source) ?: return@withContext null to emptyList()
         mangaDir to chapters.mapNotNull { chapter ->
             getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url).asSequence()
                 .mapNotNull { mangaDir.findFile(it) }

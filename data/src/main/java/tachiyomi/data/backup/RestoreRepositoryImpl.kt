@@ -78,29 +78,54 @@ class RestoreRepositoryImpl(
             } else {
                 null
             },
-            title = details.title,
-            artist = details.artist,
-            author = details.author,
-            description = details.description,
-            genre = details.genre,
-            status = details.status,
+            remoteTitle = details.remoteTitle,
+            remoteArtist = details.remoteArtist,
+            remoteAuthor = details.remoteAuthor,
+            remoteDescription = details.remoteDescription,
+            remoteGenre = details.remoteGenre,
+            remoteStatus = details.remoteStatus,
             thumbnailUrl = details.thumbnailUrl,
             updateStrategy = details.updateStrategy,
             initialized = dbManga.initialized || manga.initialized,
             // Merge both backup and local data with local winning
             memo = JsonObject(manga.memo + dbManga.memo),
-        )
+            // His metadata layer merges like his memo: what is already on the device wins
+            userEdits = if (dbManga.userEdits.hasEdits ||
+                dbManga.userEdits.dismissedSuggestions.isNotEmpty()
+            ) {
+                dbManga.userEdits
+            } else {
+                manga.userEdits
+            },
+        ).let { merged ->
+            // The shown values follow from the merged source facts and his layer
+            merged.copy(
+                title = merged.userEdits.title ?: merged.remoteTitle,
+                artist = merged.userEdits.artist ?: merged.remoteArtist,
+                author = merged.userEdits.author ?: merged.remoteAuthor,
+                description = merged.userEdits.description ?: merged.remoteDescription,
+                genre = merged.userEdits.genre ?: merged.remoteGenre,
+                status = merged.userEdits.status ?: merged.remoteStatus,
+            )
+        }
     }
 
     private suspend fun updateManga(manga: Manga): Manga {
         database.mangaQueries.updateFromBackup(
             userFavoriteAt = manga.favoriteAt,
-            remoteArtist = manga.artist,
-            remoteAuthor = manga.author,
-            remoteDescription = manga.description,
-            remoteGenre = manga.genre,
-            remoteTitle = manga.title,
-            remoteStatus = manga.status,
+            remoteArtist = manga.remoteArtist,
+            remoteAuthor = manga.remoteAuthor,
+            remoteDescription = manga.remoteDescription,
+            remoteGenre = manga.remoteGenre,
+            remoteTitle = manga.remoteTitle,
+            remoteStatus = manga.remoteStatus,
+            userTitle = manga.userEdits.title,
+            userAuthor = manga.userEdits.author,
+            userArtist = manga.userEdits.artist,
+            userDescription = manga.userEdits.description,
+            userGenre = manga.userEdits.genre,
+            userStatus = manga.userEdits.status,
+            userDismissedSuggestions = manga.userEdits.dismissedSuggestions,
             remoteCover = manga.thumbnailUrl,
             stateChapterLastUpdate = manga.lastUpdate,
             stateInitialized = manga.initialized,
@@ -120,12 +145,19 @@ class RestoreRepositoryImpl(
             userFavoriteAt = manga.favoriteAt,
             sourceId = manga.source,
             remoteUrl = manga.url,
-            remoteArtist = manga.artist,
-            remoteAuthor = manga.author,
-            remoteDescription = manga.description,
-            remoteGenre = manga.genre,
-            remoteTitle = manga.title,
-            remoteStatus = manga.status,
+            remoteArtist = manga.remoteArtist,
+            remoteAuthor = manga.remoteAuthor,
+            remoteDescription = manga.remoteDescription,
+            remoteGenre = manga.remoteGenre,
+            remoteTitle = manga.remoteTitle,
+            remoteStatus = manga.remoteStatus,
+            userTitle = manga.userEdits.title,
+            userAuthor = manga.userEdits.author,
+            userArtist = manga.userEdits.artist,
+            userDescription = manga.userEdits.description,
+            userGenre = manga.userEdits.genre,
+            userStatus = manga.userEdits.status,
+            userDismissedSuggestions = manga.userEdits.dismissedSuggestions,
             remoteCover = manga.thumbnailUrl,
             stateChapterLastUpdate = manga.lastUpdate,
             stateChapterNextUpdate = 0L,
