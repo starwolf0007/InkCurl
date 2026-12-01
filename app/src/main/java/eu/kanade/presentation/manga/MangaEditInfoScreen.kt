@@ -531,91 +531,131 @@ private fun TrackerSearchDialog(
                 if (!state.hasTrackers) {
                     Text(
                         text = stringResource(MR.strings.edit_info_search_no_trackers),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                } else {
-                    Text(
-                        text = stringResource(MR.strings.edit_info_search_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
-                    ) {
-                        OutlinedTextField(
-                            value = state.searchQuery,
-                            onValueChange = onQueryChange,
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Button(onClick = onSearch, enabled = !state.searching) {
-                            Text(text = stringResource(MR.strings.action_search))
-                        }
+                }
+                Text(
+                    text = stringResource(MR.strings.edit_info_search_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+                ) {
+                    OutlinedTextField(
+                        value = state.searchQuery,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(onClick = onSearch, enabled = !state.searching) {
+                        Text(text = stringResource(MR.strings.action_search))
                     }
-                    when {
-                        state.searching -> CircularProgressIndicator()
-                        state.searchDone && state.searchResults.isEmpty() -> {
-                            Text(text = stringResource(MR.strings.no_results_found))
-                        }
-                        else -> {
-                            LazyColumn(
-                                verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
-                            ) {
-                                items(state.searchResults) { result ->
-                                    Surface(
-                                        onClick = { onFill(result) },
-                                        shape = MaterialTheme.shapes.small,
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(MaterialTheme.padding.small),
-                                            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
-                                        ) {
-                                            if (result.coverUrl.isNotEmpty()) {
-                                                AsyncImage(
-                                                    model = result.coverUrl,
-                                                    contentDescription = null,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier
-                                                        .size(width = 40.dp, height = 56.dp)
-                                                        .clip(MaterialTheme.shapes.extraSmall),
-                                                )
-                                            }
-                                            Column {
-                                                Text(
-                                                    text = result.title,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                )
-                                                val byline = result.authors.joinToString(", ")
-                                                if (byline.isNotEmpty()) {
-                                                    Text(
-                                                        text = byline,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                    )
-                                                }
-                                                if (result.summary.isNotEmpty()) {
-                                                    Text(
-                                                        text = result.summary,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        maxLines = 2,
-                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                                Text(
-                                                    text = listOf(result.trackerName, result.publishingStatus)
-                                                        .filter { it.isNotEmpty() }
-                                                        .joinToString(" · "),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                )
-                                            }
-                                        }
-                                    }
+                }
+                when {
+                    state.searching -> CircularProgressIndicator()
+                    state.searchDone && state.searchResults.isEmpty() -> {
+                        Text(text = stringResource(MR.strings.no_results_found))
+                    }
+                    else -> {
+                        // Tracker results first, MangaUpdates fill results after;
+                        // when both are present, headers keep the two apart —
+                        // only the MangaUpdates ones can fill genres.
+                        val (fillResults, trackerResults) =
+                            state.searchResults.partition { it.fromMangaUpdatesFill }
+                        val grouped = trackerResults.isNotEmpty() && fillResults.isNotEmpty()
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+                        ) {
+                            if (grouped) {
+                                item {
+                                    Text(
+                                        text = stringResource(MR.strings.edit_info_search_from_trackers),
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
                                 }
+                            }
+                            items(trackerResults) { result ->
+                                SearchResultRow(result = result, onFill = onFill)
+                            }
+                            if (grouped) {
+                                item {
+                                    Text(
+                                        text = stringResource(MR.strings.edit_info_search_from_mangaupdates),
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                }
+                            }
+                            items(fillResults) { result ->
+                                SearchResultRow(result = result, onFill = onFill)
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultRow(
+    result: MangaEditInfoScreen.SearchResult,
+    onFill: (MangaEditInfoScreen.SearchResult) -> Unit,
+) {
+    Surface(
+        onClick = { onFill(result) },
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(MaterialTheme.padding.small),
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+        ) {
+            if (result.coverUrl.isNotEmpty()) {
+                AsyncImage(
+                    model = result.coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 56.dp)
+                        .clip(MaterialTheme.shapes.extraSmall),
+                )
+            }
+            Column {
+                Text(
+                    text = result.title,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                val byline = result.authors.joinToString(", ")
+                if (byline.isNotEmpty()) {
+                    Text(
+                        text = byline,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (result.artists.isNotEmpty()) {
+                    Text(
+                        text = stringResource(MR.strings.artist) + ": " +
+                            result.artists.joinToString(", "),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (result.summary.isNotEmpty()) {
+                    Text(
+                        text = result.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = listOf(result.trackerName, result.type, result.publishingStatus)
+                        .filter { it.isNotEmpty() }
+                        .joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
         }
     }
