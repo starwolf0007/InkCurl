@@ -431,19 +431,23 @@ private fun StatusField(
                 Text(
                     text = stringResource(MR.strings.edit_info_locked),
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     text = stringResource(MR.strings.edit_info_source_value, sourceValue),
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     text = stringResource(MR.strings.edit_info_unlock_hint),
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else if (statusLabel(status) != sourceValue) {
                 Text(
                     text = stringResource(MR.strings.edit_info_will_lock),
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
