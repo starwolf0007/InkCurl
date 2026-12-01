@@ -976,33 +976,38 @@ open class WebGpuViewer(
     /** Read live: these pages are built before the surface has a size, and outlive a rotation. */
     private fun viewportPageWidth(half: Boolean): Int = if (half) pager.state.width / 2 else pager.state.width
 
+    @Volatile
+    private var foldState: ReaderFoldState = ReaderFoldState.Flat
+
     /**
-     * Check if dual page mode is currently active based on config and view dimensions.
-     * Dual page is never active for continuous (scrolling) viewers.
+     * Receives live [androidx.window.layout.FoldingFeature] updates from [ReaderActivity].
+     * Only triggers a configuration refresh (which already defers mid-turn via [isTurnInFlight])
+     * when the effective dual-page decision actually changes.
+     */
+    fun onFoldStateChanged(newState: ReaderFoldState) {
+        if (destroyed || newState == foldState) return
+        val wasDual = isDualPageMode()
+        foldState = newState
+        val isNowDual = isDualPageMode()
+        if (wasDual != isNowDual) {
+            onConfigurationChanged()
+        }
+    }
+
+    /**
+     * Check if dual page mode is currently active based on config, view dimensions, and live
+     * foldable posture/hinge state. Dual page is never active for continuous (scrolling) viewers.
      */
     fun isDualPageMode(): Boolean {
-        if (isContinuous) return false
-        return when (config.dualPageView) {
-            ReaderPreferences.DualPageView.NEVER -> false
-            ReaderPreferences.DualPageView.ALWAYS -> true
-            // The surface's own width, read live like WIDE: folding doesn't always recreate the
-            // reader, and a resize redraws with whatever this says. The window's width stands in
-            // until the surface has a size.
-            ReaderPreferences.DualPageView.UNFOLDED -> {
-                val width = pager.state.width
-                val widthDp = if (width > 0) {
-                    width / activity.resources.displayMetrics.density
-                } else {
-                    activity.resources.configuration.screenWidthDp.toFloat()
-                }
-                widthDp >= UNFOLDED_MIN_WIDTH_DP
-            }
-            ReaderPreferences.DualPageView.WIDE -> {
-                val width = pager.state.width
-                val height = pager.state.height
-                width > 0 && height > 0 && width.toFloat() / height > 1f
-            }
-        }
+        return ReaderAdaptivePolicy.shouldUseDualPage(
+            mode = config.dualPageView,
+            isContinuous = isContinuous,
+            surfaceWidthPx = pager.state.width,
+            surfaceHeightPx = pager.state.height,
+            density = activity.resources.displayMetrics.density,
+            fallbackScreenWidthDp = activity.resources.configuration.screenWidthDp,
+            foldState = foldState,
+        )
     }
 
     /**

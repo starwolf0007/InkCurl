@@ -76,6 +76,11 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.R2LPagerViewer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.ReaderFoldState
 import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewer
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.openInBrowser
@@ -134,6 +139,8 @@ class ReaderActivity : BaseActivity() {
     /** The cover on the phone's cover screen while it lies open - see [CoverScreenCover]. */
     private var coverScreenCover: CoverScreenCover? = null
 
+    private var latestFoldState: ReaderFoldState = ReaderFoldState.Flat
+
     private var menuToggleToast: Toast? = null
     private var readingModeToast: Toast? = null
     private val displayRefreshHost = DisplayRefreshHost()
@@ -188,6 +195,33 @@ class ReaderActivity : BaseActivity() {
         config = ReaderConfig()
         setMenuVisibility(viewModel.state.value.menuVisible)
         coverScreenCover = CoverScreenCover(this, readerPreferences)
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                WindowInfoTracker.getOrCreate(this@ReaderActivity)
+                    .windowLayoutInfo(this@ReaderActivity)
+                    .collect { layoutInfo ->
+                        val feature = layoutInfo.displayFeatures
+                            .filterIsInstance<FoldingFeature>()
+                            .firstOrNull()
+                        val nextState = if (feature == null) {
+                            ReaderFoldState.Flat
+                        } else {
+                            ReaderFoldState(
+                                hasVerticalHinge = feature.orientation == FoldingFeature.Orientation.VERTICAL,
+                                hasHorizontalHinge = feature.orientation == FoldingFeature.Orientation.HORIZONTAL,
+                                isHalfOpened = feature.state == FoldingFeature.State.HALF_OPENED,
+                                isSeparating = feature.isSeparating,
+                                hingeLeftPx = feature.bounds.left,
+                                hingeRightPx = feature.bounds.right,
+                                hingeWidthPx = feature.bounds.width(),
+                            )
+                        }
+                        latestFoldState = nextState
+                        (viewModel.state.value.viewer as? WebGpuViewer)?.onFoldStateChanged(nextState)
+                    }
+            }
+        }
 
         // Finish when incognito mode is disabled
         preferences.incognitoMode.changes()
@@ -596,6 +630,7 @@ class ReaderActivity : BaseActivity() {
             binding.viewerContainer.removeAllViews()
         }
         viewModel.onViewerLoaded(newViewer)
+        (newViewer as? WebGpuViewer)?.onFoldStateChanged(latestFoldState)
         updateViewerInset(readerPreferences.fullscreen.get(), readerPreferences.drawUnderCutout.get())
         binding.viewerContainer.addView(newViewer.getView())
 

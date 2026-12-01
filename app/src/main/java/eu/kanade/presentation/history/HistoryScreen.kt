@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.tooling.preview.PreviewParameter
+import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.AppBarTitle
@@ -104,8 +105,15 @@ private fun HistoryScreenContent(
     onClickDelete: (HistoryWithRelations) -> Unit,
     onClickKeep: (HistoryWithRelations) -> Unit,
 ) {
+    val floatingNavHeight = eu.kanade.presentation.theme.LocalFloatingNavHeight.current
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
     FastScrollLazyColumn(
-        contentPadding = contentPadding,
+        contentPadding = PaddingValues(
+            start = contentPadding.calculateLeftPadding(layoutDirection),
+            top = contentPadding.calculateTopPadding(),
+            end = contentPadding.calculateRightPadding(layoutDirection),
+            bottom = contentPadding.calculateBottomPadding() + floatingNavHeight + 16.dp,
+        ),
     ) {
         items(
             items = history,

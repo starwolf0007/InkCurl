@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastAny
 import eu.kanade.presentation.components.AppBar
@@ -120,8 +121,15 @@ fun UpdateScreen(
                     indicatorPadding = contentPadding,
                 ) {
                     tachiyomi.presentation.core.components.adaptive.AdaptiveContentContainer {
+                        val floatingNavHeight = eu.kanade.presentation.theme.LocalFloatingNavHeight.current
+                        val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
                         FastScrollLazyColumn(
-                            contentPadding = contentPadding,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                start = contentPadding.calculateLeftPadding(layoutDirection),
+                                top = contentPadding.calculateTopPadding(),
+                                end = contentPadding.calculateRightPadding(layoutDirection),
+                                bottom = contentPadding.calculateBottomPadding() + floatingNavHeight + 16.dp,
+                            ),
                         ) {
                             updatesLastUpdatedItem(lastUpdated)
 
