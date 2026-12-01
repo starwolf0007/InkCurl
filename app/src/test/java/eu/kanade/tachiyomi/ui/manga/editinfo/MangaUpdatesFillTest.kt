@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.manga.editinfo
 
-import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MUAssociated
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MUAuthor
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MUGenre
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MUImage
@@ -39,7 +38,6 @@ class MangaUpdatesFillTest {
             MUGenre("Seinen"),
         ),
         status = "2 Volumes (Complete) / 102 Chapters (Complete)",
-        associated = listOf(MUAssociated("Nae Bam-eun Dangsin-ui Nat-boda Bitnanda")),
         authors = listOf(
             MUAuthor(name = "HAN Dong-Woo", type = "Author"),
             MUAuthor(name = "BOHA", type = "Artist"),
@@ -153,5 +151,46 @@ class MangaUpdatesFillTest {
         result.artists shouldBe listOf("BOHA", "Byeongsoo")
         result.genres shouldBe listOf("Drama", "Mature", "Mystery", "Seinen")
         publishingStatusToMangaStatus(result.publishingStatus) shouldBe SManga.COMPLETED.toLong()
+    }
+
+    @Test
+    fun `Missing genres and status keys fall back to empty, extra keys are ignored`() {
+        // Sparse records exist in the wild: no genres/status keys at all, and
+        // extra keys inside a genre object. Defaults must carry the record,
+        // the same way the app's Json (ignoreUnknownKeys + explicitNulls off)
+        // already carries the tracker flows.
+        val payload = """
+            {
+              "results": [
+                {
+                  "record": {
+                    "series_id": 42,
+                    "title": "Sparse Series",
+                    "genres": [ { "genre": "Action", "votes": 17 } ],
+                    "authors": [ { "name": "Someone", "type": "Author" } ]
+                  }
+                },
+                {
+                  "record": {
+                    "series_id": 43,
+                    "title": "Bare Series",
+                    "authors": []
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val json = Json {
+            ignoreUnknownKeys = true
+            explicitNulls = false
+        }
+        val records = json.decodeFromString<MUSearchResult>(payload).results.map { it.record }
+        records[0].toFillSearchResult().genres shouldBe listOf("Action")
+        records[0].toFillSearchResult().publishingStatus shouldBe ""
+        val bare = records[1].toFillSearchResult()
+        bare.genres shouldBe emptyList()
+        bare.authors shouldBe emptyList()
+        publishingStatusToMangaStatus(bare.publishingStatus) shouldBe null
     }
 }
