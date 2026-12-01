@@ -69,6 +69,12 @@
     <string name="action_sort_date_added">Date added</string>
     <string name="action_sort_tracker_score">Tracker score</string>
     <string name="action_sort_random">Random</string>
+    <string name="action_sort_author">Author</string>
+    <string name="action_sort_artist">Artist</string>
+    <string name="action_hide_category">Hide category</string>
+    <string name="action_show_category">Show category</string>
+    <string name="action_show_hidden_categories">Show hidden categories</string>
+    <string name="action_hide_hidden_categories">Hide hidden categories</string>
     <string name="action_search">Search</string>
     <string name="action_search_hint">Search…</string>
     <string name="action_search_settings">Search settings</string>

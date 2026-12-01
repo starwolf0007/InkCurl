@@ -19,6 +19,8 @@ import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.FlipToBack
 import mihon.icons.materialsymbols.rounded.SelectAll
+import mihon.icons.materialsymbols.rounded.Visibility
+import mihon.icons.materialsymbols.rounded.VisibilityOff
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.Pill
 import tachiyomi.presentation.core.i18n.stringResource
@@ -36,6 +38,9 @@ fun LibraryToolbar(
     onClickRefresh: () -> Unit,
     onClickGlobalUpdate: () -> Unit,
     onClickOpenRandomManga: () -> Unit,
+    hasHiddenCategories: Boolean,
+    hiddenCategoriesRevealed: Boolean,
+    onClickToggleHiddenCategories: () -> Unit,
     searchQuery: String?,
     onSearchQueryChange: (String?) -> Unit,
     scrollBehavior: TopAppBarScrollBehavior?,
@@ -55,6 +60,9 @@ fun LibraryToolbar(
         onClickRefresh = onClickRefresh,
         onClickGlobalUpdate = onClickGlobalUpdate,
         onClickOpenRandomManga = onClickOpenRandomManga,
+        hasHiddenCategories = hasHiddenCategories,
+        hiddenCategoriesRevealed = hiddenCategoriesRevealed,
+        onClickToggleHiddenCategories = onClickToggleHiddenCategories,
         scrollBehavior = scrollBehavior,
     )
 }
@@ -69,6 +77,9 @@ private fun LibraryRegularToolbar(
     onClickRefresh: () -> Unit,
     onClickGlobalUpdate: () -> Unit,
     onClickOpenRandomManga: () -> Unit,
+    hasHiddenCategories: Boolean,
+    hiddenCategoriesRevealed: Boolean,
+    onClickToggleHiddenCategories: () -> Unit,
     scrollBehavior: TopAppBarScrollBehavior?,
 ) {
     val pillAlpha = if (isSystemInDarkTheme()) 0.12f else 0.08f
@@ -95,7 +106,22 @@ private fun LibraryRegularToolbar(
         actions = {
             val filterTint = if (hasFilters) MaterialTheme.colorScheme.active else LocalContentColor.current
             AppBarActions(
-                listOf(
+                listOfNotNull(
+                    AppBar.Action(
+                        title = stringResource(
+                            if (hiddenCategoriesRevealed) {
+                                MR.strings.action_hide_hidden_categories
+                            } else {
+                                MR.strings.action_show_hidden_categories
+                            },
+                        ),
+                        icon = if (hiddenCategoriesRevealed) {
+                            MaterialSymbols.Rounded.VisibilityOff
+                        } else {
+                            MaterialSymbols.Rounded.Visibility
+                        },
+                        onClick = onClickToggleHiddenCategories,
+                    ).takeIf { hasHiddenCategories },
                     AppBar.Action(
                         title = stringResource(MR.strings.action_filter),
                         icon = MaterialSymbols.Rounded.FilterList,

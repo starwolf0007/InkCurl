@@ -138,6 +138,9 @@ data object LibraryTab : Tab {
                             }
                         }
                     },
+                    hasHiddenCategories = state.libraryData.hasHiddenCategories,
+                    hiddenCategoriesRevealed = state.libraryData.showHiddenCategories,
+                    onClickToggleHiddenCategories = viewModel::toggleShowHiddenCategories,
                     searchQuery = state.searchQuery,
                     onSearchQueryChange = viewModel::search,
                     // For scroll overlay when no tab
