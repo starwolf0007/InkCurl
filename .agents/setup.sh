@@ -24,9 +24,17 @@ mkdir -p "${HOME}/.gradle/init.d"
 cat <<'EOF' > "${HOME}/.gradle/init.d/maven-central-mirror.gradle"
 def gcsMirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
 
-def prependMirror = { RepositoryHandler repos ->
-    def existing = repos.findByName("GoogleMavenCentralMirror")
-    if (existing == null) {
+def configureRepos = { RepositoryHandler repos ->
+    repos.all { ArtifactRepository repo ->
+        if (repo instanceof MavenArtifactRepository) {
+            def url = repo.url.toString()
+            if (url.startsWith("https://repo.maven.apache.org/maven2") ||
+                url.startsWith("https://repo1.maven.org/maven2")) {
+                repo.setUrl(gcsMirrorUrl)
+            }
+        }
+    }
+    if (repos.findByName("GoogleMavenCentralMirror") == null) {
         def mirror = repos.maven {
             name = "GoogleMavenCentralMirror"
             url = gcsMirrorUrl
@@ -37,8 +45,8 @@ def prependMirror = { RepositoryHandler repos ->
 }
 
 gradle.settingsEvaluated { Settings settings ->
-    prependMirror(settings.pluginManagement.repositories)
-    prependMirror(settings.dependencyResolutionManagement.repositories)
+    configureRepos(settings.pluginManagement.repositories)
+    configureRepos(settings.dependencyResolutionManagement.repositories)
 }
 EOF
 
