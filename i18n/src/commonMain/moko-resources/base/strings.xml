@@ -1129,4 +1129,29 @@
     <string name="get_new_stories_scope_all">Searching all sources</string>
     <string name="get_new_stories_scope_manga">Searching manga sources only</string>
     <string name="get_new_stories_scope_comics">Searching comics sources only</string>
+
+    <!-- Library polish + Keep model -->
+    <string name="tab_new_stories">New Stories</string>
+    <string name="label_browse">Browse</string>
+    <string name="label_jump_back_in">Jump back in</string>
+    <string name="get_new_stories_discovery_hint">Search across your sources above, or jump back into something you sampled recently.</string>
+    <string name="home_you_left_off">You left off · Ch. %1$s</string>
+    <string name="home_you_left_off_page">You left off · Ch. %1$s · p. %2$d</string>
+    <string name="home_unread_pill">%1$d unread</string>
+    <string name="home_downloaded_pill">%1$d downloaded</string>
+    <string name="action_keep">Keep</string>
+    <string name="action_kept">Kept</string>
+    <string name="keep_sheet_title">Keep %1$s?</string>
+    <string name="keep_option_just">Just keep it in my library</string>
+    <string name="keep_option_just_desc">Tracks new chapters. Downloads nothing.</string>
+    <string name="keep_option_next">Keep + download the next chapters</string>
+    <string name="keep_option_next_desc">Next 5 unread, and each new chapter as it lands. Good for reading offline.</string>
+    <string name="keep_option_all">Keep + download everything unread</string>
+    <string name="keep_option_all_desc">Uses the most storage.</string>
+    <string name="keep_sheet_remember">Use this for every title — don't ask again</string>
+    <string name="keep_meta_just">Kept · Downloads nothing</string>
+    <string name="keep_meta_next">Kept · Next chapters download automatically</string>
+    <string name="keep_meta_all">Kept · Everything unread downloads</string>
+    <string name="history_opened_time">Opened · %1$s</string>
+    <string name="updates_not_checked_yet">Not checked yet — pull to refresh or tap update</string>
 </resources>

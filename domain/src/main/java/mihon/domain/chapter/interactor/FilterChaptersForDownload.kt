@@ -5,6 +5,8 @@ import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.download.service.DownloadPreferences
+import tachiyomi.domain.library.service.KeepBehavior
+import tachiyomi.domain.library.service.KeepPreferences
 import tachiyomi.domain.manga.model.Manga
 
 /**
@@ -19,6 +21,7 @@ class FilterChaptersForDownload(
     private val getChaptersByMangaId: GetChaptersByMangaId,
     private val downloadPreferences: DownloadPreferences,
     private val getCategories: GetCategories,
+    private val keepPreferences: KeepPreferences,
 ) {
 
     /**
@@ -29,11 +32,20 @@ class FilterChaptersForDownload(
      * @return A list of chapters that should be downloaded
      */
     suspend fun await(manga: Manga, newChapters: List<Chapter>): List<Chapter> {
+        if (newChapters.isEmpty()) return emptyList()
+
+        // Keep model: a per-title override wins over the global auto-download switch.
+        // "Just keep" titles never auto-download; a download-tier override applies even
+        // if the global switch is off.
+        val keepOverride = keepPreferences.overrideFor(manga.id)
+        if (keepOverride == KeepBehavior.JUST_KEEP) return emptyList()
         if (
-            newChapters.isEmpty() ||
-            !downloadPreferences.downloadNewChapters.get() ||
-            !manga.shouldDownloadNewChapters()
+            keepOverride == null &&
+            !downloadPreferences.downloadNewChapters.get()
         ) {
+            return emptyList()
+        }
+        if (!manga.shouldDownloadNewChapters()) {
             return emptyList()
         }
 
