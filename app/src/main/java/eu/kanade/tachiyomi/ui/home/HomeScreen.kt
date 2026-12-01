@@ -13,7 +13,6 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.material3.adaptive.navigationsuite.rememberNavigationSuiteScaffoldState
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -25,12 +24,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.TabNavigator
+import eu.kanade.presentation.theme.paperChromeColor
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.ui.browse.BrowseTab
@@ -102,11 +101,12 @@ object HomeScreen : Screen() {
                 NavigationSuiteScaffold(
                     navigationSuiteType = navigationSuiteType,
                     state = navigationSuiteState,
+                    // Warm paper/glass chrome from InkCurlTokens, not stock Material
+                    // surface tints — this scaffold is shared, so the one change
+                    // themes the rail/bottom bar on all five screens at once.
                     navigationSuiteColors = NavigationSuiteDefaults.colors(
-                        navigationBarContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                        navigationRailContainerColor = MaterialTheme.colorScheme
-                            .surfaceColorAtElevation(3.dp)
-                            .copy(alpha = 0.92f),
+                        navigationBarContainerColor = MaterialTheme.paperChromeColor,
+                        navigationRailContainerColor = MaterialTheme.paperChromeColor,
                     ),
                     navigationItemVerticalArrangement = Arrangement.Center,
                     navigationItems = {
