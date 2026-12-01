@@ -4,6 +4,18 @@ All notable changes to InkCurl are documented here. For the changes it inherits 
 
 *Versions up to v1.8.4 were released under the name Foldchiyomi.*
 
+## [v1.8.5]
+
+### Added
+- **Your library is the home screen now.** The app opens straight into My Library — big covers, each shown whole in its own true shape instead of squeezed into one box and cropped. Chips across the top (All, Manga, Comics) filter the grid by where a book comes from, **Your Magazines** get their own section below the grid (long-press a book and choose "Mark as magazine"), and **Continue Reading** at the top opens the reader at your next unread chapter. Browse is now **Get New Stories**: one search box up front, and with the Comics chip on it only searches comics sources. Prefer the old start? There's a switch in **Settings → Appearance**.
+- **Keep replaces the heart.** Saving a book and downloading it used to be two separate ideas that were easy to mix up — the heart only ever saved; it downloaded nothing. Now there's one button, **Keep**: the first time, a single sheet asks how much you want on the device (just keep it, keep + download the next chapters, or keep + download everything unread), with "don't ask again" pre-ticked, so after that, keeping a book is one tap that does what you chose. Every kept book says what it does in words under its buttons. Keep also appears as a chip in History, on books you sampled but never saved.
+- **Updates groups chapters under their book.** No more nine identical rows in a row: each book gets one entry with its whole cover, a pill saying how many new chapters it has, and one **Download all** button for the whole book. Chapters sit indented underneath — newest three showing, with a "Show all" row when there's more — and each keeps its own download button. Grouping is per day section.
+- **More is a dashboard now.** A summary card at the top (InkCurl, the version, how many titles are in your library and how many chapters you've downloaded), then grouped cards: **Reading** (Downloaded only, Incognito), **Downloads** (the download queue with its live state), **Library** (Categories, Statistics), and **App** — with Settings first instead of buried seventh. Everything that was on the old screen is still there and goes to the same place.
+
+### Changed
+- **One look across all five screens.** Library, Get New Stories, History, Updates and More now share one theme: a warm paper background, a floating frosted-glass pill over the Library chips, selected chips filled in dark ink, and covers shown whole in their true shape on every screen, History and Updates rows included. Unread and download counts moved off the artwork into small pills in the captions underneath. Labels can't get cut off: the bottom bar says **New Stories** (short enough to always fit) and the tabs inside Get New Stories size themselves. Continue Reading cards are roomier and say where you actually stopped — "You left off · Ch. 12 · p. 34". Get New Stories opens onto **Jump back in** — books you sampled recently but never saved — instead of a big empty space, and History rows have bigger covers, one clear line on every row, and no trash can on every row (long-press to delete).
+- **The app is called InkCurl now.** Same app, same signing key — this release installs over the old one, library and settings intact. The repository was renamed in place from `starwolf0007/Foldchiyomi` to `starwolf0007/InkCurl`; old links and installed apps' update checks redirect here. GarrettKK's Foldchiyomi stays credited as the foundation — see the README's credits section.
+
 ## [v1.8.4]
 
 ### Fixed
