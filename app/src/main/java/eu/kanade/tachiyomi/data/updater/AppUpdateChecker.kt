@@ -32,7 +32,7 @@ class AppUpdateChecker(
 }
 
 // This fork's own releases, not the original Foldchiyomi's or Mihon's: an upstream APK would replace the page curl.
-const val GITHUB_REPO: String = "starwolf0007/Foldchiyomi"
+const val GITHUB_REPO: String = "starwolf0007/InkCurl"
 
 val RELEASE_TAG: String by lazy {
     if (isNightlyBuildType) {
