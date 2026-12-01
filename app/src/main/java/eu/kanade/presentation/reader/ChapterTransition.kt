@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material3.Button
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -49,6 +50,8 @@ fun ChapterTransition(
     transition: ChapterTransition,
     currChapterDownloaded: Boolean,
     goingToChapterDownloaded: Boolean,
+    nextChapterStatus: NextChapterDownloadStatus? = null,
+    onDownloadNextChapter: () -> Unit = {},
 ) {
     val currChapter = transition.from.chapter.toDomainChapter()
     val goingToChapter = transition.to?.chapter?.toDomainChapter()
@@ -77,6 +80,8 @@ fun ChapterTransition(
                     bottomChapterDownloaded = goingToChapterDownloaded,
                     fallbackLabel = stringResource(MR.strings.transition_no_next),
                     chapterGap = calculateChapterGap(goingToChapter, currChapter),
+                    bottomDownloadStatus = nextChapterStatus,
+                    onDownloadBottomChapter = onDownloadNextChapter,
                 )
             }
         }
@@ -93,6 +98,8 @@ private fun TransitionText(
     bottomChapterDownloaded: Boolean,
     fallbackLabel: String,
     chapterGap: Int,
+    bottomDownloadStatus: NextChapterDownloadStatus? = null,
+    onDownloadBottomChapter: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -131,11 +138,52 @@ private fun TransitionText(
                 scanlator = bottomChapter.scanlator,
                 downloaded = bottomChapterDownloaded,
             )
+
+            if (bottomDownloadStatus != null) {
+                Spacer(Modifier.height(VerticalSpacerSize))
+
+                NextChapterDownloadStatusText(
+                    status = bottomDownloadStatus,
+                    onDownload = onDownloadBottomChapter,
+                )
+            }
         } else {
             NoChapterNotification(
                 text = fallbackLabel,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
+        }
+    }
+}
+
+@Composable
+private fun NextChapterDownloadStatusText(
+    status: NextChapterDownloadStatus,
+    onDownload: () -> Unit,
+) {
+    Column {
+        Text(
+            text = when (status) {
+                NextChapterDownloadStatus.Downloaded ->
+                    stringResource(MR.strings.transition_next_downloaded)
+                is NextChapterDownloadStatus.Downloading ->
+                    stringResource(MR.strings.transition_next_downloading, status.progressPercent)
+                NextChapterDownloadStatus.Queued ->
+                    stringResource(MR.strings.transition_next_in_queue)
+                NextChapterDownloadStatus.NotDownloaded ->
+                    stringResource(MR.strings.transition_next_not_downloaded)
+            },
+            modifier = Modifier.secondaryItemAlpha(),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+
+        if (status.offersDownloadAction()) {
+            Button(
+                onClick = onDownload,
+                modifier = Modifier.padding(top = 12.dp),
+            ) {
+                Text(text = stringResource(MR.strings.transition_download_next_chapter))
+            }
         }
     }
 }
@@ -339,6 +387,21 @@ private fun TransitionTextWithGapPreview() {
                 transition = ChapterTransition.Next(ReaderChapter(FakeChapter), ReaderChapter(FakeGapChapter)),
                 currChapterDownloaded = true,
                 goingToChapterDownloaded = false,
+            )
+        }
+    }
+}
+
+@PreviewLightDark
+@Composable
+private fun TransitionTextNextDownloadingPreview() {
+    TachiyomiPreviewTheme {
+        Surface(modifier = Modifier.padding(48.dp)) {
+            ChapterTransition(
+                transition = ChapterTransition.Next(ReaderChapter(FakeChapter), ReaderChapter(FakeChapter)),
+                currChapterDownloaded = true,
+                goingToChapterDownloaded = false,
+                nextChapterStatus = NextChapterDownloadStatus.Downloading(42),
             )
         }
     }

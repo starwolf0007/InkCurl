@@ -496,6 +496,17 @@ class ReaderViewModel(
         !readerPreferences.loadAheadOnlyOverWifi.get() || context.activeNetworkState().isWifi
 
     /**
+     * Enqueues a single [chapter] for download, e.g. from the end-of-chapter transition's
+     * stay-and-download button. The reader stays where it is; the download runs in the queue.
+     */
+    fun downloadChapter(chapter: Chapter) {
+        val manga = manga ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadManager.downloadChapters(manga, listOf(chapter))
+        }
+    }
+
+    /**
      * Called when the viewers decide it's a good time to preload a [chapter] and improve the UX so
      * that the user doesn't have to wait too long to continue reading.
      */
