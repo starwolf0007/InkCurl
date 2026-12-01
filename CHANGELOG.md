@@ -1,6 +1,8 @@
 # Changelog
 
-All notable changes to Foldchiyomi are documented here. For the changes it inherits from Mihon, see [Mihon's changelog](https://github.com/mihonapp/mihon/blob/main/CHANGELOG.md).
+All notable changes to InkCurl are documented here. For the changes it inherits from Mihon, see [Mihon's changelog](https://github.com/mihonapp/mihon/blob/main/CHANGELOG.md).
+
+*Versions up to v1.8.4 were released under the name Foldchiyomi.*
 
 ## [v1.8.4]
 
