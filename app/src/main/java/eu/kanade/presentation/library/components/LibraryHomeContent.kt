@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
@@ -165,6 +166,21 @@ fun LibraryHomeContent(
                             getLearnedAspect = getLearnedAspect,
                             onAspectLearned = onAspectLearned,
                             onClickEntry = onContinueReadingClicked,
+                        )
+                    }
+                }
+
+                if (items.isNotEmpty()) {
+                    item(key = "home_grid_header", span = StaggeredGridItemSpan.FullLine) {
+                        Text(
+                            text = when (chip) {
+                                HomeChip.All -> stringResource(MR.strings.home_section_manga_comics)
+                                HomeChip.Manga -> stringResource(MR.strings.label_manga)
+                                HomeChip.Comics -> stringResource(MR.strings.label_comics)
+                                HomeChip.Magazines -> stringResource(MR.strings.label_your_magazines)
+                            },
+                            style = SectionHeaderStyle,
+                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
                         )
                     }
                 }
@@ -595,6 +611,60 @@ private fun HomeGridItem(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(4.dp),
         )
+        // Author line: Manga.author is the display field — Train 2's per-field
+        // user value is already applied over the source author there, with the
+        // source's raw value kept separately in remoteAuthor. Fall back to the
+        // (likewise display) artist when no author is set.
+        val authorText = manga.author?.takeIf { it.isNotBlank() }
+            ?: manga.artist?.takeIf { it.isNotBlank() }
+        if (authorText != null) {
+            Text(
+                text = authorText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+        // Per-title series progress for titles part-way through; read/total ride
+        // on the grid item already, no extra data needed.
+        val libraryManga = item.libraryManga
+        if (isPartWayThrough(libraryManga.readCount, libraryManga.totalChapters)) {
+            val percent = seriesProgressPercent(
+                readCount = libraryManga.readCount,
+                totalChapters = libraryManga.totalChapters,
+            ) ?: 0
+            LinearProgressIndicator(
+                progress = { percent / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+            ) {
+                Text(
+                    text = stringResource(MR.strings.home_percent, percent),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = pluralStringResource(
+                        MR.plurals.manga_num_chapters,
+                        libraryManga.totalChapters.toInt(),
+                        libraryManga.totalChapters.toString(),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         HomeMetaPills(item = item)
     }
 }
@@ -615,9 +685,12 @@ private fun HomeMetaPills(item: LibraryItem) {
     ) {
         return
     }
-    Row(
-        modifier = Modifier.padding(horizontal = 4.dp),
+    // FlowRow, not Row: in narrow folded cells the pills wrap to a second line
+    // instead of clipping off the edge of the caption.
+    FlowRow(
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (badges.unreadCount > 0) {
             MetaPill(text = stringResource(MR.strings.home_unread_pill, badges.unreadCount.toInt()))
