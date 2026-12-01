@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -48,6 +49,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.painter.ColorPainter
+import coil3.compose.AsyncImage
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
 import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
@@ -209,6 +212,7 @@ fun LibraryHomeContent(
                             learnedAspect = getLearnedAspect(item.id),
                             onAspectLearned = { onAspectLearned(item.id, it) },
                             isSelected = item.id in selection,
+                            isMagazine = item.id in magazineIds,
                             onClick = {
                                 if (selection.isNotEmpty()) {
                                     onToggleSelection(item.libraryManga)
@@ -261,6 +265,7 @@ fun LibraryHomeContent(
                             learnedAspect = getLearnedAspect(item.id),
                             onAspectLearned = { onAspectLearned(item.id, it) },
                             isSelected = item.id in selection,
+                            isMagazine = true,
                             onClick = {
                                 if (selection.isNotEmpty()) {
                                     onToggleSelection(item.libraryManga)
@@ -462,6 +467,81 @@ private fun HomeCover(
     )
 }
 
+/**
+ * Grid-only stacked-book look: two duplicate cover layers peek out behind the
+ * front cover's top/right edges, like the next books in a stack. The layers are
+ * the same cover request (Coil serves them from the memory cache the front
+ * cover already populated — no extra loads) at the cover's real aspect, so the
+ * art is never cropped. Magazine-marked titles stay completely flat: no layers,
+ * no shading — their settled format is a flat magazine.
+ */
+@Composable
+private fun StackedHomeCover(
+    data: MangaCoverModel,
+    title: String,
+    aspectRatio: Float,
+    isMagazine: Boolean,
+    isSelected: Boolean,
+    onAspectLearned: ((Float) -> Unit)?,
+) {
+    if (isMagazine) {
+        HomeCover(
+            data = data,
+            title = title,
+            aspectRatio = aspectRatio,
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (isSelected) 0.76f else 1f),
+            onAspectLearned = onAspectLearned,
+        )
+        return
+    }
+    val paperPainter = ColorPainter(MaterialTheme.paperBackground)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, end = 12.dp),
+    ) {
+        // Back layer, then mid layer, then the front cover — offsets land in the
+        // reserved top/end padding so the stack never covers neighbouring cells.
+        AsyncImage(
+            model = data,
+            contentDescription = "",
+            placeholder = paperPainter,
+            error = paperPainter,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(aspectRatio.coerceIn(0.2f, 5f))
+                .offset(x = 12.dp, y = (-6).dp)
+                .alpha(0.55f)
+                .clip(MaterialTheme.shapes.extraSmall),
+        )
+        AsyncImage(
+            model = data,
+            contentDescription = "",
+            placeholder = paperPainter,
+            error = paperPainter,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(aspectRatio.coerceIn(0.2f, 5f))
+                .offset(x = 6.dp, y = (-3).dp)
+                .alpha(0.8f)
+                .clip(MaterialTheme.shapes.extraSmall),
+        )
+        HomeCover(
+            data = data,
+            title = title,
+            aspectRatio = aspectRatio,
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (isSelected) 0.76f else 1f),
+            onAspectLearned = onAspectLearned,
+        )
+    }
+}
+
 @Composable
 private fun CoverFallbackCard(title: String) {
     Box(
@@ -628,6 +708,7 @@ private fun HomeGridItem(
     learnedAspect: Float?,
     onAspectLearned: (Float) -> Unit,
     isSelected: Boolean,
+    isMagazine: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -649,7 +730,7 @@ private fun HomeGridItem(
             )
             .padding(4.dp),
     ) {
-        HomeCover(
+        StackedHomeCover(
             data = MangaCoverModel(
                 mangaId = manga.id,
                 sourceId = manga.source,
@@ -659,9 +740,8 @@ private fun HomeGridItem(
             ),
             title = manga.title,
             aspectRatio = aspect,
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(if (isSelected) 0.76f else 1f),
+            isMagazine = isMagazine,
+            isSelected = isSelected,
             onAspectLearned = if (learnedAspect == null) {
                 { learned ->
                     aspect = learned
