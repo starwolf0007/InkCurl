@@ -47,12 +47,14 @@ fun Manga.chaptersFiltered(): Boolean {
 
 fun Manga.toSManga(): SManga = SManga.create().also {
     it.url = url
-    it.title = title
-    it.artist = artist
-    it.author = author
-    it.description = description
-    it.genre = genre.orEmpty().joinToString()
-    it.status = status.toInt()
+    // The source-facing representation carries the source's own facts; the reader's
+    // edits live in his layer and are never sent back to a source
+    it.title = remoteTitle
+    it.artist = remoteArtist
+    it.author = remoteAuthor
+    it.description = remoteDescription
+    it.genre = remoteGenre.orEmpty().joinToString()
+    it.status = remoteStatus.toInt()
     it.thumbnail_url = thumbnailUrl
     it.initialized = initialized
     it.memo = memo
@@ -103,7 +105,8 @@ fun getComicInfo(
 
     return ComicInfo(
         title = ComicInfo.Title(chapter.name),
-        series = ComicInfo.Series(manga.title),
+        // ComicInfo files carry the source's facts, not his local edit layer
+        series = ComicInfo.Series(manga.remoteTitle),
         number = chapter.chapterNumber.takeIf { it >= 0 }?.let {
             if ((it.rem(1) == 0.0)) {
                 ComicInfo.Number(it.toInt().toString())
@@ -112,13 +115,13 @@ fun getComicInfo(
             }
         },
         web = ComicInfo.Web(urls.joinToString(" ")),
-        summary = manga.description?.let { ComicInfo.Summary(it) },
-        writer = manga.author?.let { ComicInfo.Writer(it) },
-        penciller = manga.artist?.let { ComicInfo.Penciller(it) },
+        summary = manga.remoteDescription?.let { ComicInfo.Summary(it) },
+        writer = manga.remoteAuthor?.let { ComicInfo.Writer(it) },
+        penciller = manga.remoteArtist?.let { ComicInfo.Penciller(it) },
         translator = chapter.scanlator?.let { ComicInfo.Translator(it) },
-        genre = manga.genre?.let { ComicInfo.Genre(it.joinToString()) },
+        genre = manga.remoteGenre?.let { ComicInfo.Genre(it.joinToString()) },
         publishingStatus = ComicInfo.PublishingStatusTachiyomi(
-            ComicInfoPublishingStatus.toComicInfoValue(manga.status),
+            ComicInfoPublishingStatus.toComicInfoValue(manga.remoteStatus),
         ),
         categories = categories?.let { ComicInfo.CategoriesTachiyomi(it.joinToString()) },
         source = ComicInfo.SourceMihon(sourceName),

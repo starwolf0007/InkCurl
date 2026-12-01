@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import kotlinx.serialization.json.JsonObject
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaUserEdits
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 
 object MangaMapper {
@@ -29,6 +30,13 @@ object MangaMapper {
         stateChapterFetchInterval: Long,
         stateCoverLastModified: Long,
         stateInitialized: Boolean,
+        userTitle: String?,
+        userAuthor: String?,
+        userArtist: String?,
+        userDescription: String?,
+        userGenre: List<String>?,
+        userStatus: Long?,
+        userDismissedSuggestions: String,
     ): Manga = Manga(
         id = id,
         source = sourceId,
@@ -40,17 +48,33 @@ object MangaMapper {
         chapterFlags = userChapterFlags,
         coverLastModified = stateCoverLastModified,
         url = remoteUrl,
-        title = remoteTitle,
-        artist = remoteArtist,
-        author = remoteAuthor,
-        description = remoteDescription,
-        genre = remoteGenre,
-        status = remoteStatus,
+        // The reader's own value wins wherever he set one; the source's shows otherwise
+        title = userTitle ?: remoteTitle,
+        artist = userArtist ?: remoteArtist,
+        author = userAuthor ?: remoteAuthor,
+        description = userDescription ?: remoteDescription,
+        genre = userGenre ?: remoteGenre,
+        status = userStatus ?: remoteStatus,
         thumbnailUrl = remoteCover,
         updateStrategy = remoteUpdateStrategy,
         initialized = stateInitialized,
         notes = userNotes,
         memo = remoteMemo,
+        userEdits = MangaUserEdits(
+            title = userTitle,
+            author = userAuthor,
+            artist = userArtist,
+            description = userDescription,
+            genre = userGenre,
+            status = userStatus,
+            dismissedSuggestions = userDismissedSuggestions,
+        ),
+        remoteTitle = remoteTitle,
+        remoteAuthor = remoteAuthor,
+        remoteArtist = remoteArtist,
+        remoteDescription = remoteDescription,
+        remoteGenre = remoteGenre,
+        remoteStatus = remoteStatus,
     )
 
     fun mapLibraryManga(
@@ -75,6 +99,13 @@ object MangaMapper {
         stateChapterFetchInterval: Long,
         stateCoverLastModified: Long,
         stateInitialized: Boolean,
+        userTitle: String?,
+        userAuthor: String?,
+        userArtist: String?,
+        userDescription: String?,
+        userGenre: List<String>?,
+        userStatus: Long?,
+        userDismissedSuggestions: String,
         totalCount: Long,
         readCount: Double,
         latestUpload: Long,
@@ -105,6 +136,13 @@ object MangaMapper {
             stateChapterFetchInterval = stateChapterFetchInterval,
             stateCoverLastModified = stateCoverLastModified,
             stateInitialized = stateInitialized,
+            userTitle = userTitle,
+            userAuthor = userAuthor,
+            userArtist = userArtist,
+            userDescription = userDescription,
+            userGenre = userGenre,
+            userStatus = userStatus,
+            userDismissedSuggestions = userDismissedSuggestions,
         ),
         categories = categories.split(",").map { it.toLong() },
         totalChapters = totalCount,
@@ -137,6 +175,13 @@ object MangaMapper {
         stateChapterFetchInterval: Long,
         stateCoverLastModified: Long,
         stateInitialized: Boolean,
+        userTitle: String?,
+        userAuthor: String?,
+        userArtist: String?,
+        userDescription: String?,
+        userGenre: List<String>?,
+        userStatus: Long?,
+        userDismissedSuggestions: String,
         chapterCount: Long,
     ): MangaWithChapterCount = MangaWithChapterCount(
         manga = mapManga(
@@ -161,6 +206,13 @@ object MangaMapper {
             stateChapterFetchInterval = stateChapterFetchInterval,
             stateCoverLastModified = stateCoverLastModified,
             stateInitialized = stateInitialized,
+            userTitle = userTitle,
+            userAuthor = userAuthor,
+            userArtist = userArtist,
+            userDescription = userDescription,
+            userGenre = userGenre,
+            userStatus = userStatus,
+            userDismissedSuggestions = userDismissedSuggestions,
         ),
         chapterCount = chapterCount,
     )

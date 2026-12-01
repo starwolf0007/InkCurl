@@ -41,6 +41,7 @@ class CategoryScreen : Screen() {
             onClickRename = { viewModel.showDialog(CategoryDialog.Rename(it)) },
             onClickDelete = { viewModel.showDialog(CategoryDialog.Delete(it)) },
             onChangeOrder = viewModel::changeOrder,
+            onClickToggleHidden = viewModel::toggleHidden,
             navigateUp = navigator::pop,
         )
 

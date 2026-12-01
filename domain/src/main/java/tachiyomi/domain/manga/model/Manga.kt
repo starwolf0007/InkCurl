@@ -38,6 +38,20 @@ data class Manga(
     val initialized: Boolean,
     val notes: String,
     val memo: JsonObject,
+    /**
+     * The reader's own metadata layer. The display fields above already have it applied
+     * (his value where he set one, the source's otherwise); this keeps what he set, and
+     * the `remote*` fields below keep the source's raw values, for the screens and jobs
+     * that must work with the source's facts — the edit-info screen, download folders,
+     * backups and duplicate detection.
+     */
+    val userEdits: MangaUserEdits = MangaUserEdits(),
+    val remoteTitle: String = title,
+    val remoteAuthor: String? = author,
+    val remoteArtist: String? = artist,
+    val remoteDescription: String? = description,
+    val remoteGenre: List<String>? = genre,
+    val remoteStatus: Long = status,
 ) : JavaSerializable {
 
     val favorite: Boolean

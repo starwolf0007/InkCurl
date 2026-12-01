@@ -5,6 +5,7 @@ import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaRemoteUpdate
 import tachiyomi.domain.manga.model.MangaUpdate
+import tachiyomi.domain.manga.model.MangaUserEdits
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 
 interface MangaRepository {
@@ -50,6 +51,12 @@ interface MangaRepository {
     suspend fun update(update: MangaUpdate): Boolean
 
     suspend fun updateRemote(update: MangaRemoteUpdate): Boolean
+
+    /**
+     * Writes the reader's whole metadata layer for one book. A field left null follows
+     * the source again; source refreshes never touch this layer.
+     */
+    suspend fun updateUserMetadata(id: Long, edits: MangaUserEdits): Boolean
 
     suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean
 

@@ -66,5 +66,9 @@ SET flags = :flags
 WHERE id = :id;
 
 updateAllFlags:
+-- Only the sort bits (124 = type mask 0b00111100 | direction mask 0b01000000) come from
+-- the given flags; every other bit — the hidden bit above all — is each row's own and
+-- survives, so a library-wide sort change can neither stamp one category's hidden
+-- state onto the rest nor clear it anywhere.
 UPDATE category
-SET flags = :flags;
+SET flags = (:flags & 124) | (flags & ~124);

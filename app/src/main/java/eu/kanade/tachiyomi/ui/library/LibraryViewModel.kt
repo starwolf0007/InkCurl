@@ -116,6 +116,13 @@ class LibraryViewModel(
 
     private val searchQuery = MutableStateFlow<String?>(null)
 
+    /**
+     * Whether books in hidden categories are revealed. Session-only on purpose: it
+     * lives in this ViewModel's memory, is never written to a preference, and closing
+     * the app conceals them again.
+     */
+    private val showHiddenCategories = MutableStateFlow(false)
+
     private val selection = MutableStateFlow(emptySet</* Manga */ Long>())
 
     private val dialog = MutableStateFlow<Dialog?>(null)
@@ -224,6 +231,11 @@ class LibraryViewModel(
             loggedInTrackerIds = trackingFilters.keys,
         )
     }
+        .let { rawLibrary ->
+            combine(rawLibrary, showHiddenCategories) { data, showHidden ->
+                data.applyHiddenFilter(showHidden)
+            }
+        }
         .distinctUntilChanged()
         .map { data ->
             Library(
@@ -278,7 +290,13 @@ class LibraryViewModel(
             homeItems = homeItems,
             magazineItems = magazineItems,
             magazineIds = home.magazineIds,
-            continueReading = home.continueReading,
+            // The rail is built from history, not the library list, so apply the
+            // hidden filter here too: a hidden book must not surface on Library Home
+            continueReading = if (library?.data?.showHiddenCategories == true) {
+                home.continueReading
+            } else {
+                home.continueReading.filter { it.mangaId in favoritesById }
+            },
             continueReadingPages = home.continueReadingPages,
         )
     }
@@ -297,6 +315,38 @@ class LibraryViewModel(
 
     private companion object {
         const val CONTINUE_READING_LIMIT = 12
+    }
+
+    /**
+     * Takes the books whose categories are all hidden out of the library: the list,
+     * the category tabs and library search (which runs on this same list) all stop
+     * showing them. A book in no category, or in any visible one, stays. History and
+     * Updates read from their own queries and are untouched — hiding is a library
+     * view tidy-up, not a lock.
+     */
+    private fun LibraryData.applyHiddenFilter(showHidden: Boolean): LibraryData {
+        val hiddenIds = categories.filter { it.isHidden }.mapTo(mutableSetOf()) { it.id }
+        if (hiddenIds.isEmpty()) {
+            return copy(hasAnyFavorites = favorites.isNotEmpty())
+        }
+        if (showHidden) {
+            return copy(
+                hasHiddenCategories = true,
+                showHiddenCategories = true,
+                hasAnyFavorites = favorites.isNotEmpty(),
+            )
+        }
+        val visible = favorites.filter { item ->
+            val own = item.libraryManga.categories.filter { it != Category.UNCATEGORIZED_ID }
+            own.isEmpty() || own.any { it !in hiddenIds }
+        }
+        return copy(
+            favorites = visible,
+            categories = categories.filter { !it.isHidden },
+            showSystemCategory = visible.any { it.libraryManga.categories.contains(0) },
+            hasHiddenCategories = true,
+            hasAnyFavorites = favorites.isNotEmpty(),
+        )
     }
 
     private fun List<LibraryItem>.applyFilters(
@@ -393,6 +443,20 @@ class LibraryViewModel(
             manga1.libraryManga.manga.title.compareToWithCollator(manga2.libraryManga.manga.title)
         }
 
+        // Books missing the credit sort after those that have it, in both
+        // directions: the direction is applied inside, so the caller's reversed()
+        // must not run for these types (it would flip the missing ones to the top)
+        fun compareCredits(a: String?, b: String?, ascending: Boolean): Int {
+            val aMissing = a.isNullOrBlank()
+            val bMissing = b.isNullOrBlank()
+            return when {
+                aMissing && bMissing -> 0
+                aMissing -> 1
+                bMissing -> -1
+                else -> a!!.compareToWithCollator(b!!).let { if (ascending) it else -it }
+            }
+        }
+
         val defaultTrackerScoreSortValue = -1.0
         val trackerScores by lazy {
             val trackerMap = trackerManager.getAll(loggedInTrackerIds).associateBy { e -> e.id }
@@ -437,6 +501,20 @@ class LibraryViewModel(
                 LibrarySort.Type.DateAdded -> {
                     compareValues(manga1.libraryManga.manga.favoriteAt, manga2.libraryManga.manga.favoriteAt)
                 }
+                LibrarySort.Type.Author -> {
+                    compareCredits(
+                        manga1.libraryManga.manga.author,
+                        manga2.libraryManga.manga.author,
+                        this.isAscending,
+                    )
+                }
+                LibrarySort.Type.Artist -> {
+                    compareCredits(
+                        manga1.libraryManga.manga.artist,
+                        manga2.libraryManga.manga.artist,
+                        this.isAscending,
+                    )
+                }
                 LibrarySort.Type.TrackerMean -> {
                     val item1Score = trackerScores[manga1.id] ?: defaultTrackerScoreSortValue
                     val item2Score = trackerScores[manga2.id] ?: defaultTrackerScoreSortValue
@@ -456,7 +534,17 @@ class LibraryViewModel(
             val manga = value.mapNotNull { favoritesById[it] }
 
             val comparator = key.sort.comparator()
-                .let { if (key.sort.isAscending) it else it.reversed() }
+                .let {
+                    if (
+                        key.sort.isAscending ||
+                        key.sort.type is LibrarySort.Type.Author ||
+                        key.sort.type is LibrarySort.Type.Artist
+                    ) {
+                        it
+                    } else {
+                        it.reversed()
+                    }
+                }
                 .thenComparator(sortAlphabetically)
 
             manga.sortedWith(comparator).map { it.id }
@@ -602,7 +690,7 @@ class LibraryViewModel(
                                 chapter.name,
                                 chapter.scanlator,
                                 chapter.url,
-                                manga.title,
+                                manga.remoteTitle,
                                 manga.source,
                             )
                     }
@@ -625,7 +713,7 @@ class LibraryViewModel(
                                 chapter.name,
                                 chapter.scanlator,
                                 chapter.url,
-                                manga.title,
+                                manga.remoteTitle,
                                 manga.source,
                             )
                     }
@@ -645,7 +733,7 @@ class LibraryViewModel(
                                 chapter.name,
                                 chapter.scanlator,
                                 chapter.url,
-                                manga.title,
+                                manga.remoteTitle,
                                 manga.source,
                             )
                     }
@@ -838,6 +926,10 @@ class LibraryViewModel(
         searchQuery.update { query }
     }
 
+    fun toggleShowHiddenCategories() {
+        showHiddenCategories.update { !it }
+    }
+
     fun updateActiveCategoryIndex(index: Int) {
         activeCategoryIndex.update { index }
         // Coerce here rather than reading it back off [state], which is derived asynchronously
@@ -924,6 +1016,9 @@ class LibraryViewModel(
         val favorites: List<LibraryItem> = emptyList(),
         val tracksMap: Map</* Manga */ Long, List<Track>> = emptyMap(),
         val loggedInTrackerIds: Set<Long> = emptySet(),
+        val hasHiddenCategories: Boolean = false,
+        val showHiddenCategories: Boolean = false,
+        val hasAnyFavorites: Boolean = false,
     ) {
         val favoritesById by lazy { favorites.associateBy { it.id } }
     }
@@ -959,7 +1054,9 @@ class LibraryViewModel(
 
         val activeCategory: Category? = displayedCategories.getOrNull(coercedActiveCategoryIndex)
 
-        val isLibraryEmpty = libraryData.favorites.isEmpty()
+        // Emptiness is judged before the hidden filter: a library whose books are all
+        // in hidden categories is not an empty library
+        val isLibraryEmpty = !libraryData.hasAnyFavorites
 
         val selectionMode = selection.isNotEmpty()
 

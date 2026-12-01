@@ -185,7 +185,7 @@ class DownloadManager(
      * @return the list of pages from the chapter.
      */
     suspend fun buildPageList(source: Source, manga: Manga, chapter: Chapter): List<Page> {
-        val chapterDir = provider.findChapterDir(chapter.name, chapter.scanlator, chapter.url, manga.title, source)
+        val chapterDir = provider.findChapterDir(chapter.name, chapter.scanlator, chapter.url, manga.remoteTitle, source)
         val files = withContext(Dispatchers.IO) {
             chapterDir?.listFiles().orEmpty()
                 .filter { it.isFile && ImageUtil.isImage(it.name) { it.openInputStream() } }
@@ -305,7 +305,7 @@ class DownloadManager(
             if (removeQueued) {
                 downloader.removeFromQueue(manga)
             }
-            provider.findMangaDir(manga.title, source)?.delete()
+            provider.findMangaDir(manga.remoteTitle, source)?.delete()
             cache.removeManga(manga)
 
             // Delete source directory if empty
@@ -372,7 +372,7 @@ class DownloadManager(
      */
     suspend fun renameManga(manga: Manga, newTitle: String) = withContext(Dispatchers.IO) {
         val source = sourceManager.getOrStub(manga.source)
-        val oldFolder = provider.findMangaDir(manga.title, source) ?: return@withContext
+        val oldFolder = provider.findMangaDir(manga.remoteTitle, source) ?: return@withContext
         val newName = provider.getMangaDirName(newTitle)
 
         if (oldFolder.name == newName) return@withContext
@@ -407,7 +407,7 @@ class DownloadManager(
     suspend fun renameChapter(source: Source, manga: Manga, oldChapter: Chapter, newChapter: Chapter) =
         withContext(Dispatchers.IO) {
             val oldNames = provider.getValidChapterDirNames(oldChapter.name, oldChapter.scanlator, oldChapter.url)
-            val mangaDir = provider.getMangaDir(manga.title, source).getOrElse { e ->
+            val mangaDir = provider.getMangaDir(manga.remoteTitle, source).getOrElse { e ->
                 logcat(LogPriority.ERROR, e) {
                     "Manga download folder doesn't exist. Skipping renaming after source sync"
                 }

@@ -6,6 +6,7 @@ import kotlinx.serialization.protobuf.ProtoNumber
 import mihon.core.common.extensions.JsonObjectEmptyBytes
 import mihon.core.common.extensions.toJsonObject
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaUserEdits
 
 @Suppress("DEPRECATION")
 @Serializable
@@ -46,16 +47,40 @@ class BackupManga(
     @ProtoNumber(110) var notes: String = "",
     @ProtoNumber(111) var initialized: Boolean = false,
     @ProtoNumber(112) var memo: ByteArray = JsonObjectEmptyBytes,
+    // The reader's own metadata layer; absent in backups from before it existed
+    @ProtoNumber(113) var userTitle: String? = null,
+    @ProtoNumber(114) var userAuthor: String? = null,
+    @ProtoNumber(115) var userArtist: String? = null,
+    @ProtoNumber(116) var userDescription: String? = null,
+    @ProtoNumber(117) var userGenre: List<String> = emptyList(),
+    @ProtoNumber(118) var userStatus: Int? = null,
+    @ProtoNumber(119) var userDismissedSuggestions: String = "",
 ) {
     fun getMangaImpl(): Manga {
+        val edits = MangaUserEdits(
+            title = this@BackupManga.userTitle,
+            author = this@BackupManga.userAuthor,
+            artist = this@BackupManga.userArtist,
+            description = this@BackupManga.userDescription,
+            genre = this@BackupManga.userGenre.takeIf { it.isNotEmpty() },
+            status = this@BackupManga.userStatus?.toLong(),
+            dismissedSuggestions = this@BackupManga.userDismissedSuggestions,
+        )
         return Manga.create().copy(
             url = this@BackupManga.url,
-            title = this@BackupManga.title,
-            artist = this@BackupManga.artist,
-            author = this@BackupManga.author,
-            description = this@BackupManga.description,
-            genre = this@BackupManga.genre,
-            status = this@BackupManga.status.toLong(),
+            title = edits.title ?: this@BackupManga.title,
+            artist = edits.artist ?: this@BackupManga.artist,
+            author = edits.author ?: this@BackupManga.author,
+            description = edits.description ?: this@BackupManga.description,
+            genre = edits.genre ?: this@BackupManga.genre,
+            status = edits.status ?: this@BackupManga.status.toLong(),
+            remoteTitle = this@BackupManga.title,
+            remoteArtist = this@BackupManga.artist,
+            remoteAuthor = this@BackupManga.author,
+            remoteDescription = this@BackupManga.description,
+            remoteGenre = this@BackupManga.genre,
+            remoteStatus = this@BackupManga.status.toLong(),
+            userEdits = edits,
             thumbnailUrl = this@BackupManga.thumbnailUrl,
             source = this@BackupManga.source,
             // For libraries older than dateAdded, the favorite timestamp is the only record of when

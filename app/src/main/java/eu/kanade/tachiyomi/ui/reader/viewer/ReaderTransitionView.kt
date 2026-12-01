@@ -41,7 +41,7 @@ class ReaderTransitionView @JvmOverloads constructor(context: Context, attrs: At
                             chapterName = it.name,
                             chapterScanlator = it.scanlator,
                             chapterUrl = it.url,
-                            mangaTitle = manga.title,
+                            mangaTitle = manga.remoteTitle,
                             sourceId = manga.source,
                         )
                     } ?: false,
@@ -51,7 +51,7 @@ class ReaderTransitionView @JvmOverloads constructor(context: Context, attrs: At
                             chapterName = it.name,
                             chapterScanlator = it.scanlator,
                             chapterUrl = it.url,
-                            mangaTitle = manga.title,
+                            mangaTitle = manga.remoteTitle,
                             source = source,
                         )
                     }

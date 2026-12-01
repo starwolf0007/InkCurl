@@ -26,6 +26,7 @@ import tachiyomi.domain.category.interactor.CreateCategoryWithName
 import tachiyomi.domain.category.interactor.DeleteCategory
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.RenameCategory
+import tachiyomi.domain.category.interactor.SetCategoryHidden
 import tachiyomi.domain.category.interactor.ReorderCategory
 import tachiyomi.domain.category.model.Category
 import tachiyomi.i18n.MR
@@ -41,6 +42,7 @@ class CategoryViewModel(
     private val deleteCategory: DeleteCategory,
     private val reorderCategory: ReorderCategory,
     private val renameCategory: RenameCategory,
+    private val setCategoryHidden: SetCategoryHidden,
 ) : ViewModel() {
 
     private val _events: Channel<CategoryEvent> = Channel()
@@ -93,6 +95,12 @@ class CategoryViewModel(
                 is RenameCategory.Result.InternalError -> _events.send(CategoryEvent.InternalError)
                 else -> {}
             }
+        }
+    }
+
+    fun toggleHidden(category: Category) {
+        viewModelScope.launch {
+            setCategoryHidden.await(category, hidden = !category.isHidden)
         }
     }
 
