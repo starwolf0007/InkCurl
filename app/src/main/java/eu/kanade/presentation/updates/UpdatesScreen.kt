@@ -60,6 +60,7 @@ fun UpdateScreen(
     onMultiDeleteClicked: (List<UpdatesItem>) -> Unit,
     onUpdateSelected: (UpdatesItem, Boolean, Boolean) -> Unit,
     onOpenChapter: (UpdatesItem) -> Unit,
+    onToggleTitleGroup: (String) -> Unit,
     onFilterClicked: () -> Unit,
     hasActiveFilters: Boolean,
 ) {
@@ -130,6 +131,7 @@ fun UpdateScreen(
                             onClickCover = onClickCover,
                             onClickUpdate = onOpenChapter,
                             onDownloadChapter = onDownloadChapter,
+                            onToggleTitleGroup = onToggleTitleGroup,
                         )
                     }
                 }
@@ -235,5 +237,24 @@ private fun UpdatesBottomBar(
 
 sealed interface UpdatesUiModel {
     data class Header(val date: LocalDate) : UpdatesUiModel
+
+    /**
+     * One title's entry within a date section: a header row (cover, title,
+     * new-chapter count, download-all) above its chapter rows.
+     */
+    data class TitleHeader(
+        val item: UpdatesItem,
+        val chapters: List<UpdatesItem>,
+        val groupKey: String,
+        val expanded: Boolean,
+    ) : UpdatesUiModel
+
     data class Item(val item: UpdatesItem) : UpdatesUiModel
+
+    /** "Show all N chapters" / "Show fewer" row under a collapsed/expanded group. */
+    data class GroupToggle(
+        val groupKey: String,
+        val chapterCount: Int,
+        val expanded: Boolean,
+    ) : UpdatesUiModel
 }

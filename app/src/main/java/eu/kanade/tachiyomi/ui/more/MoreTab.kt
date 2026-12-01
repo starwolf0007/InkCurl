@@ -29,6 +29,7 @@ import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.download.DownloadQueueScreen
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.ui.stats.StatsScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import mihon.feature.support.SupportUsScreen
+import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -62,8 +64,11 @@ data object MoreTab : Tab {
         val navigator = LocalNavigator.currentOrThrow
         val viewModel = metroViewModel<MoreViewModel>()
         val downloadQueueState by viewModel.downloadQueueState.collectAsState()
+        val summary by viewModel.summaryState.collectAsState()
         MoreScreen(
             downloadQueueStateProvider = { downloadQueueState },
+            libraryTitlesCount = summary?.libraryTitles,
+            downloadedChaptersCount = summary?.downloadedChapters,
             downloadedOnly = viewModel.downloadedOnly,
             onDownloadedOnlyChange = { viewModel.downloadedOnly = it },
             incognitoMode = viewModel.incognitoMode,
@@ -84,6 +89,7 @@ data object MoreTab : Tab {
 @ContributesIntoMap(AppScope::class)
 class MoreViewModel(
     private val downloadManager: DownloadManager,
+    private val getLibraryManga: GetLibraryManga,
     preferences: BasePreferences,
 ) : ViewModel() {
 
@@ -92,6 +98,25 @@ class MoreViewModel(
 
     private var _downloadQueueState: MutableStateFlow<DownloadQueueState> = MutableStateFlow(DownloadQueueState.Stopped)
     val downloadQueueState: StateFlow<DownloadQueueState> = _downloadQueueState.asStateFlow()
+
+    // One-shot snapshot for the dashboard summary card, taken when the tab's
+    // ViewModel is created; the Statistics screen remains the live view.
+    private val _summaryState = MutableStateFlow<MoreSummary?>(null)
+    val summaryState: StateFlow<MoreSummary?> = _summaryState.asStateFlow()
+
+    init {
+        // Guarded: the summary is decorative, so a failed read must never take
+        // the tab down with it — the card just omits its stats line.
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val titles = getLibraryManga.await().distinctBy { it.id }.size
+                MoreSummary(
+                    libraryTitles = titles,
+                    downloadedChapters = downloadManager.getDownloadCount(),
+                )
+            }.onSuccess { _summaryState.value = it }
+        }
+    }
 
     init {
         // Handle running/paused status change and queue progress updating
@@ -117,3 +142,8 @@ sealed interface DownloadQueueState {
     data class Paused(val pending: Int) : DownloadQueueState
     data class Downloading(val pending: Int) : DownloadQueueState
 }
+
+data class MoreSummary(
+    val libraryTitles: Int,
+    val downloadedChapters: Int,
+)
