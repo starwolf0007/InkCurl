@@ -14,7 +14,6 @@ import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
-import eu.kanade.core.util.insertSeparators
 import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.updates.UpdatesUiModel
@@ -98,6 +97,13 @@ class UpdatesViewModel(
     private val selectedPositions: Array<Int> = arrayOf(-1, -1)
     private val selectedChapterIds = MutableStateFlow(emptySet<Long>())
 
+    // Title groups (per date section) expanded past the newest few chapters.
+    // Display-only state: the underlying list stays chapter-grained end to end.
+    private val expandedTitleGroups = MutableStateFlow(emptySet<String>())
+    private val selectionAndExpansion = combine(selectedChapterIds, expandedTitleGroups) { selected, expanded ->
+        selected to expanded
+    }
+
     private val dialog = MutableStateFlow<Dialog?>(null)
 
     private val downloadStates = MutableStateFlow(emptyMap<Long, DownloadProgress>())
@@ -173,14 +179,15 @@ class UpdatesViewModel(
 
     val state: StateFlow<State> = combine(
         updateItems,
-        selectedChapterIds,
+        selectionAndExpansion,
         downloadStates.pausedWhileUnsubscribed(),
         dialog,
         hasActiveFilters,
-    ) { items, selectedIds, downloads, dialog, hasActiveFilters ->
+    ) { items, (selectedIds, expandedGroups), downloads, dialog, hasActiveFilters ->
         State(
             isLoading = items == null,
             hasActiveFilters = hasActiveFilters,
+            expandedGroups = expandedGroups,
             items = items.orEmpty().map { item ->
                 val download = downloads[item.update.chapterId]
                 item.copy(
@@ -415,6 +422,12 @@ class UpdatesViewModel(
         selectedChapterIds.update { newSelection }
     }
 
+    fun toggleTitleGroup(groupKey: String) {
+        expandedTitleGroups.update { current ->
+            if (groupKey in current) current - groupKey else current + groupKey
+        }
+    }
+
     fun toggleAllSelection(selected: Boolean) {
         val ids = if (selected) state.value.items.map { it.update.chapterId }.toSet() else emptySet()
         selectedChapterIds.update { ids }
@@ -489,22 +502,46 @@ class UpdatesViewModel(
         val hasActiveFilters: Boolean = false,
         val items: List<UpdatesItem> = listOf(),
         val dialog: Dialog? = null,
+        val expandedGroups: Set<String> = emptySet(),
     ) {
         val selected = items.filter { it.selected }
         val selectionMode = selected.isNotEmpty()
 
+        /**
+         * Groups the flat, chapter-grained list by title within each date section.
+         * The data flow underneath (queries, selection, download plumbing) stays
+         * chapter-grained; this is a presentation grouping only, so a library update
+         * just re-derives groups from whatever chapters exist. Collapsed groups show
+         * the newest [COLLAPSED_GROUP_SIZE] chapters plus a show-all row; selection
+         * mode force-expands every group so all chapters stay reachable.
+         */
         fun getUiModel(): List<UpdatesUiModel> {
-            return items
-                .map { UpdatesUiModel.Item(it) }
-                .insertSeparators { before, after ->
-                    val beforeDate = before?.item?.update?.dateFetch?.toLocalDate()
-                    val afterDate = after?.item?.update?.dateFetch?.toLocalDate()
-                    when {
-                        beforeDate != afterDate && afterDate != null -> UpdatesUiModel.Header(afterDate)
-                        // Return null to avoid adding a separator between two items.
-                        else -> null
+            val result = mutableListOf<UpdatesUiModel>()
+            val byDate = items.groupBy { it.update.dateFetch.toLocalDate() }
+            for ((date, dateItems) in byDate) {
+                result += UpdatesUiModel.Header(date)
+                val byManga = dateItems.groupBy { it.update.mangaId }
+                for ((mangaId, chapters) in byManga) {
+                    val groupKey = "$date-$mangaId"
+                    val expanded = selectionMode || groupKey in expandedGroups
+                    result += UpdatesUiModel.TitleHeader(
+                        item = chapters.first(),
+                        chapters = chapters,
+                        groupKey = groupKey,
+                        expanded = expanded,
+                    )
+                    val visible = if (expanded) chapters else chapters.take(COLLAPSED_GROUP_SIZE)
+                    visible.mapTo(result) { UpdatesUiModel.Item(it) }
+                    if (chapters.size > COLLAPSED_GROUP_SIZE) {
+                        result += UpdatesUiModel.GroupToggle(
+                            groupKey = groupKey,
+                            chapterCount = chapters.size,
+                            expanded = expanded,
+                        )
                     }
                 }
+            }
+            return result
         }
     }
 
@@ -518,6 +555,8 @@ class UpdatesViewModel(
         data class LibraryUpdateTriggered(val started: Boolean) : Event
     }
 }
+
+private const val COLLAPSED_GROUP_SIZE = 3
 
 private fun TriState.toBooleanOrNull(): Boolean? {
     return when (this) {
