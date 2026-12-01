@@ -18,12 +18,16 @@ fun Screen.getNewStoriesTab(): TabContent {
     val navigator = LocalNavigator.currentOrThrow
     val viewModel = metroViewModel<GetNewStoriesViewModel>()
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val jumpBackIn by viewModel.jumpBackIn.collectAsStateWithLifecycle()
 
     return TabContent(
-        titleRes = MR.strings.get_new_stories,
+        // Short tab label ("Browse") — the screen header already carries the full
+        // "Get New Stories" name, so the tab row never needs to ellipsise it.
+        titleRes = MR.strings.label_browse,
         content = { contentPadding, _ ->
             GetNewStoriesScreen(
                 state = state,
+                jumpBackIn = jumpBackIn,
                 contentPadding = contentPadding,
                 onChangeSearchQuery = viewModel::updateSearchQuery,
                 onSearch = { viewModel.search() },
@@ -34,6 +38,7 @@ fun Screen.getNewStoriesTab(): TabContent {
                 },
                 onClickItem = { navigator.push(MangaScreen(it.id, true)) },
                 onLongClickItem = { navigator.push(MangaScreen(it.id, true)) },
+                onClickJumpBackIn = { navigator.push(MangaScreen(it)) },
             )
         },
     )

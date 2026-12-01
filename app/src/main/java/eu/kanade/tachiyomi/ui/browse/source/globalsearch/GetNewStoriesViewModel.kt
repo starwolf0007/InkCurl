@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.browse.source.globalsearch
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
@@ -10,6 +11,12 @@ import eu.kanade.domain.source.interactor.GetSourceTags
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.Source
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import tachiyomi.domain.history.interactor.GetHistory
+import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.source.service.SourceManager
@@ -31,6 +38,7 @@ class GetNewStoriesViewModel(
     networkToLocalManga: NetworkToLocalManga,
     getManga: GetManga,
     private val getSourceTags: GetSourceTags,
+    getHistory: GetHistory,
 ) : SearchViewModel(
     initialState = State(sourceFilter = SourceFilter.All),
     sourcePreferences = sourcePreferences,
@@ -40,6 +48,21 @@ class GetNewStoriesViewModel(
     getManga = getManga,
     preferences = sourcePreferences,
 ) {
+
+    /**
+     * "Jump back in": recently read titles that were sampled but never kept — the
+     * discovery screen's bridge to History. Local data only; tapping one opens its
+     * details, where Keep lives.
+     */
+    val jumpBackIn: StateFlow<List<HistoryWithRelations>> = getHistory.subscribe("")
+        .map { history ->
+            history
+                .filterNot { it.coverData.isMangaFavorite }
+                .distinctBy { it.mangaId }
+                .sortedByDescending { it.readAt }
+                .take(JUMP_BACK_IN_LIMIT)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     override suspend fun getEnabledSources(): List<Source> {
         val tags = getSourceTags.await()
@@ -52,5 +75,9 @@ class GetNewStoriesViewModel(
                     SourceFilter.ComicsOnly -> source.id in tags.comicsSourceIds
                 }
             }
+    }
+
+    private companion object {
+        const val JUMP_BACK_IN_LIMIT = 8
     }
 }

@@ -19,10 +19,11 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,23 +32,27 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
-import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.presentation.manga.components.MangaCoverNatural
+import eu.kanade.presentation.theme.glassChrome
+import eu.kanade.presentation.theme.inkSelectedChipColors
+import eu.kanade.presentation.theme.paperBackground
+import eu.kanade.presentation.util.formatChapterNumber
+import eu.kanade.presentation.util.relativeTimeSpanString
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.i18n.MR
-import tachiyomi.presentation.core.components.BadgeGroup
 import tachiyomi.presentation.core.components.material.PullRefresh
 import tachiyomi.presentation.core.i18n.stringResource
 import kotlin.time.Duration.Companion.seconds
@@ -59,20 +64,28 @@ enum class HomeChip {
     Comics,
 }
 
-/** Minimum surface alpha for the fake-glass header so text stays legible over busy cover art. */
-private const val GLASS_SCRIM_ALPHA = 0.85f
+private val GlassHeaderHeight = 64.dp
 
-private val GlassHeaderHeight = 56.dp
+private val SectionHeaderStyle
+    @Composable
+    get() = MaterialTheme.typography.titleMedium.copy(
+        fontSize = 18.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
 
 /**
- * Library Home surface: Continue Reading rail in the prime spot, a single true-shape cover
- * grid filtered by the All / Manga / Comics chips, and the "Your Magazines" section below.
- * The chips live in a fake-glass header (translucent surface + light edge, no backdrop blur)
- * with the content scrolling beneath it.
+ * Library Home surface: Continue Reading cards in the prime spot, a single true-shape
+ * cover grid filtered by the All / Manga / Comics chips, and the "Your Magazines"
+ * section below. The chips live in a floating fake-glass pill (translucent gradient +
+ * bright edge + shadow, no backdrop blur) with the content scrolling beneath it, over a
+ * warm paper background. All state (unread / downloaded / local / language) lives in
+ * caption meta pills under the covers — never on the art — and already honours the
+ * existing badge preferences via [LibraryItem.badges].
  */
 @Composable
 fun LibraryHomeContent(
     continueReading: List<HistoryWithRelations>,
+    continueReadingPages: Map<Long, Long>,
     items: List<LibraryItem>,
     magazineItems: List<LibraryItem>,
     magazineIds: Set<Long>,
@@ -95,10 +108,12 @@ fun LibraryHomeContent(
     var isRefreshing by remember { mutableStateOf(false) }
 
     Box(
-        modifier = Modifier.padding(
-            start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
-            end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
-        ),
+        modifier = Modifier
+            .background(MaterialTheme.paperBackground)
+            .padding(
+                start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
+                end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
+            ),
     ) {
         PullRefresh(
             refreshing = isRefreshing,
@@ -123,7 +138,7 @@ fun LibraryHomeContent(
                 contentPadding = PaddingValues(
                     start = 8.dp,
                     end = 8.dp,
-                    top = contentPadding.calculateTopPadding() + GlassHeaderHeight + 8.dp,
+                    top = contentPadding.calculateTopPadding() + GlassHeaderHeight + 16.dp,
                     bottom = contentPadding.calculateBottomPadding() + 16.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
@@ -133,6 +148,9 @@ fun LibraryHomeContent(
                     item(key = "home_continue_reading", span = StaggeredGridItemSpan.FullLine) {
                         ContinueReadingRail(
                             entries = continueReading,
+                            lastPageReadByManga = continueReadingPages,
+                            getLearnedAspect = getLearnedAspect,
+                            onAspectLearned = onAspectLearned,
                             onClickEntry = onContinueReadingClicked,
                         )
                     }
@@ -179,7 +197,7 @@ fun LibraryHomeContent(
                 item(key = "home_magazines_header", span = StaggeredGridItemSpan.FullLine) {
                     Text(
                         text = stringResource(MR.strings.label_your_magazines),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = SectionHeaderStyle,
                         modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 8.dp),
                     )
                 }
@@ -224,36 +242,38 @@ fun LibraryHomeContent(
             }
         }
 
-        // Fake-glass header: translucent surface colour + light edge, content scrolls beneath.
-        Column(
+        // Floating fake-glass pill header: translucent gradient + bright edge + shadow,
+        // content scrolls beneath it.
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = contentPadding.calculateTopPadding())
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = GLASS_SCRIM_ALPHA)),
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = contentPadding.calculateTopPadding() + 8.dp,
+                )
+                .glassChrome(RoundedCornerShape(28.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = chip == HomeChip.All,
-                    onClick = { onChipChange(HomeChip.All) },
-                    label = { Text(text = stringResource(MR.strings.all)) },
-                )
-                FilterChip(
-                    selected = chip == HomeChip.Manga,
-                    onClick = { onChipChange(HomeChip.Manga) },
-                    label = { Text(text = stringResource(MR.strings.label_manga)) },
-                )
-                FilterChip(
-                    selected = chip == HomeChip.Comics,
-                    onClick = { onChipChange(HomeChip.Comics) },
-                    label = { Text(text = stringResource(MR.strings.label_comics)) },
-                )
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            FilterChip(
+                selected = chip == HomeChip.All,
+                onClick = { onChipChange(HomeChip.All) },
+                label = { Text(text = stringResource(MR.strings.all)) },
+                colors = inkSelectedChipColors(),
+            )
+            FilterChip(
+                selected = chip == HomeChip.Manga,
+                onClick = { onChipChange(HomeChip.Manga) },
+                label = { Text(text = stringResource(MR.strings.label_manga)) },
+                colors = inkSelectedChipColors(),
+            )
+            FilterChip(
+                selected = chip == HomeChip.Comics,
+                onClick = { onChipChange(HomeChip.Comics) },
+                label = { Text(text = stringResource(MR.strings.label_comics)) },
+                colors = inkSelectedChipColors(),
+            )
         }
     }
 
@@ -304,12 +324,15 @@ fun LibraryHomeContent(
 @Composable
 private fun ContinueReadingRail(
     entries: List<HistoryWithRelations>,
+    lastPageReadByManga: Map<Long, Long>,
+    getLearnedAspect: (Long) -> Float?,
+    onAspectLearned: (Long, Float) -> Unit,
     onClickEntry: (HistoryWithRelations) -> Unit,
 ) {
-    Column(modifier = Modifier.padding(bottom = 16.dp)) {
+    Column(modifier = Modifier.padding(bottom = 24.dp)) {
         Text(
             text = stringResource(MR.strings.label_continue_reading),
-            style = MaterialTheme.typography.titleMedium,
+            style = SectionHeaderStyle,
             modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
         )
         LazyRow(
@@ -317,26 +340,80 @@ private fun ContinueReadingRail(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(entries, key = { it.mangaId }) { entry ->
-                Column(
-                    modifier = Modifier
-                        .width(96.dp)
-                        .clip(MaterialTheme.shapes.small)
-                        .combinedClickable(onClick = { onClickEntry(entry) })
-                        .padding(4.dp),
-                ) {
-                    MangaCover.Book(
-                        data = entry.coverData,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        text = entry.title,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
+                ContinueReadingCard(
+                    entry = entry,
+                    lastPageRead = lastPageReadByManga[entry.mangaId] ?: 0L,
+                    learnedAspect = getLearnedAspect(entry.mangaId),
+                    onAspectLearned = { onAspectLearned(entry.mangaId, it) },
+                    onClick = { onClickEntry(entry) },
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun ContinueReadingCard(
+    entry: HistoryWithRelations,
+    lastPageRead: Long,
+    learnedAspect: Float?,
+    onAspectLearned: (Float) -> Unit,
+    onClick: () -> Unit,
+) {
+    var aspect by remember(entry.mangaId) {
+        mutableFloatStateOf(learnedAspect ?: COVER_PLACEHOLDER_ASPECT)
+    }
+
+    Column(
+        modifier = Modifier
+            .width(150.dp)
+            .clip(MaterialTheme.shapes.small)
+            .combinedClickable(onClick = onClick)
+            .padding(4.dp),
+    ) {
+        MangaCoverNatural(
+            data = entry.coverData,
+            aspectRatio = aspect,
+            modifier = Modifier.fillMaxWidth(),
+            onAspectLearned = if (learnedAspect == null) {
+                { learned ->
+                    aspect = learned
+                    onAspectLearned(learned)
+                }
+            } else {
+                null
+            },
+        )
+        Text(
+            text = entry.title,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        val chapterText = formatChapterNumber(entry.chapterNumber)
+        Text(
+            text = if (lastPageRead > 0L) {
+                stringResource(
+                    MR.strings.home_you_left_off_page,
+                    chapterText,
+                    (lastPageRead + 1).toInt(),
+                )
+            } else {
+                stringResource(MR.strings.home_you_left_off, chapterText)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        entry.readAt?.let { readAt ->
+            Text(
+                text = relativeTimeSpanString(readAt.time),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -368,53 +445,85 @@ private fun HomeGridItem(
             )
             .padding(4.dp),
     ) {
-        Box {
-            MangaCoverNatural(
-                data = MangaCoverModel(
-                    mangaId = manga.id,
-                    sourceId = manga.source,
-                    isMangaFavorite = manga.favorite,
-                    url = manga.thumbnailUrl,
-                    lastModified = manga.coverLastModified,
-                ),
-                aspectRatio = aspect,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (isSelected) 0.76f else 1f),
-                onAspectLearned = if (learnedAspect == null) {
-                    { learned ->
-                        aspect = learned
-                        onAspectLearned(learned)
-                    }
-                } else {
-                    null
-                },
-            )
-            BadgeGroup(
-                modifier = Modifier
-                    .padding(4.dp)
-                    .align(Alignment.TopStart),
-            ) {
-                DownloadsBadge(count = item.badges.downloadCount)
-                UnreadBadge(count = item.badges.unreadCount)
-            }
-            BadgeGroup(
-                modifier = Modifier
-                    .padding(4.dp)
-                    .align(Alignment.TopEnd),
-            ) {
-                LanguageBadge(
-                    isLocal = item.badges.isLocal,
-                    sourceLanguage = item.badges.sourceLanguage,
-                )
-            }
-        }
+        MangaCoverNatural(
+            data = MangaCoverModel(
+                mangaId = manga.id,
+                sourceId = manga.source,
+                isMangaFavorite = manga.favorite,
+                url = manga.thumbnailUrl,
+                lastModified = manga.coverLastModified,
+            ),
+            aspectRatio = aspect,
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (isSelected) 0.76f else 1f),
+            onAspectLearned = if (learnedAspect == null) {
+                { learned ->
+                    aspect = learned
+                    onAspectLearned(learned)
+                }
+            } else {
+                null
+            },
+        )
         Text(
             text = manga.title,
             style = MaterialTheme.typography.titleSmall,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(4.dp),
+        )
+        HomeMetaPills(item = item)
+    }
+}
+
+/**
+ * State as caption pills under the cover — the art itself stays clean. The values come
+ * from [LibraryItem.badges], which the ViewModel already zeroes out when the matching
+ * badge preference is off, so the existing badge preferences are respected as-is.
+ */
+@Composable
+private fun HomeMetaPills(item: LibraryItem) {
+    val badges = item.badges
+    if (
+        badges.unreadCount <= 0 &&
+        badges.downloadCount <= 0 &&
+        !badges.isLocal &&
+        badges.sourceLanguage.isEmpty()
+    ) {
+        return
+    }
+    Row(
+        modifier = Modifier.padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (badges.unreadCount > 0) {
+            MetaPill(text = stringResource(MR.strings.home_unread_pill, badges.unreadCount.toInt()))
+        }
+        if (badges.downloadCount > 0) {
+            MetaPill(text = stringResource(MR.strings.home_downloaded_pill, badges.downloadCount))
+        }
+        if (badges.isLocal) {
+            MetaPill(text = stringResource(MR.strings.local_source))
+        }
+        if (badges.sourceLanguage.isNotEmpty()) {
+            MetaPill(text = badges.sourceLanguage.uppercase())
+        }
+    }
+}
+
+@Composable
+private fun MetaPill(text: String) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
 }

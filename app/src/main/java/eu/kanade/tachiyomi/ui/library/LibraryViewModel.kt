@@ -62,6 +62,7 @@ import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.SetMangaCategories
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.chapter.interactor.GetBookmarkedChaptersByMangaId
+import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.history.interactor.GetHistory
@@ -106,6 +107,7 @@ class LibraryViewModel(
     private val downloadCache: DownloadCache,
     private val trackerManager: TrackerManager,
     private val getHistory: GetHistory,
+    private val getChapter: GetChapter,
     private val uiPreferences: UiPreferences,
     private val getSourceTags: GetSourceTags,
 ) : ViewModel() {
@@ -140,6 +142,18 @@ class LibraryViewModel(
                 .take(CONTINUE_READING_LIMIT),
         )
     }
+        .map { data ->
+            if (data.continueReading.isEmpty()) {
+                data
+            } else {
+                // One extra local read per rail item so the card can say "p. N".
+                data.copy(
+                    continueReadingPages = data.continueReading.associate { entry ->
+                        entry.mangaId to (getChapter.await(entry.chapterId)?.lastPageRead ?: 0L)
+                    },
+                )
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeData())
 
     /**
@@ -265,6 +279,7 @@ class LibraryViewModel(
             magazineItems = magazineItems,
             magazineIds = home.magazineIds,
             continueReading = home.continueReading,
+            continueReadingPages = home.continueReadingPages,
         )
     }
         .stateIn(viewModelScope + subscriberGate, subscriberGate.whileSubscribed(5.seconds), State())
@@ -881,6 +896,7 @@ class LibraryViewModel(
         val mangaSourceIds: Set<Long> = emptySet(),
         val magazineIds: Set<Long> = emptySet(),
         val continueReading: List<HistoryWithRelations> = emptyList(),
+        val continueReadingPages: Map<Long, Long> = emptyMap(),
     )
 
     @Immutable
@@ -932,6 +948,7 @@ class LibraryViewModel(
         val magazineItems: List<LibraryItem> = emptyList(),
         val magazineIds: Set<Long> = emptySet(),
         val continueReading: List<HistoryWithRelations> = emptyList(),
+        val continueReadingPages: Map<Long, Long> = emptyMap(),
     ) {
         val displayedCategories: List<Category> = groupedFavorites.keys.toList()
 

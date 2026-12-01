@@ -1,18 +1,20 @@
 package eu.kanade.presentation.history.components
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -20,13 +22,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
-import eu.kanade.presentation.manga.components.MangaCover
+import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
+import eu.kanade.presentation.manga.components.MangaCoverNatural
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.util.lang.toTimestampString
-import mihon.icons.materialsymbols.MaterialSymbols
-import mihon.icons.materialsymbols.rounded.Delete
-import mihon.icons.materialsymbols.rounded.Favorite
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.padding
@@ -34,25 +34,38 @@ import tachiyomi.presentation.core.i18n.stringResource
 
 private val HistoryItemHeight = 96.dp
 
+/**
+ * One History row: a whole, true-shape cover (the recognition cue on this screen), a
+ * consistent "Ch. N · time" meta (never a bare time), and at most one action — a
+ * labelled Keep chip on titles that aren't in the library yet. Deleting lives on
+ * long-press now, not as a permanent trash can on every row.
+ */
 @Composable
 fun HistoryItem(
     history: HistoryWithRelations,
     onClickCover: () -> Unit,
     onClickResume: () -> Unit,
     onClickDelete: () -> Unit,
-    onClickFavorite: () -> Unit,
+    onClickKeep: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var aspect by remember(history.mangaId) { mutableFloatStateOf(COVER_PLACEHOLDER_ASPECT) }
+
     Row(
         modifier = modifier
-            .clickable(onClick = onClickResume)
+            .combinedClickable(
+                onClick = onClickResume,
+                onLongClick = onClickDelete,
+            )
             .height(HistoryItemHeight)
             .padding(horizontal = MaterialTheme.padding.medium, vertical = MaterialTheme.padding.small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MangaCover.Book(
-            modifier = Modifier.fillMaxHeight(),
+        MangaCoverNatural(
             data = history.coverData,
+            aspectRatio = aspect,
+            modifier = Modifier.fillMaxHeight(),
+            onAspectLearned = { learned -> aspect = learned },
             onClick = onClickCover,
         )
         Column(
@@ -77,7 +90,7 @@ fun HistoryItem(
                         readAt,
                     )
                 } else {
-                    readAt
+                    stringResource(MR.strings.history_opened_time, readAt)
                 },
                 modifier = Modifier.padding(top = 4.dp),
                 style = textStyle,
@@ -85,20 +98,9 @@ fun HistoryItem(
         }
 
         if (!history.coverData.isMangaFavorite) {
-            IconButton(onClick = onClickFavorite) {
-                Icon(
-                    imageVector = MaterialSymbols.Rounded.Favorite,
-                    contentDescription = stringResource(MR.strings.add_to_library),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
-
-        IconButton(onClick = onClickDelete) {
-            Icon(
-                imageVector = MaterialSymbols.Rounded.Delete,
-                contentDescription = stringResource(MR.strings.action_delete),
-                tint = MaterialTheme.colorScheme.onSurface,
+            AssistChip(
+                onClick = onClickKeep,
+                label = { Text(text = stringResource(MR.strings.action_keep)) },
             )
         }
     }
@@ -117,7 +119,7 @@ private fun HistoryItemPreviews(
                 onClickCover = {},
                 onClickResume = {},
                 onClickDelete = {},
-                onClickFavorite = {},
+                onClickKeep = {},
             )
         }
     }
