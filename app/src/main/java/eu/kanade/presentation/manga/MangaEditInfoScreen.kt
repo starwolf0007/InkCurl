@@ -75,7 +75,10 @@ fun MangaEditInfoScreen(
                 titleContent = {
                     AppBarTitle(
                         title = stringResource(MR.strings.action_edit_info),
-                        subtitle = state.manga.remoteTitle,
+                        subtitle = stringResource(
+                            MR.strings.edit_info_source_value,
+                            state.manga.remoteTitle,
+                        ),
                     )
                 },
                 navigateUp = navigateUp,
@@ -94,6 +97,13 @@ fun MangaEditInfoScreen(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(MaterialTheme.padding.medium),
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.medium),
         ) {
+            item {
+                Text(
+                    text = stringResource(MR.strings.edit_info_clear_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             item {
                 OutlinedButton(
                     onClick = onOpenSearch,
@@ -178,6 +188,15 @@ fun MangaEditInfoScreen(
                 )
             }
 
+            item {
+                Button(
+                    onClick = onSave,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(text = stringResource(MR.strings.action_save))
+                }
+            }
+
             if (book.userEdits.hasEdits) {
                 item {
                     TextButton(
@@ -256,8 +275,16 @@ private fun EditField(
                     if (locked) {
                         Text(text = stringResource(MR.strings.edit_info_locked))
                         if (!sourceValue.isNullOrEmpty()) {
-                            Text(text = stringResource(MR.strings.edit_info_source_value, sourceValue))
+                            Text(
+                                text = stringResource(
+                                    MR.strings.edit_info_source_value,
+                                    sourceValue.truncatedForDisplay(singleLine),
+                                ),
+                            )
                         }
+                        Text(text = stringResource(MR.strings.edit_info_unlock_hint))
+                    } else if (value.isNotEmpty() && value != (sourceValue ?: "")) {
+                        Text(text = stringResource(MR.strings.edit_info_will_lock))
                     }
                     if (supportingHint != null) {
                         Text(text = supportingHint)
@@ -269,12 +296,17 @@ private fun EditField(
         if (suggestion != null) {
             SuggestionCard(
                 suggestion = suggestion,
+                displayValue = suggestion.sourceValue?.truncatedForDisplay(singleLine),
                 onAccept = { onAcceptSuggestion(suggestion.field) },
                 onDismiss = { onDismissSuggestion(suggestion) },
             )
         }
     }
 }
+
+/** Long source texts (a full description) are capped in hints and suggestion cards. */
+private fun String.truncatedForDisplay(singleLine: Boolean): String =
+    if (singleLine || length <= 240) this else take(240) + "…"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -300,10 +332,13 @@ private fun StatusField(
                 label = { Text(text = stringResource(MR.strings.status)) },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
                 supportingText = {
-                    if (locked) {
-                        Column {
+                    Column {
+                        if (locked) {
                             Text(text = stringResource(MR.strings.edit_info_locked))
                             Text(text = stringResource(MR.strings.edit_info_source_value, sourceValue))
+                            Text(text = stringResource(MR.strings.edit_info_unlock_hint))
+                        } else if (statusLabel(status) != sourceValue) {
+                            Text(text = stringResource(MR.strings.edit_info_will_lock))
                         }
                     }
                 },
@@ -360,6 +395,10 @@ private fun SuggestionCard(
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
+            Text(
+                text = stringResource(MR.strings.edit_info_suggestion_immediate),
+                style = MaterialTheme.typography.bodySmall,
+            )
             Row {
                 TextButton(onClick = onAccept) {
                     Text(text = stringResource(MR.strings.edit_info_suggestion_accept))
@@ -405,6 +444,11 @@ private fun TrackerSearchDialog(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 } else {
+                    Text(
+                        text = stringResource(MR.strings.edit_info_search_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
                     ) {
@@ -460,8 +504,18 @@ private fun TrackerSearchDialog(
                                                         style = MaterialTheme.typography.bodySmall,
                                                     )
                                                 }
+                                                if (result.summary.isNotEmpty()) {
+                                                    Text(
+                                                        text = result.summary,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        maxLines = 2,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                                    )
+                                                }
                                                 Text(
-                                                    text = result.trackerName,
+                                                    text = listOf(result.trackerName, result.publishingStatus)
+                                                        .filter { it.isNotEmpty() }
+                                                        .joinToString(" · "),
                                                     style = MaterialTheme.typography.labelSmall,
                                                 )
                                             }

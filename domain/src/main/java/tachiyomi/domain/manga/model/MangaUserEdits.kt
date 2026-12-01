@@ -48,6 +48,28 @@ data class MangaUserEdits(
     }
 
     /** This layer with [field]'s lock released, so the source's value shows again. */
+    /**
+     * Marks the source's current value as already seen for every field whose lock
+     * changed in this save. A lock is born disagreeing with the source — that
+     * disagreement is his own edit, not news. A suggestion should only appear when
+     * the source moves again after the edit.
+     */
+    fun seededAgainst(previous: MangaUserEdits, manga: Manga): MangaUserEdits {
+        var result = this
+        fun seed(field: MetadataField, changed: Boolean, remoteValue: String?) {
+            if (changed && remoteValue != null) {
+                result = result.withDismissed(field, valueHash(remoteValue))
+            }
+        }
+        seed(MetadataField.TITLE, previous.title != title, manga.remoteTitle)
+        seed(MetadataField.AUTHOR, previous.author != author, manga.remoteAuthor)
+        seed(MetadataField.ARTIST, previous.artist != artist, manga.remoteArtist)
+        seed(MetadataField.DESCRIPTION, previous.description != description, manga.remoteDescription)
+        seed(MetadataField.GENRE, previous.genre != genre, manga.remoteGenre?.joinToString(", "))
+        seed(MetadataField.STATUS, previous.status != status, manga.remoteStatus.toString())
+        return result
+    }
+
     fun withFieldCleared(field: MetadataField): MangaUserEdits = when (field) {
         MetadataField.TITLE -> copy(title = null)
         MetadataField.AUTHOR -> copy(author = null)

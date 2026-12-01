@@ -119,20 +119,24 @@ class MangaEditInfoScreen(
         fun save() {
             val current = state.value
             val book = current.manga
+            // Clearing a field hands it back to the source, same as retyping the
+            // source's value. Locks this save creates or changes are seeded with
+            // the source's current value, so the disagreement he just made on
+            // purpose doesn't immediately come back as a "suggestion"
             val edits = MangaUserEdits(
                 title = current.title.trim()
                     .takeIf { it.isNotEmpty() && it != book.remoteTitle },
                 author = current.author.trim()
-                    .takeIf { it != (book.remoteAuthor ?: "") },
+                    .takeIf { it.isNotEmpty() && it != (book.remoteAuthor ?: "") },
                 artist = current.artist.trim()
-                    .takeIf { it != (book.remoteArtist ?: "") },
+                    .takeIf { it.isNotEmpty() && it != (book.remoteArtist ?: "") },
                 description = current.description.trim()
-                    .takeIf { it != (book.remoteDescription ?: "") },
+                    .takeIf { it.isNotEmpty() && it != (book.remoteDescription ?: "") },
                 genre = current.genres.toGenreList()
-                    .takeIf { it != (book.remoteGenre ?: emptyList<String>()) },
+                    .takeIf { it.isNotEmpty() && it != (book.remoteGenre ?: emptyList<String>()) },
                 status = current.status.takeIf { it != book.remoteStatus },
                 dismissedSuggestions = book.userEdits.dismissedSuggestions,
-            )
+            ).seededAgainst(previous = book.userEdits, manga = book)
             appScope.launch {
                 if (updateMangaUserEdits(book.id, edits)) {
                     _events.send(Event.Saved)
