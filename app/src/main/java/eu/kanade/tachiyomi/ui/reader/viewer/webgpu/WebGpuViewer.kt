@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer.webgpu
 import android.graphics.Color
 import android.graphics.PointF
 import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.InputDevice
@@ -1013,7 +1014,9 @@ open class WebGpuViewer(
      * size-specific state built for the old surface: cached spread compositions, single pages'
      * cached fit, and transition renders, and the decode/download queues, which [preloadPages] resets via [resetQueues] so
      * queued pages are re-asked for (and decode) in the new size's window and order. Decoded
-     * pages are full-resolution and not sized to the surface, so they are kept as they are.
+     * pages are capped at the device's maximum window size rather than the size of any one
+     * fold state (see [displayCap]), so the fold never needs one bigger and they are kept
+     * as they are.
      *
      * Mid-turn this must not yank the page out from under the finger, so while a turn is in
      * flight the refresh is deferred until it settles - see
@@ -1735,6 +1738,37 @@ open class WebGpuViewer(
         watch.start()
     }
 
+    /**
+     * The largest size a decoded page can ever be shown at on this device, as a
+     * (maxWidth, maxHeight) cap on [Image]'s stored size - the memory plumbing that
+     * keeps the page cache from holding every page at source resolution.
+     *
+     * The maximum window size across fold states, not the current surface: a fold or
+     * unfold never re-decodes (see [onConfigurationChanged]), so a page capped at the
+     * smaller state's size would stay softer than the bigger screen after an unfold.
+     * Falls back to the current surface where the platform can't report a maximum.
+     * Height is uncapped (0) for the continuous viewer: a webtoon strip is fit by
+     * width and scrolled through, so its height is not a display size at all.
+     */
+    private fun displayCap(): Pair<Int, Int> {
+        val bounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            activity.windowManager.maximumWindowMetrics.bounds
+        } else {
+            null
+        }
+        val metrics = activity.resources.displayMetrics
+        val width = bounds?.width()?.takeIf { it > 0 }
+            ?: metrics.widthPixels.takeIf { it > 0 }
+            ?: pager.state.width
+        val height = when {
+            isContinuous -> 0
+            bounds != null && bounds.height() > 0 -> bounds.height()
+            metrics.heightPixels > 0 -> metrics.heightPixels
+            else -> pager.state.height
+        }
+        return width to height
+    }
+
     private suspend fun decodeReaderPage(page: ViewerReaderPage) {
         if (page.page.status != Page.State.Ready) {
             startPageLoad(page)
@@ -1985,27 +2019,63 @@ open class WebGpuViewer(
             }
             val trimThreshold = trimMode.threshold
 
+            // The display cap for this page's stored size - see [displayCap]. A
+            // streaming preview is created at source size (its partial frames land
+            // in place by dirty rect) and is brought inside the cap when its whole
+            // frame lands - the recap branch where the final image is chosen below.
+            val (capWidth, capHeight) = displayCap()
+
             // The preview's textures become the image, or frame 0; one since replaced or freed
             // (a settings reset) leaves a fresh image to install instead.
             val shown = preview?.takeIf { synchronized(lock) { page.imagePage === it && !it.destroyed } }
             // Only a page the reader hasn't moved re-homes for its trim.
             val wasHome = shown?.atHome == true
-            val firstImage = shown?.image?.also {
-                it.update(firstFrame.image)
-                if (!animated) it.createMipMaps(firstFrame.image)
-                it.measure(firstFrame.image, trimColors, trimThreshold = trimThreshold, backgroundColor = backgroundColor)
-            } ?: Image(
-                firstFrame.image,
-                firstFrame.width,
-                firstFrame.height,
-                createMipMaps = !animated,
-                trimColors = trimColors,
-                trimThreshold = trimThreshold,
-                backgroundColor = backgroundColor,
-                hdr = dec.isHdr,
-                hdrHeadroom = hdrHeadroom,
-                gainmap = gainmap?.toInput(),
-            )
+            // The size the finished frame will be stored at, preview or not.
+            val (cappedFrameWidth, cappedFrameHeight) =
+                Image.cappedSize(firstFrame.width, firstFrame.height, capWidth, capHeight)
+            val shownImage = shown?.image
+            val firstImage = when {
+                // No preview to reuse: a fresh image, capped at construction.
+                shownImage == null -> Image(
+                    firstFrame.image,
+                    firstFrame.width,
+                    firstFrame.height,
+                    createMipMaps = !animated,
+                    trimColors = trimColors,
+                    trimThreshold = trimThreshold,
+                    backgroundColor = backgroundColor,
+                    hdr = dec.isHdr,
+                    hdrHeadroom = hdrHeadroom,
+                    gainmap = gainmap?.toInput(),
+                    maxWidth = capWidth,
+                    maxHeight = capHeight,
+                )
+                // The preview already has the size the cap would store: finalise in place.
+                shownImage.width == cappedFrameWidth && shownImage.height == cappedFrameHeight ->
+                    shownImage.also {
+                        it.update(firstFrame.image)
+                        if (!animated) it.createMipMaps(firstFrame.image)
+                        it.measure(
+                            firstFrame.image,
+                            trimColors,
+                            trimThreshold = trimThreshold,
+                            backgroundColor = backgroundColor,
+                        )
+                    }
+                // The preview is bigger than the cap: re-store it at the capped size
+                // now that the whole frame is in - see [Image.recap].
+                else -> shownImage.also {
+                    it.recap(
+                        firstFrame.image,
+                        cappedFrameWidth,
+                        cappedFrameHeight,
+                        createMipMaps = !animated,
+                        trimColors = trimColors,
+                        trimThreshold = trimThreshold,
+                        backgroundColor = backgroundColor,
+                    )
+                }
+            }
             firstFrame.close()
 
             // The breathing guard: what this page measured is cached as measured, but
@@ -2056,6 +2126,8 @@ open class WebGpuViewer(
                                 backgroundColor = firstImage.backgroundColor,
                                 hdr = dec.isHdr,
                                 hdrHeadroom = hdrHeadroom,
+                                maxWidth = capWidth,
+                                maxHeight = capHeight,
                             )
                         }
                         frames.add(Pair(image, frame.duration))
