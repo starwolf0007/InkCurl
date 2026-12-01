@@ -25,6 +25,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -93,6 +94,7 @@ private val SectionHeaderStyle
 fun LibraryHomeContent(
     continueReading: List<HistoryWithRelations>,
     continueReadingPages: Map<Long, Long>,
+    continueReadingProgress: Map<Long, Int>,
     items: List<LibraryItem>,
     magazineItems: List<LibraryItem>,
     magazineIds: Set<Long>,
@@ -159,6 +161,7 @@ fun LibraryHomeContent(
                         ContinueReadingRail(
                             entries = continueReading,
                             lastPageReadByManga = continueReadingPages,
+                            progressByManga = continueReadingProgress,
                             getLearnedAspect = getLearnedAspect,
                             onAspectLearned = onAspectLearned,
                             onClickEntry = onContinueReadingClicked,
@@ -407,6 +410,7 @@ private fun HomeChipButton(
 private fun ContinueReadingRail(
     entries: List<HistoryWithRelations>,
     lastPageReadByManga: Map<Long, Long>,
+    progressByManga: Map<Long, Int>,
     getLearnedAspect: (Long) -> Float?,
     onAspectLearned: (Long, Float) -> Unit,
     onClickEntry: (HistoryWithRelations) -> Unit,
@@ -425,6 +429,7 @@ private fun ContinueReadingRail(
                 ContinueReadingCard(
                     entry = entry,
                     lastPageRead = lastPageReadByManga[entry.mangaId] ?: 0L,
+                    progressPercent = progressByManga[entry.mangaId],
                     learnedAspect = getLearnedAspect(entry.mangaId),
                     onAspectLearned = { onAspectLearned(entry.mangaId, it) },
                     onClick = { onClickEntry(entry) },
@@ -438,6 +443,7 @@ private fun ContinueReadingRail(
 private fun ContinueReadingCard(
     entry: HistoryWithRelations,
     lastPageRead: Long,
+    progressPercent: Int?,
     learnedAspect: Float?,
     onAspectLearned: (Float) -> Unit,
     onClick: () -> Unit,
@@ -510,6 +516,25 @@ private fun ContinueReadingCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
+            )
+        }
+        // Series-level progress, library titles only: sampled titles have no
+        // totals and get no entry in the map, so they show no bar.
+        progressPercent?.let { percent ->
+            Text(
+                text = stringResource(MR.strings.home_percent_through, percent),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            LinearProgressIndicator(
+                progress = { percent / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
         }
     }

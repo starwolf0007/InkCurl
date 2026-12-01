@@ -21,6 +21,7 @@ import eu.kanade.domain.source.interactor.GetSourceTags
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.library.components.HomeChip
 import eu.kanade.presentation.library.components.LibraryToolbarTitle
+import eu.kanade.presentation.library.components.seriesProgressPercent
 import eu.kanade.presentation.manga.DownloadAction
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
@@ -315,6 +316,17 @@ class LibraryViewModel(
                 home.continueReading.filter { it.mangaId in favoritesById }
             },
             continueReadingPages = home.continueReadingPages,
+            // Series-level progress for the rail: the rail is built from history,
+            // so join each entry back to its library item for read/total counts.
+            // Sampled titles that aren't in the library get no entry — no bar.
+            continueReadingProgress = home.continueReading.mapNotNull { entry ->
+                val libraryManga = favoritesById[entry.mangaId]?.libraryManga ?: return@mapNotNull null
+                val percent = seriesProgressPercent(
+                    readCount = libraryManga.readCount,
+                    totalChapters = libraryManga.totalChapters,
+                ) ?: return@mapNotNull null
+                entry.mangaId to percent
+            }.toMap(),
         )
     }
         .stateIn(viewModelScope + subscriberGate, subscriberGate.whileSubscribed(5.seconds), State())
@@ -1063,6 +1075,7 @@ class LibraryViewModel(
         val magazineIds: Set<Long> = emptySet(),
         val continueReading: List<HistoryWithRelations> = emptyList(),
         val continueReadingPages: Map<Long, Long> = emptyMap(),
+        val continueReadingProgress: Map<Long, Int> = emptyMap(),
     ) {
         val displayedCategories: List<Category> = groupedFavorites.keys.toList()
 

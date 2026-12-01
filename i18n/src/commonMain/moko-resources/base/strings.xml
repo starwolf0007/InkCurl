@@ -1162,6 +1162,8 @@
     <string name="get_new_stories_discovery_hint">Search across your sources above, or jump back into something you sampled recently.</string>
     <string name="label_magazines">Magazines</string>
     <string name="home_chip_label">%1$s %2$d</string>
+    <string name="home_percent_through">%1$d%% through</string>
+    <string name="home_percent">%1$d%%</string>
     <string name="home_opened">Opened</string>
     <string name="home_you_left_off">You left off · Ch. %1$s</string>
     <string name="home_you_left_off_page">You left off · Ch. %1$s · p. %2$d</string>
