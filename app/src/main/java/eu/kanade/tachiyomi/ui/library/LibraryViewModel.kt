@@ -272,7 +272,22 @@ class LibraryViewModel(
             HomeChip.Comics -> nonMagazineItems.filter {
                 it.libraryManga.manga.source in home.comicsSourceIds
             }
+            // The Magazines chip filters the home list to magazine titles — the
+            // same list the "Your Magazines" section shows.
+            HomeChip.Magazines -> magazineItems
         }
+        // Live chip counts from the same lists the chips filter to, so a count
+        // can never disagree with what tapping the chip shows.
+        val homeChipCounts = mapOf(
+            HomeChip.All to nonMagazineItems.size,
+            HomeChip.Manga to nonMagazineItems.count {
+                it.libraryManga.manga.source in home.mangaSourceIds
+            },
+            HomeChip.Comics to nonMagazineItems.count {
+                it.libraryManga.manga.source in home.comicsSourceIds
+            },
+            HomeChip.Magazines to magazineItems.size,
+        )
         State(
             isLoading = library == null,
             searchQuery = searchQuery,
@@ -287,6 +302,8 @@ class LibraryViewModel(
             groupedFavorites = library?.groupedFavorites.orEmpty(),
             homeEnabled = home.enabled,
             homeChip = home.chip,
+            homeChipCounts = homeChipCounts,
+            homeTotalTitles = orderedHomeItems.size,
             homeItems = homeItems,
             magazineItems = magazineItems,
             magazineIds = home.magazineIds,
@@ -1039,6 +1056,8 @@ class LibraryViewModel(
         private val groupedFavorites: Map<Category, List</* LibraryItem */ Long>> = emptyMap(),
         val homeEnabled: Boolean = false,
         val homeChip: HomeChip = HomeChip.All,
+        val homeChipCounts: Map<HomeChip, Int> = emptyMap(),
+        val homeTotalTitles: Int = 0,
         val homeItems: List<LibraryItem> = emptyList(),
         val magazineItems: List<LibraryItem> = emptyList(),
         val magazineIds: Set<Long> = emptySet(),

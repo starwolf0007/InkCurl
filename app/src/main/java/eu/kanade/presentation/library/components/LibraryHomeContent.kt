@@ -5,6 +5,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -22,6 +23,8 @@ import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,10 +53,13 @@ import eu.kanade.presentation.util.relativeTimeSpanString
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.Settings
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.PullRefresh
+import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import kotlin.time.Duration.Companion.seconds
 import tachiyomi.domain.manga.model.MangaCover as MangaCoverModel
@@ -62,9 +68,10 @@ enum class HomeChip {
     All,
     Manga,
     Comics,
+    Magazines,
 }
 
-private val GlassHeaderHeight = 64.dp
+private val GlassHeaderHeight = 128.dp
 
 private val SectionHeaderStyle
     @Composable
@@ -90,7 +97,10 @@ fun LibraryHomeContent(
     magazineItems: List<LibraryItem>,
     magazineIds: Set<Long>,
     chip: HomeChip,
+    chipCounts: Map<HomeChip, Int>,
+    totalTitles: Int,
     onChipChange: (HomeChip) -> Unit,
+    onClickSettings: () -> Unit,
     selection: Set<Long>,
     contentPadding: PaddingValues,
     columns: Int,
@@ -194,15 +204,21 @@ fun LibraryHomeContent(
                     }
                 }
 
-                item(key = "home_magazines_header", span = StaggeredGridItemSpan.FullLine) {
-                    Text(
-                        text = stringResource(MR.strings.label_your_magazines),
-                        style = SectionHeaderStyle,
-                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 8.dp),
-                    )
+                // When the Magazines chip is selected the grid above IS the magazine
+                // list, so the separate section would only duplicate it.
+                if (chip != HomeChip.Magazines) {
+                    item(key = "home_magazines_header", span = StaggeredGridItemSpan.FullLine) {
+                        Text(
+                            text = stringResource(MR.strings.label_your_magazines),
+                            style = SectionHeaderStyle,
+                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 8.dp),
+                        )
+                    }
                 }
 
-                if (magazineItems.isEmpty()) {
+                if (chip == HomeChip.Magazines) {
+                    // Filtered into the main grid above; no separate section.
+                } else if (magazineItems.isEmpty()) {
                     item(key = "home_magazines_empty", span = StaggeredGridItemSpan.FullLine) {
                         Text(
                             text = stringResource(MR.strings.magazines_empty),
@@ -242,9 +258,13 @@ fun LibraryHomeContent(
             }
         }
 
-        // Floating fake-glass pill header: translucent gradient + bright edge + shadow,
-        // content scrolls beneath it.
-        Row(
+        // ONE floating fake-glass pill header (translucent gradient + bright edge +
+        // shadow, content scrolls beneath it): "My Library" + title count + a gear
+        // for Settings on top, the counted chips below. This replaces the old stack
+        // of the stock "Library" toolbar over a chips-only pill — LibraryTab hides
+        // its toolbar while this surface is showing. No Grid/Shelf toggle: Shelf is
+        // v1.1, so the seat stays empty rather than shipping a dead control.
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
@@ -253,27 +273,66 @@ fun LibraryHomeContent(
                     top = contentPadding.calculateTopPadding() + 8.dp,
                 )
                 .glassChrome(RoundedCornerShape(28.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
-            FilterChip(
-                selected = chip == HomeChip.All,
-                onClick = { onChipChange(HomeChip.All) },
-                label = { Text(text = stringResource(MR.strings.all)) },
-                colors = inkSelectedChipColors(),
-            )
-            FilterChip(
-                selected = chip == HomeChip.Manga,
-                onClick = { onChipChange(HomeChip.Manga) },
-                label = { Text(text = stringResource(MR.strings.label_manga)) },
-                colors = inkSelectedChipColors(),
-            )
-            FilterChip(
-                selected = chip == HomeChip.Comics,
-                onClick = { onChipChange(HomeChip.Comics) },
-                label = { Text(text = stringResource(MR.strings.label_comics)) },
-                colors = inkSelectedChipColors(),
-            )
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(MR.strings.label_my_library),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = pluralStringResource(MR.plurals.more_summary_titles, totalTitles, totalTitles),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onClickSettings) {
+                    Icon(
+                        imageVector = MaterialSymbols.Rounded.Settings,
+                        contentDescription = stringResource(MR.strings.label_settings),
+                    )
+                }
+            }
+            FlowRow(
+                modifier = Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HomeChipButton(
+                    label = stringResource(MR.strings.all),
+                    count = chipCounts[HomeChip.All],
+                    selected = chip == HomeChip.All,
+                    onClick = { onChipChange(HomeChip.All) },
+                )
+                HomeChipButton(
+                    label = stringResource(MR.strings.label_manga),
+                    count = chipCounts[HomeChip.Manga],
+                    selected = chip == HomeChip.Manga,
+                    onClick = { onChipChange(HomeChip.Manga) },
+                )
+                HomeChipButton(
+                    label = stringResource(MR.strings.label_comics),
+                    count = chipCounts[HomeChip.Comics],
+                    selected = chip == HomeChip.Comics,
+                    onClick = { onChipChange(HomeChip.Comics) },
+                )
+                // The Magazines chip exists only once he actually has a magazine —
+                // never a chip counting zero.
+                val magazineCount = chipCounts[HomeChip.Magazines] ?: 0
+                if (magazineCount > 0) {
+                    HomeChipButton(
+                        label = stringResource(MR.strings.label_magazines),
+                        count = magazineCount,
+                        selected = chip == HomeChip.Magazines,
+                        onClick = { onChipChange(HomeChip.Magazines) },
+                    )
+                }
+            }
         }
     }
 
@@ -319,6 +378,29 @@ fun LibraryHomeContent(
             confirmButton = {},
         )
     }
+}
+
+@Composable
+private fun HomeChipButton(
+    label: String,
+    count: Int?,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = {
+            Text(
+                text = if (count != null) {
+                    stringResource(MR.strings.home_chip_label, label, count)
+                } else {
+                    label
+                },
+            )
+        },
+        colors = inkSelectedChipColors(),
+    )
 }
 
 @Composable

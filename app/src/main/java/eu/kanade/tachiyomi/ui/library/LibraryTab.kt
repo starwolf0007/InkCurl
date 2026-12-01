@@ -109,8 +109,19 @@ data object LibraryTab : Tab {
             started
         }
 
+        // Library Home carries its own floating glass header (title + count +
+        // counted chips + Settings gear), so the stock toolbar must not stack
+        // above it. It comes back for selection mode (its actions live there),
+        // search, filters, and the classic library view — all untouched.
+        val homeSurfaceActive = state.homeEnabled &&
+            state.searchQuery.isNullOrEmpty() &&
+            state.selection.isEmpty() &&
+            !state.isLoading &&
+            !(!state.hasActiveFilters && state.isLibraryEmpty)
+
         Scaffold(
             topBar = { scrollBehavior ->
+                if (homeSurfaceActive) return@Scaffold
                 val title = state.getToolbarTitle(
                     defaultTitle = stringResource(MR.strings.label_library),
                     defaultCategoryTitle = stringResource(MR.strings.label_default),
@@ -193,7 +204,10 @@ data object LibraryTab : Tab {
                         magazineItems = state.magazineItems,
                         magazineIds = state.magazineIds,
                         chip = state.homeChip,
+                        chipCounts = state.homeChipCounts,
+                        totalTitles = state.homeTotalTitles,
                         onChipChange = viewModel::setHomeChip,
+                        onClickSettings = { navigator.push(SettingsScreen()) },
                         selection = state.selection,
                         contentPadding = contentPadding,
                         columns = homeColumns,
