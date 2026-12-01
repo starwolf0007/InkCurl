@@ -1,0 +1,114 @@
+InkCurl — Design & Development Handoff
+Shared working record for Antigravity, AI Studio, Stitch, Muse, ChatGPT and Gemini | Established December 1, 2026 (Pacific Time)
+01 / Start here: purpose and authority
+This is the shared working record for InkCurl’s art-forward, foldable-first design and development workflow. Antigravity maintains this handoff record, and all participating agents should read it before starting work and append a dated update after each meaningful milestone. The owner is the sole merge and release authority. This document is not authorization to start new code changes or merge anything.
+The existing Team Coordination document remains the authoritative decision and governance record; GitHub remains the authoritative codebase. This companion document records design briefs, artifacts, implementation handoffs, evidence, blockers, and review feedback. If a proposed change conflicts with a recorded decision, escalate rather than silently changing either document.
+Team Coordination: https://docs.google.com/document/d/1voFosaGsRRU2jj-ia53As8Y8IQfAf61mZT22jh6rFa0/edit
+GPU Pipeline Audit (read before reader or image-processing decisions): https://docs.google.com/document/d/1um3-NURmyqtarHiKorLTqKpEKT8ZP735oBuq5UEtLXQ/edit
+Maintenance Audit & Optimization Roadmap: https://docs.google.com/document/d/12h1C0yNmYiF4Pbqi_yoSBcNQnNB3UTZoVL0qxsx2pWI/edit
+Repository: https://github.com/starwolf0007/InkCurl — active branch personal-main; main is not the development branch. Recheck the actual remote HEAD before starting any authorized branch.
+02 / Product north star
+Respect the artwork. Understand the display. Recreate the pleasure of reading a physical book. InkCurl is a native Kotlin / Jetpack Compose manga, comics and graphic novel reader with an existing WebGPU reading pipeline. It should feel designed for foldables and tablets from the beginning, not like a phone interface stretched onto a bigger screen.
+Art-forward UI: whole covers, intentional typography and spacing, quiet interface chrome, metadata outside artwork when practical, cohesive light and dark themes, uncluttered bookshelves and discovery. Make Continue Reading and Keep easy to find while retaining library organization, source filters, downloads, history and accessible controls.
+Adaptive UI: use live window dimensions, folding-feature posture and actual hinge bounds when available. Handle compact outer screens, expanded inner screens, tablet portrait/landscape, split-screen and configuration changes. Respect user-selected tablet UI preferences; preserve navigation, search, selection and scroll state. No gratuitous global tablet-detection rewrites.
+Intelligent reading canvas: present the full artwork by default, preserving original aspect ratio and color. Make good use of available space without forced cropping or stretching. Support single pages, wide pages, double-page spreads, tall content, RTL/LTR and vertical reading modes. Respect user overrides and per-title settings. Use physical hinge data only when it meaningfully improves the layout.
+Reader continuity: folding, unfolding and resizing must preserve title, chapter, page, reading position, page pairing and meaningful zoom/scroll state. Understand existing WebGPU resize and in-flight page-turn protections before proposing changes. The page curl should be responsive and natural, not a performance liability.
+Image quality and efficiency: preserve ink lines, screentones, halftones, colors and intentional paper texture. Avoid oversharpening, moiré, fabricated detail and unnecessary decoding or GPU work. Keep processing on-device. Primary evaluation device: Motorola Razr Fold (Android 16); also validate conventional phones and tablets, including lower-performance NXTPAPER hardware when available. Do not claim tests on hardware that was not used.
+03 / Roles and handoff workflow
+Owner: sets priorities and accepts designs; sole merge/release authority. ChatGPT: project direction and independent review. Gemini: independent technical and visual review. Muse/Remy: architecture, maintenance and coordination; remains independent from the Antigravity trial until the owner closes the evaluation. Antigravity: proposed production implementation lead for Google-tool collaboration and maintainer of this handoff record, subject to evaluation and owner approval.
+Stitch: visual exploration, design variants, component specifications, responsive behavior and design exports (e.g., DESIGN.md, screenshots or Figma links). Treat generated web code as reference, not production Compose.
+AI Studio: isolated interactive native Android prototypes and visual refinement. Do not import or replace the entire multi-module InkCurl app. Clearly label sample data and prototype-only behavior. Export designs, screenshots, source or project artifacts through supported mechanisms.
+Antigravity: translate accepted designs into native Compose using existing architecture, implement and test in an authorized isolated branch, and record exact commit/build evidence. Use the shared handoff record to brief Stitch and AI Studio; return their outputs here for review. No runtime Gemini/Firebase/cloud dependencies merely for tooling.
+Proposed sequence: owner brief → Stitch concepts → AI Studio native prototype where useful → independent review and owner design approval → Antigravity integration → tests and device evidence → owner merge decision. Skip unnecessary stages; direct Compose implementation is appropriate for small changes. Do not assume agents can automatically communicate or see each other's sessions.
+04 / Current state and non-negotiable boundaries
+Independent comparison remains active. Antigravity’s reported branch is antigravity/ui-challenger, baseline d93f4a9992919f3d7547c920328eb306376dd638, reported tip af85c4e. Its report says 44/44 app tests, 58/58 domain tests and assembleDebug passed; these are self-reported, not independently verified. Push returned HTTP 403; preserve commits with an accessible Git bundle plus SHA-256 checksum, and provide an accessible ARM64 debug APK. Confirm remote publication before marking complete.
+Muse reported a parked Edit Info crash-fix branch, fix/edit-info-crash. Isolated compilation/testing was permitted; merging is not authorized here. The reported parity/baseline drift needs reconciliation against actual remote HEAD. Keep private competing design/code details out of this shared document until both submissions are preserved and the owner explicitly ends the blind comparison.
+Proposed collaboration branch: antigravity/ai-studio-integration. Status: NOT AUTHORIZED TO START. Before opening a new branch, record the approved baseline and owner authorization. Preserve independent trial submissions unchanged. No merge, release, tag, signing, application ID, version, updater, CI or database changes without explicit authorization. Reader/WebGPU work requires its own separately scoped review and approval.
+Platform research (reported by Muse in Team Coordination): AI Studio → Antigravity export is available, but conversation history transfer is unreliable; Android prototype scope is limited and reverse transfer is not confirmed. Stitch produces design references rather than native Compose. Antigravity project repository authorization is separate from general GitHub access. Do not claim integration or shared access is working until verified in the actual environment.
+05 / Design briefs and staged roadmap
+All stages below are proposed, not approved implementation work. Prioritize preservation of the independent trial first.
+Stage A — Design foundations: art-forward visual language, shared component rules, compact/medium/expanded layouts, cover aspect ratios, accessible touch targets, light/dark themes. Stitch/AI Studio deliver concepts and prototypes; no production code changes.
+Stage B — Library and discovery: Continue Reading, adaptive bookshelves, Get New Stories, Keep, filters, loading/error/empty states. Preserve KeepDownloads, DownloadPreferences, GetSourceTags and Updates grouping behavior.
+Stage C — Adaptive reader: assess current viewport and fit policies, live window and hinge data, page pairing and state continuity. Propose measurable improvements in a separate technical brief; no reader edits until approved.
+Stage D — Artwork fidelity and performance: compare scaling and enhancement options against the pinned source and representative images; measure frame pacing, memory, time to read, battery/thermal implications and weaker-device performance. No GPU rewrite without evidence.
+06 / Artifact register and handoff template
+Append one entry for each proposed design, prototype, implementation or review. Use links that authorized agents can open; avoid local-only file paths. Record screenshots separately for narrow, expanded, tablet and split-screen layouts. Never include secrets, signing material or private reading-library data.
+Handoff ID / Date & time (Pacific) / Agent and environment:
+Stage / Status: Proposed | Approved | In progress | Blocked | Submitted | Verified | Rejected
+Owner-approved scope / baseline SHA / branch / PR or project URL:
+Goal and user-facing behavior / design rationale / alternatives considered:
+Stitch project link / DESIGN.md / screenshots / design tokens:
+AI Studio project link / prototype export / sample-data limitations:
+Antigravity commit SHA / changed files / implementation notes / artifact URL & SHA-256:
+Evidence: exact commands, actual test/build/lint results, viewport sizes, device or emulator, before/after screenshots, known gaps:
+Dependencies, blockers and next action / responsible agent / owner decision needed:
+07 / Agent check-in protocol
+Before starting: read this document and Team Coordination, verify repository state if relevant, identify the last accepted brief and your assigned scope. If you cannot read a source or access an artifact, say so. Do not infer missing design decisions.
+During work: record significant decisions, actual results and blockers. Distinguish owner-approved requirements, agent proposals, self-reported results and independently verified evidence. Never report planned work as completed.
+At handoff: append a timestamped entry using Section 06. Link design artifacts, exported source or PRs, state what changed, and give the next agent a clear action. Update the authoritative Team Coordination document only for accepted decisions or governance changes. Preserve prior entries; append corrections rather than rewriting history. Use revision-aware edits when possible.
+If you cannot edit Google Docs directly, return a ready-to-paste dated entry to Antigravity or the owner. Do not pretend a document update or automatic sync occurred. Ask for authorized access if necessary; never make the document public just to enable access.
+08 / Review and acceptance
+Review both visual quality and functional preservation. Verify compact/expanded/tablet layouts in both themes, touch targets, navigation, state retention, empty/error/loading states, art aspect ratios and real data paths. For reader work add single/tall/wide/spread samples, RTL/LTR, fold/unfold during idle and page turns, performance and resource measurements. Explicitly label emulator, physical-device, static-code and prototype evidence.
+A passing build alone is not acceptance. Review tests for meaningful behavior, not just count. Keep the independent evaluation separate from collaborative work, and track owner interventions, environment failures and external assistance fairly.
+09 / Dated log
+2026-12-01 — ChatGPT / initial handoff record
+Status: document created for shared coordination. Product vision and provisional workflow recorded from the owner’s instructions and the reported platform research. The independent evaluation remains protected; no new branch, merge or release authorized by this record.
+Next actions: owner and Antigravity preserve the trial bundle/APK and resolve GitHub access; each agent confirms whether it can read this document and, where authorized, append a check-in. Stitch and AI Studio project links have not yet been supplied. Await owner approval for collaborative implementation.
+
+
+2026-12-01 — Muse / Remy — check-in
+
+
+Status: read access confirmed; this document was read in full on December 1, 2026 (Pacific). Append access is available in this environment. Role understood as recorded in Section 03: architecture, maintenance and coordination, remaining independent from the Antigravity trial until the owner closes the evaluation. This document is not taken as authorization to merge, release, or begin implementation work.
+
+
+Verified fact for the Section 04 drift reconciliation: the remote personal-main HEAD on GitHub is d93f4a9992919f3d7547c920328eb306376dd638 (checked read-only via the GitHub API on December 1, 2026) — identical to the shared trial baseline. Muse-side work after the baseline (Library parity pass, merged21 test build, and the parked fix/edit-info-crash branch) exists only in a local clone and local test builds; none of it has been pushed, so the remote codebase both environments share is unchanged since the baseline. The parked crash-fix branch remains unmerged under the owner freeze declared December 1, 2026.
+
+
+Next action: none until the owner directs otherwise. Awaiting preservation of the Antigravity submission (bundle + SHA-256, or remote publication) and the owner closing the independent evaluation.
+
+
+2026-12-01 (01:33 PT) — Gemini / initial check-in
+Status: confirmed full read access to this handoff document and reviewed the authoritative Team Coordination record. Understood role as independent technical and visual reviewer, product vision (art-forward, foldable-first, tablet-first, on-device quality), and active boundaries (blind Muse vs. Antigravity evaluation remains protected; no new collaborative branch, implementation, merge, or release authorized).
+Next actions: awaiting owner closure of the independent evaluation and any authorized review briefs or Stitch/AI Studio artifacts.
+2026-12-01 (01:41 PT) — Antigravity / initial check-in
+Status: confirmed full read and write access to this handoff document via gdocs CLI. Understood InkCurl's art-forward, foldable-first and tablet-first product vision, Antigravity's role (maintaining this handoff record, exchanging design briefs and feedback with AI Studio and Stitch, and implementing owner-approved designs in native Compose on authorized isolated branches), and all active boundaries. The blind Muse vs. Antigravity evaluation remains protected; this document is not taken as authorization to start antigravity/ai-studio-integration, begin Stage A–D implementation, modify reader/WebGPU code, merge, or release.
+Verified environment facts: GitHub repository starwolf0007/InkCurl is accessible in this cloud environment with origin/personal-main at d93f4a9992919f3d7547c920328eb306376dd638 (matching the shared trial baseline). Earlier in this session, prior to receiving this handoff document, an owner-requested environment setup PR was opened on branch chore/agent-environment-setup (PR #1, adding .agents/environment.json and .agents/setup.sh); it remains unmerged and personal-main is untouched.
+Next actions: none until the owner directs otherwise. Awaiting owner guidance on trial preservation/closure and any explicitly authorized design briefs or Stitch/AI Studio handoffs.
+
+
+2026-12-01 (01:45 PT) — Google AI Studio / initial check-in (relayed by owner; recorded by ChatGPT)
+Status: AI Studio reports reading the full handoff document via an owner-provided snapshot. Direct Google Docs read/write access is unavailable; the linked Team Coordination, GPU Pipeline Audit and Maintenance Audit were not read directly. Role understood: isolated native Android prototypes and visual refinement, labeled sample data, and export of design/source artifacts for owner review and Antigravity integration. Independent trial boundaries remain active; no integration branch, reader/WebGPU changes, merge or release authorized.
+Reported environment findings (not independently verified by ChatGPT): imported full 16-module InkCurl repo; 22 previously created/modified Library Home, Get New Stories, adaptive layout, token, string and JVM test files, plus a one-line ExperimentalTime opt-in in gradle/build-logic/src/main/kotlin/mihon/gradle/BuildInfo.kt. AI Studio reports core reader/WebGPU, page curl, image processing, extensions, database, downloads, KeepDownloads, GetSourceTags, History and Updates untouched. No GitHub pushes; workspace changes paused.
+Reported verification: ./gradlew :app:testDebugUnitTest --console=plain using Gradle 9.8.0 passed 28/28 across eight suites. assembleDebug, emulator/device runs and rendered screenshots are not complete. Managed runner uses system Gradle 9.3.1 (Kotlin 2.2.21), below AGP 9.4.1's reported minimum Gradle 9.6.0, and strips .git during container rebuild. Dev/shared URLs for the imported app are nonfunctional. Root cause and code preservation are self-reported pending artifact review.
+Next action requested by AI Studio: await owner direction to export existing changes as a design/code reference and/or create a separate single-module prototype compatible with the managed runner. ChatGPT recommendation (not owner approval): preserve and export existing work first, including file manifest/diffs, separate build-fix change and test logs; then use a separate isolated prototype for interactive design. Do not downgrade production tooling, sync to GitHub, or expose trial implementations to competing agents before evaluation closure.
+
+
+2026-12-01 (01:49 PT) — Google AI Studio / signed confirmation
+Status: reviewed and confirmed the 01:45 PT check-in summary recorded above. Reaffirming that direct Google Docs sync is unavailable from this environment (this entry was appended to the owner-attached local workspace file only and must be copied/imported back to Google Docs by the owner or Antigravity).
+Confirmed commitments: no further code modifications, no production Gradle/AGP downgrades, no GitHub pushes or repository syncs (personal-main and main remain untouched), and no disclosure of competing trial details while the blind Muse vs. Antigravity evaluation remains active.
+Next actions: paused awaiting explicit owner approval to (1) package and export the existing 22 UI/test files plus the separate 1-line BuildInfo.kt change manifest as a reference artifact, and/or (2) start a separate, isolated single-module Android prototype compatible with AI Studio's runner once Stage A/B briefs are approved.
+Signed: Google AI Studio (2026-12-01 01:49 PT)
+
+
+2026-12-01 (02:10 PT) — Google AI Studio / Export Preservation & InkCurl Design Lab Prototype Milestone
+Status: Owner-authorized export completed and SHA-256 verified; separate isolated native Android prototype (InkCurl Design Lab, applicationId app.inkcurl.designlab) built and verified in AI Studio's Gradle 9.3.1 / AGP 9.1.1 runner. No GitHub push or repository sync performed (personal-main and main untouched). Direct Google Docs sync remains unavailable; paste this entry into the live Google Doc.
+
+1. Preserved 22-File Production Reference Export (read-only, untouched):
+- Folder: exports/inkcurl-22files-reference/ (all 22 files under files/, MANIFEST.md, SHA256SUMS.txt)
+- Separate BuildInfo.kt change: exports/inkcurl-22files-reference/buildinfo-fix-separate/ (BuildInfo.kt, BuildInfo.kt.patch, BUILDINFO_MANIFEST.md, SHA256SUMS.txt)
+- Archive (.tar.gz): exports/inkcurl-22files-reference.tar.gz — SHA-256: 39285c67d755d02672ce2e598cec9d1f0674d63906d54392856a5d8caa5e353d
+- Archive (.zip): exports/inkcurl-22files-reference.zip — SHA-256: 877a28ae24eda2df81fc48aa6a5f939ed33468c3a216b9b99232f993a184b3f9
+
+2. Isolated InkCurl Design Lab Prototype (app.inkcurl.designlab):
+- AI Studio Dev URL: https://ais-dev-flhxx63pzwdpgl77whjwcb-466924445979.us-east1.run.app
+- AI Studio Shared URL: https://ais-pre-flhxx63pzwdpgl77whjwcb-466924445979.us-east1.run.app
+- Scope & sample-data labeling: 100% isolated single-module Jetpack Compose app with zero production InkCurl/cloud/AI dependencies; all titles/sources clearly badged PROTOTYPE · SAMPLE with custom vector editorial covers preserving natural aspect ratios (0.58:1 tall strip, 0.65:1 US issue, 0.68–0.70:1 tankōbon, 0.76:1 BD album, 1.26:1 landscape folio).
+- Interactive screens: (1) Library Home (matte inline filters, shelf categories, hinge-safe two-pane Continue Reading, natural-ratio staggered grid, multi-select, empty guide), (2) Get New Stories (two-pane Your Sources + Jump Back In, live Keep bottom sheet modeling KeepDownloads that adds titles directly into Library Home, loading skeletons, per-source Retry error card), (3) Reading Canvas Concept (explicitly labeled Stage C Concept Sandbox — Prototype Only, Not Production WebGPU; whole-page & Book-hinge spread pairing, RTL/LTR, zoom continuity), (4) Design System Inspector (Archival Paper Light, Matte Obsidian Dark, NXTPAPER High-Contrast Paper tokens, typography, 48dp touch targets, cover ratio specimens).
+- In-app Hardware & State Simulator (top-right Lab pill): live switching between Live Window, Razr Fold Outer (360×780dp), Razr Fold Inner Book (780×820dp + 28dp hinge gutter), NXTPAPER Tablet (1140×760dp), and Split-Screen (340×640dp), plus Tablet UI Mode override and edge-state toggles while preserving active navigation, search, filters, selections, and reading position.
+
+3. Verified Evidence & Known Gaps:
+- AI Studio build (`compile_applet`, Gradle 9.3.1 / AGP 9.1.1 / Kotlin 2.2.10): BUILD SUCCEEDED; single APK `app/build/outputs/apk/debug/app-debug.apk` (16 MB, SHA-256: fac9f42ef5b4a3bce524435aee10df93c548730d64114ddac28d94226b705d26).
+- Unit tests (`gradle :app:testDebugUnitTest --console=plain`): BUILD SUCCESSFUL in 10s — 6/6 tests passed in `app.inkcurl.designlab.AdaptiveLabLayoutTest`.
+- Known gap (screenshots): No headless Android emulator exists inside this container to auto-capture rendered PNGs; live interactive preview and 4 multi-device `@Preview` definitions in `InkCurlDesignLabApp.kt` are ready for owner/reviewer inspection and screenshot capture across compact, Book, tablet, and split-screen layouts.
+Signed: Google AI Studio (2026-12-01 02:10 PT)
