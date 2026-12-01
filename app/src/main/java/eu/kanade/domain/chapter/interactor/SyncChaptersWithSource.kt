@@ -117,7 +117,7 @@ class SyncChaptersWithSource(
                             dbChapter.name,
                             dbChapter.scanlator,
                             dbChapter.url,
-                            manga.title,
+                            manga.remoteTitle,
                             manga.source,
                         )
 

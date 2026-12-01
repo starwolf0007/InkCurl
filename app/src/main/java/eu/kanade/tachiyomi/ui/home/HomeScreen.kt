@@ -7,13 +7,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.material3.adaptive.navigationsuite.rememberNavigationSuiteScaffoldState
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -25,12 +25,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.TabNavigator
+import eu.kanade.presentation.theme.paperChromeColor
+import eu.kanade.presentation.theme.warmNavIndicatorColor
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.ui.browse.BrowseTab
@@ -102,11 +103,12 @@ object HomeScreen : Screen() {
                 NavigationSuiteScaffold(
                     navigationSuiteType = navigationSuiteType,
                     state = navigationSuiteState,
+                    // Warm paper/glass chrome from InkCurlTokens, not stock Material
+                    // surface tints — this scaffold is shared, so the one change
+                    // themes the rail/bottom bar on all five screens at once.
                     navigationSuiteColors = NavigationSuiteDefaults.colors(
-                        navigationBarContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                        navigationRailContainerColor = MaterialTheme.colorScheme
-                            .surfaceColorAtElevation(3.dp)
-                            .copy(alpha = 0.92f),
+                        navigationBarContainerColor = MaterialTheme.paperChromeColor,
+                        navigationRailContainerColor = MaterialTheme.paperChromeColor,
                     ),
                     navigationItemVerticalArrangement = Arrangement.Center,
                     navigationItems = {
@@ -208,6 +210,20 @@ object HomeScreen : Screen() {
                 )
             },
             badge = tabBadge(tab),
+            // Warm InkCurl item colours: the stock selected indicator is a
+            // lavender secondaryContainer pill — replace it (and the selected
+            // icon/text tints) with the warm paper tokens, on both the bottom
+            // bar and the rail. Unselected items keep the theme's surface tones.
+            // This NavigationSuiteItem version takes the unified
+            // NavigationItemColors, so one colours object serves bar and rail.
+            colors = ShortNavigationBarItemDefaults.colors(
+                selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                selectedTextColorTopIconPosition = MaterialTheme.colorScheme.onSurface,
+                selectedTextColorStartIconPosition = MaterialTheme.colorScheme.onSurface,
+                selectedIndicatorColor = MaterialTheme.warmNavIndicatorColor,
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
         )
     }
 

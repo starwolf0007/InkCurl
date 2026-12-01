@@ -361,7 +361,7 @@ class Downloader(
         val chaptersToQueue = withContext(Dispatchers.IO) {
             chapters
                 // Filter out those already downloaded.
-                .filter { provider.findChapterDir(it.name, it.scanlator, it.url, manga.title, source) == null }
+                .filter { provider.findChapterDir(it.name, it.scanlator, it.url, manga.remoteTitle, source) == null }
                 .asSequence()
                 // Add chapters to queue from the start.
                 .sortedByDescending { it.sourceOrder }
@@ -390,7 +390,7 @@ class Downloader(
                             it.manga.id == manga.id && it.status != Download.State.DOWNLOADED
                         }
                         SpaceChecker.estimateQueuedBytes(
-                            downloadedEntries = provider.findMangaDir(manga.title, source)
+                            downloadedEntries = provider.findMangaDir(manga.remoteTitle, source)
                                 ?.listFiles()
                                 .orEmpty()
                                 .filter { entry ->
@@ -442,7 +442,7 @@ class Downloader(
      * @param download the chapter to be downloaded.
      */
     private suspend fun downloadChapter(download: Download) {
-        val mangaDir = provider.getMangaDir(download.manga.title, download.source).getOrElse { e ->
+        val mangaDir = provider.getMangaDir(download.manga.remoteTitle, download.source).getOrElse { e ->
             download.status = Download.State.ERROR
             notifier.onError(e.message, download.chapter.name, download.manga.title, download.manga.id)
             return

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +58,21 @@ fun Modifier.glassChrome(shape: Shape): Modifier {
         .border(width = 1.dp, color = edge, shape = shape)
 }
 
+/**
+ * Container colour for the shared navigation chrome (side rail on unfolded/tablet,
+ * bottom bar folded): the warm paper tone on light themes so the rail reads as part
+ * of the paper surface instead of a stock blue-grey Material tint. Dark themes keep
+ * their elevated surface — paper is a light-theme warmth, same rule as
+ * [paperBackground].
+ */
+val MaterialTheme.paperChromeColor: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFFBF7F2).copy(alpha = 0.94f)
+    } else {
+        colorScheme.surfaceColorAtElevation(3.dp).copy(alpha = 0.92f)
+    }
+
 /** Chips with an ink-filled selected state (near-black fill, light text) that survives over any cover art. */
 @Composable
 fun inkSelectedChipColors() = FilterChipDefaults.filterChipColors(
@@ -65,3 +81,39 @@ fun inkSelectedChipColors() = FilterChipDefaults.filterChipColors(
     selectedLeadingIconColor = MaterialTheme.colorScheme.surface,
     selectedTrailingIconColor = MaterialTheme.colorScheme.surface,
 )
+
+/**
+ * Warm selected-indicator for the shared navigation rail / bottom bar, replacing
+ * the stock Material lavender (secondaryContainer). A pale tan on light themes,
+ * a deep warm brown on dark ones — both read as paper/leather, never lavender.
+ */
+val MaterialTheme.warmNavIndicatorColor: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFEADBC0)
+    } else {
+        Color(0xFF5A4630)
+    }
+
+/**
+ * A slightly deeper, elevated paper tone: warm enough to hold its place against
+ * [paperBackground] without leaving the paper family. Used for meta pills, the
+ * designed cover-fallback card, and the stacked-cover slabs behind a front cover.
+ * Dark themes take an elevated surface instead.
+ */
+val MaterialTheme.paperElevatedColor: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFF1E5D2)
+    } else {
+        colorScheme.surfaceColorAtElevation(3.dp)
+    }
+
+/** Warm track colour for Library Home progress bars, replacing the blue-grey surfaceVariant. */
+val MaterialTheme.warmProgressTrackColor: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFE6D6BC)
+    } else {
+        Color(0xFF4A3E30)
+    }

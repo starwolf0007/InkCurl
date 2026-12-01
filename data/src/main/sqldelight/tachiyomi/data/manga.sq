@@ -26,6 +26,13 @@ CREATE TABLE manga(
     state_chapter_fetch_interval INTEGER NOT NULL,
     state_cover_last_modified INTEGER NOT NULL,
     state_initialized INTEGER AS Boolean NOT NULL,
+    user_title TEXT,
+    user_author TEXT,
+    user_artist TEXT,
+    user_description TEXT,
+    user_genre TEXT AS List<String>,
+    user_status INTEGER,
+    user_dismissed_suggestions TEXT NOT NULL DEFAULT '',
     UNIQUE(source_id, remote_url)
 );
 
@@ -37,7 +44,7 @@ SELECT
     remote_genre, remote_status, remote_cover, remote_update_strategy, remote_memo,
     user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
     state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
-    state_cover_last_modified, state_initialized
+    state_cover_last_modified, state_initialized, user_title, user_author, user_artist, user_description, user_genre, user_status, user_dismissed_suggestions
 FROM manga
 WHERE id = :id;
 
@@ -47,7 +54,7 @@ SELECT
     remote_genre, remote_status, remote_cover, remote_update_strategy, remote_memo,
     user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
     state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
-    state_cover_last_modified, state_initialized
+    state_cover_last_modified, state_initialized, user_title, user_author, user_artist, user_description, user_genre, user_status, user_dismissed_suggestions
 FROM manga
 WHERE source_id = :sourceId
 AND remote_url = :remoteUrl;
@@ -58,7 +65,7 @@ SELECT
     remote_genre, remote_status, remote_cover, remote_update_strategy, remote_memo,
     user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
     state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
-    state_cover_last_modified, state_initialized
+    state_cover_last_modified, state_initialized, user_title, user_author, user_artist, user_description, user_genre, user_status, user_dismissed_suggestions
 FROM manga
 WHERE user_favorite_at IS NOT NULL;
 
@@ -68,7 +75,7 @@ SELECT
     remote_genre, remote_status, remote_cover, remote_update_strategy, remote_memo,
     user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
     state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
-    state_cover_last_modified, state_initialized
+    state_cover_last_modified, state_initialized, user_title, user_author, user_artist, user_description, user_genre, user_status, user_dismissed_suggestions
 FROM manga
 WHERE user_favorite_at IS NULL
 AND EXISTS (
@@ -94,7 +101,7 @@ SELECT
     remote_genre, remote_status, remote_cover, remote_update_strategy, remote_memo,
     user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
     state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
-    state_cover_last_modified, state_initialized
+    state_cover_last_modified, state_initialized, user_title, user_author, user_artist, user_description, user_genre, user_status, user_dismissed_suggestions
 FROM manga
 WHERE user_favorite_at IS NOT NULL
 AND source_id = :sourceId;
@@ -117,7 +124,7 @@ SELECT
     M.remote_update_strategy, M.remote_memo, M.user_favorite_at, M.user_notes,
     M.user_reader_flags, M.user_chapter_flags, M.state_chapter_last_update,
     M.state_chapter_next_update, M.state_chapter_fetch_interval,
-    M.state_cover_last_modified, M.state_initialized,
+    M.state_cover_last_modified, M.state_initialized, M.user_title, M.user_author, M.user_artist, M.user_description, M.user_genre, M.user_status, M.user_dismissed_suggestions,
     (
         SELECT count(*)
         FROM chapter C
@@ -138,7 +145,7 @@ SELECT
     remote_genre, remote_status, remote_cover, remote_update_strategy, remote_memo,
     user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
     state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
-    state_cover_last_modified, state_initialized
+    state_cover_last_modified, state_initialized, user_title, user_author, user_artist, user_description, user_genre, user_status, user_dismissed_suggestions
 FROM manga
 WHERE state_chapter_next_update >= :startOfDay
 AND user_favorite_at IS NOT NULL
@@ -203,14 +210,16 @@ INSERT INTO manga(
     remote_genre, remote_status, remote_cover, remote_update_strategy, remote_memo,
     user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
     state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
-    state_cover_last_modified, state_initialized
+    state_cover_last_modified, state_initialized, user_title, user_author, user_artist, user_description, user_genre, user_status, user_dismissed_suggestions
 )
 VALUES (
     :sourceId, :remoteUrl, :remoteTitle, :remoteAuthor, :remoteArtist, :remoteDescription,
     :remoteGenre, :remoteStatus, :remoteCover, :remoteUpdateStrategy, :remoteMemo,
     :userFavoriteAt, :userNotes, :userReaderFlags, :userChapterFlags,
     :stateChapterLastUpdate, :stateChapterNextUpdate, :stateChapterFetchInterval,
-    :stateCoverLastModified, :stateInitialized
+    :stateCoverLastModified, :stateInitialized,
+    :userTitle, :userAuthor, :userArtist, :userDescription, :userGenre, :userStatus,
+    :userDismissedSuggestions
 )
 RETURNING id;
 
@@ -240,6 +249,13 @@ UPDATE manga SET
     remote_memo = coalesce(:remoteMemo, remote_memo),
     user_favorite_at = :userFavoriteAt,
     user_notes = coalesce(:userNotes, user_notes),
+    user_title = coalesce(:userTitle, user_title),
+    user_author = coalesce(:userAuthor, user_author),
+    user_artist = coalesce(:userArtist, user_artist),
+    user_description = coalesce(:userDescription, user_description),
+    user_genre = coalesce(:userGenre, user_genre),
+    user_status = coalesce(:userStatus, user_status),
+    user_dismissed_suggestions = coalesce(:userDismissedSuggestions, user_dismissed_suggestions),
     user_reader_flags = coalesce(:userReaderFlags, user_reader_flags),
     user_chapter_flags = coalesce(:userChapterFlags, user_chapter_flags),
     state_chapter_last_update = coalesce(:stateChapterLastUpdate, state_chapter_last_update),
@@ -270,14 +286,16 @@ insertNetworkManga {
         remote_genre, remote_status, remote_cover, remote_update_strategy, remote_memo,
         user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
         state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
-        state_cover_last_modified, state_initialized
+        state_cover_last_modified, state_initialized, user_title, user_author, user_artist, user_description, user_genre, user_status, user_dismissed_suggestions
     )
     VALUES (
         :sourceId, :remoteUrl, :remoteTitle, :remoteAuthor, :remoteArtist, :remoteDescription,
         :remoteGenre, :remoteStatus, :remoteCover, :remoteUpdateStrategy, :remoteMemo,
         :userFavoriteAt, '', :userReaderFlags, :userChapterFlags,
         :stateChapterLastUpdate, :stateChapterNextUpdate, :stateChapterFetchInterval,
-        :stateCoverLastModified, :stateInitialized
+        :stateCoverLastModified, :stateInitialized,
+        :userTitle, :userAuthor, :userArtist, :userDescription, :userGenre, :userStatus,
+        :userDismissedSuggestions
     )
     ON CONFLICT(source_id, remote_url) DO UPDATE SET
         remote_title = CASE WHEN :updateTitle THEN excluded.remote_title ELSE remote_title END,
@@ -300,8 +318,22 @@ insertNetworkManga {
         remote_genre, remote_status, remote_cover, remote_update_strategy, remote_memo,
         user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
         state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
-        state_cover_last_modified, state_initialized
+        state_cover_last_modified, state_initialized, user_title, user_author, user_artist, user_description, user_genre, user_status, user_dismissed_suggestions
     FROM manga
     WHERE source_id = :sourceId
     AND remote_url = :remoteUrl;
 }
+
+-- The reader's metadata layer is always written as one whole state: a field set to NULL
+-- follows the source again, a field with a value is his and wins. Source refreshes never
+-- call this, so his corrections cannot be overwritten by one.
+updateUserMetadata:
+UPDATE manga SET
+    user_title = :userTitle,
+    user_author = :userAuthor,
+    user_artist = :userArtist,
+    user_description = :userDescription,
+    user_genre = :userGenre,
+    user_status = :userStatus,
+    user_dismissed_suggestions = :userDismissedSuggestions
+WHERE id = :id;

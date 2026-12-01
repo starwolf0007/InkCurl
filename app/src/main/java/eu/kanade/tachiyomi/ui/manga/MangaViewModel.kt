@@ -631,7 +631,7 @@ class MangaViewModel(
                     chapter.name,
                     chapter.scanlator,
                     chapter.url,
-                    manga.title,
+                    manga.remoteTitle,
                     manga.source,
                 )
             }
