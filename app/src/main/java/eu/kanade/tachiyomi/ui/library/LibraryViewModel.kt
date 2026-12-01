@@ -21,6 +21,7 @@ import eu.kanade.domain.source.interactor.GetSourceTags
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.library.components.HomeChip
 import eu.kanade.presentation.library.components.LibraryToolbarTitle
+import eu.kanade.presentation.library.components.seriesProgressPercent
 import eu.kanade.presentation.manga.DownloadAction
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
@@ -272,7 +273,22 @@ class LibraryViewModel(
             HomeChip.Comics -> nonMagazineItems.filter {
                 it.libraryManga.manga.source in home.comicsSourceIds
             }
+            // The Magazines chip filters the home list to magazine titles — the
+            // same list the "Your Magazines" section shows.
+            HomeChip.Magazines -> magazineItems
         }
+        // Live chip counts from the same lists the chips filter to, so a count
+        // can never disagree with what tapping the chip shows.
+        val homeChipCounts = mapOf(
+            HomeChip.All to nonMagazineItems.size,
+            HomeChip.Manga to nonMagazineItems.count {
+                it.libraryManga.manga.source in home.mangaSourceIds
+            },
+            HomeChip.Comics to nonMagazineItems.count {
+                it.libraryManga.manga.source in home.comicsSourceIds
+            },
+            HomeChip.Magazines to magazineItems.size,
+        )
         State(
             isLoading = library == null,
             searchQuery = searchQuery,
@@ -287,6 +303,8 @@ class LibraryViewModel(
             groupedFavorites = library?.groupedFavorites.orEmpty(),
             homeEnabled = home.enabled,
             homeChip = home.chip,
+            homeChipCounts = homeChipCounts,
+            homeTotalTitles = orderedHomeItems.size,
             homeItems = homeItems,
             magazineItems = magazineItems,
             magazineIds = home.magazineIds,
@@ -298,6 +316,17 @@ class LibraryViewModel(
                 home.continueReading.filter { it.mangaId in favoritesById }
             },
             continueReadingPages = home.continueReadingPages,
+            // Series-level progress for the rail: the rail is built from history,
+            // so join each entry back to its library item for read/total counts.
+            // Sampled titles that aren't in the library get no entry — no bar.
+            continueReadingProgress = home.continueReading.mapNotNull { entry ->
+                val libraryManga = favoritesById[entry.mangaId]?.libraryManga ?: return@mapNotNull null
+                val percent = seriesProgressPercent(
+                    readCount = libraryManga.readCount,
+                    totalChapters = libraryManga.totalChapters,
+                ) ?: return@mapNotNull null
+                entry.mangaId to percent
+            }.toMap(),
         )
     }
         .stateIn(viewModelScope + subscriberGate, subscriberGate.whileSubscribed(5.seconds), State())
@@ -1039,11 +1068,14 @@ class LibraryViewModel(
         private val groupedFavorites: Map<Category, List</* LibraryItem */ Long>> = emptyMap(),
         val homeEnabled: Boolean = false,
         val homeChip: HomeChip = HomeChip.All,
+        val homeChipCounts: Map<HomeChip, Int> = emptyMap(),
+        val homeTotalTitles: Int = 0,
         val homeItems: List<LibraryItem> = emptyList(),
         val magazineItems: List<LibraryItem> = emptyList(),
         val magazineIds: Set<Long> = emptySet(),
         val continueReading: List<HistoryWithRelations> = emptyList(),
         val continueReadingPages: Map<Long, Long> = emptyMap(),
+        val continueReadingProgress: Map<Long, Int> = emptyMap(),
     ) {
         val displayedCategories: List<Category> = groupedFavorites.keys.toList()
 
