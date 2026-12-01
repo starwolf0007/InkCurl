@@ -47,17 +47,17 @@ data class MangaUserEdits(
         )
     }
 
-    /** This layer with [field]'s lock released, so the source's value shows again. */
     /**
      * Marks the source's current value as already seen for every field whose lock
      * changed in this save. A lock is born disagreeing with the source — that
      * disagreement is his own edit, not news. A suggestion should only appear when
-     * the source moves again after the edit.
+     * the source moves again after the edit. An absent source value seeds as the
+     * empty value, matching how the suggestion check hashes it.
      */
     fun seededAgainst(previous: MangaUserEdits, manga: Manga): MangaUserEdits {
         var result = this
         fun seed(field: MetadataField, changed: Boolean, remoteValue: String?) {
-            if (changed && remoteValue != null) {
+            if (changed) {
                 result = result.withDismissed(field, valueHash(remoteValue))
             }
         }
@@ -70,6 +70,24 @@ data class MangaUserEdits(
         return result
     }
 
+    /**
+     * Merges this layer with a backup's layer for a restore, this device first:
+     * each field keeps this layer's lock where one exists and takes the backup's
+     * where it doesn't, and the dismissal records union with this layer winning
+     * per field. Serialized with the same ';' separator [dismissedHashes] reads.
+     */
+    fun mergedWith(backup: MangaUserEdits): MangaUserEdits = MangaUserEdits(
+        title = title ?: backup.title,
+        author = author ?: backup.author,
+        artist = artist ?: backup.artist,
+        description = description ?: backup.description,
+        genre = genre ?: backup.genre,
+        status = status ?: backup.status,
+        dismissedSuggestions = (backup.dismissedHashes() + dismissedHashes())
+            .entries.joinToString(";") { (field, hash) -> "$field:$hash" },
+    )
+
+    /** This layer with [field]'s lock released, so the source's value shows again. */
     fun withFieldCleared(field: MetadataField): MangaUserEdits = when (field) {
         MetadataField.TITLE -> copy(title = null)
         MetadataField.AUTHOR -> copy(author = null)

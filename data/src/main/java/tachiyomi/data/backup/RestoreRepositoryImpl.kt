@@ -17,7 +17,6 @@ import tachiyomi.domain.backup.repository.RestoreRepository
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.manga.model.MangaUserEdits
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.track.model.Track
@@ -93,17 +92,7 @@ class RestoreRepositoryImpl(
             // His metadata layer merges per field, on-device first: a field he
             // never touched here can still pick up the backup's fix for it, and
             // the dismissal records union rather than one side winning outright
-            userEdits = MangaUserEdits(
-                title = dbManga.userEdits.title ?: manga.userEdits.title,
-                author = dbManga.userEdits.author ?: manga.userEdits.author,
-                artist = dbManga.userEdits.artist ?: manga.userEdits.artist,
-                description = dbManga.userEdits.description ?: manga.userEdits.description,
-                genre = dbManga.userEdits.genre ?: manga.userEdits.genre,
-                status = dbManga.userEdits.status ?: manga.userEdits.status,
-                dismissedSuggestions = (
-                    manga.userEdits.dismissedHashes() + dbManga.userEdits.dismissedHashes()
-                    ).entries.joinToString(",") { (field, hash) -> "$field:$hash" },
-            ),
+            userEdits = dbManga.userEdits.mergedWith(manga.userEdits),
         ).let { merged ->
             // The shown values follow from the merged source facts and his layer
             merged.copy(

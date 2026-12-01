@@ -140,3 +140,46 @@ class MangaUserEditsSeedingTest {
         reseeded.dismissedSuggestions shouldBe ""
     }
 }
+
+class MangaUserEditsMergeTest {
+
+    @Test
+    fun `Dismissals from both sides survive the merge, parseable`() {
+        val local = MangaUserEdits(dismissedSuggestions = "author:aaa;title:bbb")
+        val backup = MangaUserEdits(dismissedSuggestions = "genre:ccc")
+        val merged = local.mergedWith(backup)
+        merged.dismissedHashes() shouldBe mapOf(
+            "author" to "aaa",
+            "title" to "bbb",
+            "genre" to "ccc",
+        )
+    }
+
+    @Test
+    fun `On a shared field the on-device dismissal wins`() {
+        val local = MangaUserEdits(dismissedSuggestions = "author:local")
+        val backup = MangaUserEdits(dismissedSuggestions = "author:backup")
+        local.mergedWith(backup).dismissedHashes() shouldBe mapOf("author" to "local")
+    }
+
+    @Test
+    fun `Locks merge per field, on-device first`() {
+        val local = MangaUserEdits(title = "Local Title")
+        val backup = MangaUserEdits(title = "Backup Title", author = "Backup Author")
+        val merged = local.mergedWith(backup)
+        merged.title shouldBe "Local Title"
+        merged.author shouldBe "Backup Author"
+    }
+
+    @Test
+    fun `A lock born against an absent source value is seeded too`() {
+        val edits = MangaUserEdits(author = "His Author")
+            .seededAgainst(previous = MangaUserEdits(), manga = Manga.create().copy(remoteAuthor = null))
+        val book = Manga.create().copy(
+            author = "His Author",
+            remoteAuthor = null,
+            userEdits = edits,
+        )
+        book.pendingMetadataSuggestions() shouldBe emptyList()
+    }
+}
