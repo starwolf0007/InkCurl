@@ -9,16 +9,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -136,6 +137,7 @@ internal fun LazyListScope.updatesUiItems(
                 UpdatesGroupToggle(
                     modifier = Modifier.animateItem(),
                     groupToggle = item,
+                    enabled = !selectionMode,
                     onToggle = { onToggleTitleGroup(item.groupKey) },
                 )
             }
@@ -195,13 +197,16 @@ private fun UpdatesTitleHeader(
     val update = titleHeader.item.update
     var coverAspect by remember(update.mangaId) { mutableFloatStateOf(COVER_PLACEHOLDER_ASPECT) }
     val chapterCount = titleHeader.chapters.size
+    // Mirrors COLLAPSED_GROUP_SIZE in UpdatesViewModel: at or below it every chapter
+    // is already visible, so the header has nothing to toggle.
+    val collapsible = chapterCount > 3
     val hasUndownloaded = titleHeader.chapters.any {
         it.downloadStateProvider() == Download.State.NOT_DOWNLOADED
     }
 
     Row(
         modifier = modifier
-            .clickable(enabled = !selectionMode, onClick = onToggle)
+            .clickable(enabled = !selectionMode && collapsible, onClick = onToggle)
             .height(76.dp)
             .padding(horizontal = MaterialTheme.padding.medium),
         verticalAlignment = Alignment.CenterVertically,
@@ -248,15 +253,18 @@ private fun UpdatesTitleHeader(
         }
 
         if (onDownloadAll != null && hasUndownloaded) {
-            IconButton(onClick = onDownloadAll) {
+            TextButton(onClick = onDownloadAll) {
                 Icon(
                     imageVector = MaterialSymbols.Rounded.Download,
-                    contentDescription = stringResource(MR.strings.updates_group_download_all),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
                 )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(text = stringResource(MR.strings.updates_group_download_all))
             }
         }
 
-        if (!selectionMode) {
+        if (!selectionMode && collapsible) {
             Icon(
                 imageVector = MaterialSymbols.Rounded.ExpandMore,
                 contentDescription = null,
@@ -271,12 +279,13 @@ private fun UpdatesTitleHeader(
 @Composable
 private fun UpdatesGroupToggle(
     groupToggle: UpdatesUiModel.GroupToggle,
+    enabled: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
-            .clickable(onClick = onToggle)
+            .clickable(enabled = enabled, onClick = onToggle)
             .padding(
                 start = 28.dp + MaterialTheme.padding.medium,
                 end = MaterialTheme.padding.medium,
@@ -339,16 +348,19 @@ private fun UpdatesUiItem(
             .padding(horizontal = MaterialTheme.padding.medium),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Whole, true-shape cover (learned aspect) instead of the square crop.
-        MangaCoverNatural(
-            data = update.coverData,
-            aspectRatio = coverAspect,
-            modifier = Modifier
-                .padding(vertical = 6.dp)
-                .fillMaxHeight(),
-            onAspectLearned = { learned -> coverAspect = learned },
-            onClick = onClickCover,
-        )
+        // Grouped chapter rows carry no cover of their own: the title header above
+        // already shows it, and repeating it per row drowns the chapter names.
+        if (!grouped) {
+            MangaCoverNatural(
+                data = update.coverData,
+                aspectRatio = coverAspect,
+                modifier = Modifier
+                    .padding(vertical = 6.dp)
+                    .fillMaxHeight(),
+                onAspectLearned = { learned -> coverAspect = learned },
+                onClick = onClickCover,
+            )
+        }
 
         Column(
             modifier = Modifier

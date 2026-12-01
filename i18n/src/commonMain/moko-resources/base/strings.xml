@@ -1154,7 +1154,7 @@
     <string name="keep_meta_all">Kept · Everything unread downloads</string>
     <string name="history_opened_time">Opened · %1$s</string>
     <string name="updates_not_checked_yet">Not checked yet — pull to refresh or tap update</string>
-    <string name="updates_group_download_all">Download all new chapters</string>
+    <string name="updates_group_download_all">Download all</string>
     <string name="more_group_app">App</string>
     <string name="updates_group_show_all_chapters">Show all %1$d chapters</string>
     <string name="updates_group_show_fewer">Show fewer chapters</string>

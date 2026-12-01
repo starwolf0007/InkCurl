@@ -105,12 +105,16 @@ class MoreViewModel(
     val summaryState: StateFlow<MoreSummary?> = _summaryState.asStateFlow()
 
     init {
+        // Guarded: the summary is decorative, so a failed read must never take
+        // the tab down with it — the card just omits its stats line.
         viewModelScope.launch(Dispatchers.IO) {
-            val titles = getLibraryManga.await().distinctBy { it.id }.size
-            _summaryState.value = MoreSummary(
-                libraryTitles = titles,
-                downloadedChapters = downloadManager.getDownloadCount(),
-            )
+            runCatching {
+                val titles = getLibraryManga.await().distinctBy { it.id }.size
+                MoreSummary(
+                    libraryTitles = titles,
+                    downloadedChapters = downloadManager.getDownloadCount(),
+                )
+            }.onSuccess { _summaryState.value = it }
         }
     }
 
