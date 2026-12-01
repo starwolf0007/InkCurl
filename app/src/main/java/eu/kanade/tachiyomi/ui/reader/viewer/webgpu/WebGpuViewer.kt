@@ -44,6 +44,7 @@ import com.google.android.material.color.MaterialColors
 import eu.kanade.domain.manga.model.trimOverride
 import eu.kanade.presentation.reader.NextChapterDownloadStatus
 import eu.kanade.presentation.reader.nextChapterDownloadStatus
+import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
@@ -70,8 +71,9 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import mihon.app.di.appGraph
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
-import eu.kanade.tachiyomi.data.database.models.Chapter
+import tachiyomi.i18n.MR
 import tachiyomi.source.local.isLocal
 import java.io.FilterInputStream
 import java.lang.ref.WeakReference
@@ -841,6 +843,7 @@ open class WebGpuViewer(
                 maxWidth = dst.width - 2f * padding,
             )
         }
+
         /**
          * One plain status line for the next chapter, from sync sources only (the queue
          * snapshot and the download cache) so render() never blocks. This page is not
@@ -864,11 +867,16 @@ open class WebGpuViewer(
                 queuedState = queued?.status,
                 progress = (queued?.progress ?: 0) / 100f,
             )
+            val context = activity.baseContext
             return when (status) {
-                NextChapterDownloadStatus.Downloaded -> "Downloaded"
-                is NextChapterDownloadStatus.Downloading -> "Downloading… ${status.progressPercent}%"
-                NextChapterDownloadStatus.Queued -> "In queue"
-                NextChapterDownloadStatus.NotDownloaded -> "Not downloaded"
+                NextChapterDownloadStatus.Downloaded ->
+                    context.stringResource(MR.strings.transition_next_downloaded)
+                is NextChapterDownloadStatus.Downloading ->
+                    context.stringResource(MR.strings.transition_next_downloading, status.progressPercent)
+                NextChapterDownloadStatus.Queued ->
+                    context.stringResource(MR.strings.transition_next_in_queue)
+                NextChapterDownloadStatus.NotDownloaded ->
+                    context.stringResource(MR.strings.transition_next_not_downloaded)
             }
         }
     }

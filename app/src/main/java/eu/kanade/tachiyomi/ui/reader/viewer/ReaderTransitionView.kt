@@ -7,10 +7,12 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.AbstractComposeView
 import eu.kanade.presentation.reader.ChapterTransition
@@ -79,9 +81,6 @@ class ReaderTransitionView @JvmOverloads constructor(context: Context, attrs: At
     @Composable
     override fun Content() {
         data?.let {
-            val goingToChapterDownloaded by produceState(it.goingToChapterDownloaded, it) {
-                it.isGoingToChapterOnDisk?.let { isOnDisk -> value = isOnDisk() }
-            }
             val queue by it.queueState.collectAsState()
             val queuedDownload = queue.find { download -> download.chapter.id == it.goingToChapterId }
             val queuedStatus by produceState(queuedDownload?.status, queuedDownload) {
@@ -92,6 +91,20 @@ class ReaderTransitionView @JvmOverloads constructor(context: Context, attrs: At
             val queuedProgress by produceState(queuedDownload?.progress ?: 0, queuedDownload) {
                 queuedDownload?.let { download ->
                     download.progressFlow.collect { progress -> value = progress }
+                }
+            }
+            var goingToChapterDownloaded by remember(it) { mutableStateOf(it.goingToChapterDownloaded) }
+            // The on-disk check must not be one-shot: when a download of the going-to chapter
+            // finishes, Downloader removes its DOWNLOADED entry from the queue, so the queued
+            // entry disappearing (or reaching DOWNLOADED) is the signal to check the disk
+            // again and latch the downloaded flag instead of flipping back to not downloaded.
+            LaunchedEffect(it, queuedDownload, queuedStatus) {
+                if (!goingToChapterDownloaded &&
+                    (queuedDownload == null || queuedStatus == Download.State.DOWNLOADED)
+                ) {
+                    it.isGoingToChapterOnDisk?.let { isOnDisk ->
+                        if (isOnDisk()) goingToChapterDownloaded = true
+                    }
                 }
             }
             val nextChapterStatus = if (it.transition is ChapterTransition.Next && it.transition.to != null) {
