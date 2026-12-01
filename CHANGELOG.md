@@ -4,6 +4,15 @@ All notable changes to InkCurl are documented here. For the changes it inherits 
 
 *Versions up to v1.8.4 were released under the name Foldchiyomi.*
 
+## [v1.8.6]
+
+### Added
+- **Edit info can fill from MangaUpdates.** The fill search in Edit info used to ask only your signed-in trackers — and dead-ended if none were signed in. It now also searches **MangaUpdates**, which needs no account, so the search always works. Picking one of its matches can fill the **genres** (the first source that can), and its credits are labelled per person, so the author lands in Author and the artists land in Artist instead of one mixed list. Its status arrives as a sentence and is matched to the nearest app status the same way tracker wording already was; unmatched wording leaves your status alone. The release year is deliberately not imported — the app has nowhere to keep one yet. A fill only changes the form: nothing is saved until you tap Save, and your locked fields are never overwritten by a search. When both kinds of results appear, they sit under their own headings — **From your trackers** and **From MangaUpdates**.
+- **Next Chapter, No Surprises (Smart Downloads, first piece).** The end of a chapter now says in plain words whether the next one is ready — **"Next chapter is downloaded"**, **"Downloading next chapter… 42%"**, **"Next chapter is waiting to download"**, or **"Next chapter is not downloaded"** — instead of leaving you to swipe into a spinner. When it isn't downloaded, a **Download next chapter** button on the page queues it up while you stay put; the words then flip through waiting and the percentage to "downloaded" live. If that chapter's download failed before, the same button is the retry. Works in all three readers — pager, webtoon, and the WebGPU reader, whose drawn end-of-chapter page gained a real tappable button for this. One exception: the WebGPU reader's long-strip (continuous) mode scrolls straight through that page, so it shows the status line only.
+
+### Not in this release
+- The rest of Smart Downloads — finding and fixing broken downloads, and pre-loading the next chapter's first pages — is still being built and is **not** in v1.8.6.
+
 ## [v1.8.5]
 
 ### Added
