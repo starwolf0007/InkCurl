@@ -115,10 +115,17 @@ private fun LibraryRegularToolbar(
                                 MR.strings.action_show_hidden_categories
                             },
                         ),
+                        // The eye shows the current state, matching Edit Categories:
+                        // open eye = hidden books are on screen, closed = concealed
                         icon = if (hiddenCategoriesRevealed) {
-                            MaterialSymbols.Rounded.VisibilityOff
-                        } else {
                             MaterialSymbols.Rounded.Visibility
+                        } else {
+                            MaterialSymbols.Rounded.VisibilityOff
+                        },
+                        iconTint = if (hiddenCategoriesRevealed) {
+                            MaterialTheme.colorScheme.active
+                        } else {
+                            LocalContentColor.current
                         },
                         onClick = onClickToggleHiddenCategories,
                     ).takeIf { hasHiddenCategories },

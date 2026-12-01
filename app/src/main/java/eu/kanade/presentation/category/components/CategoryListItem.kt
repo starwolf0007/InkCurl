@@ -54,6 +54,11 @@ fun ReorderableCollectionItemScope.CategoryListItem(
             Text(
                 text = category.name,
                 modifier = Modifier.weight(1f),
+                color = if (category.isHidden) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    androidx.compose.ui.graphics.Color.Unspecified
+                },
             )
             IconButton(onClick = onToggleHidden) {
                 Icon(

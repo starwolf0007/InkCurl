@@ -290,7 +290,13 @@ class LibraryViewModel(
             homeItems = homeItems,
             magazineItems = magazineItems,
             magazineIds = home.magazineIds,
-            continueReading = home.continueReading,
+            // The rail is built from history, not the library list, so apply the
+            // hidden filter here too: a hidden book must not surface on Library Home
+            continueReading = if (library?.data?.showHiddenCategories == true) {
+                home.continueReading
+            } else {
+                home.continueReading.filter { it.mangaId in favoritesById }
+            },
             continueReadingPages = home.continueReadingPages,
         )
     }
@@ -437,12 +443,18 @@ class LibraryViewModel(
             manga1.libraryManga.manga.title.compareToWithCollator(manga2.libraryManga.manga.title)
         }
 
-        // Books missing the credit sort after those that have it
-        fun compareNullableCredit(a: String?, b: String?): Int = when {
-            a == null && b == null -> 0
-            a == null -> 1
-            b == null -> -1
-            else -> a.compareToWithCollator(b)
+        // Books missing the credit sort after those that have it, in both
+        // directions: the direction is applied inside, so the caller's reversed()
+        // must not run for these types (it would flip the missing ones to the top)
+        fun compareCredits(a: String?, b: String?, ascending: Boolean): Int {
+            val aMissing = a.isNullOrBlank()
+            val bMissing = b.isNullOrBlank()
+            return when {
+                aMissing && bMissing -> 0
+                aMissing -> 1
+                bMissing -> -1
+                else -> a!!.compareToWithCollator(b!!).let { if (ascending) it else -it }
+            }
         }
 
         val defaultTrackerScoreSortValue = -1.0
@@ -490,15 +502,17 @@ class LibraryViewModel(
                     compareValues(manga1.libraryManga.manga.favoriteAt, manga2.libraryManga.manga.favoriteAt)
                 }
                 LibrarySort.Type.Author -> {
-                    compareNullableCredit(
+                    compareCredits(
                         manga1.libraryManga.manga.author,
                         manga2.libraryManga.manga.author,
+                        this.isAscending,
                     )
                 }
                 LibrarySort.Type.Artist -> {
-                    compareNullableCredit(
+                    compareCredits(
                         manga1.libraryManga.manga.artist,
                         manga2.libraryManga.manga.artist,
+                        this.isAscending,
                     )
                 }
                 LibrarySort.Type.TrackerMean -> {
@@ -520,7 +534,17 @@ class LibraryViewModel(
             val manga = value.mapNotNull { favoritesById[it] }
 
             val comparator = key.sort.comparator()
-                .let { if (key.sort.isAscending) it else it.reversed() }
+                .let {
+                    if (
+                        key.sort.isAscending ||
+                        key.sort.type is LibrarySort.Type.Author ||
+                        key.sort.type is LibrarySort.Type.Artist
+                    ) {
+                        it
+                    } else {
+                        it.reversed()
+                    }
+                }
                 .thenComparator(sortAlphabetically)
 
             manga.sortedWith(comparator).map { it.id }
