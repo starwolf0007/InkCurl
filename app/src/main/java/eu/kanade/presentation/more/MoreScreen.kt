@@ -38,7 +38,6 @@ import mihon.icons.materialsymbols.rounded.Info
 import mihon.icons.materialsymbols.rounded.QueryStats
 import mihon.icons.materialsymbols.rounded.Settings
 import mihon.icons.materialsymbols.rounded.Storage
-import mihon.icons.materialsymbols.rounded.VolunteerActivism
 import tachiyomi.core.common.Constants
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.ListGroupHeader
@@ -59,7 +58,6 @@ fun MoreScreen(
     onClickStats: () -> Unit,
     onClickDataAndStorage: () -> Unit,
     onClickSettings: () -> Unit,
-    onClickSupport: () -> Unit,
     onClickAbout: () -> Unit,
     libraryTitlesCount: Int?,
     downloadedChaptersCount: Int?,
@@ -174,12 +172,6 @@ fun MoreScreen(
                         title = stringResource(MR.strings.label_data_storage),
                         icon = MaterialSymbols.Rounded.Storage,
                         onPreferenceClick = onClickDataAndStorage,
-                    )
-                    MoreGroupDivider()
-                    TextPreferenceWidget(
-                        title = stringResource(MR.strings.label_support_us),
-                        icon = MaterialSymbols.Rounded.VolunteerActivism,
-                        onPreferenceClick = onClickSupport,
                     )
                     MoreGroupDivider()
                     TextPreferenceWidget(
