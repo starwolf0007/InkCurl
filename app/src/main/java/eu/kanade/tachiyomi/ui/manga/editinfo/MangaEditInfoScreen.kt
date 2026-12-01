@@ -19,7 +19,10 @@ import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.manga.MangaEditInfoScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdatesFillSource
+import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MURecord
 import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.util.lang.htmlDecode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -89,6 +92,7 @@ class MangaEditInfoScreen(
         @AppCoroutineScope private val appScope: CoroutineScope,
         private val updateMangaUserEdits: UpdateMangaUserEdits,
         private val trackerManager: TrackerManager,
+        private val mangaUpdatesFillSource: MangaUpdatesFillSource,
     ) : ViewModel() {
 
         private val _events = Channel<Event>()
@@ -215,16 +219,19 @@ class MangaEditInfoScreen(
         fun onSearchQueryChange(value: String) = state.update { it.copy(searchQuery = value) }
 
         /**
-         * Asks every signed-in tracker for matches. Trackers carry no genres, so a fill
-         * never touches the genres field; everything else fills the form for him to
-         * review before saving — searching alone changes nothing.
+         * Asks MangaUpdates and every signed-in tracker for matches. MangaUpdates
+         * needs no sign-in, so it is always searched; it is also the one source
+         * that carries genres, so a fill from it can fill the genres field —
+         * tracker results never do (they have none, and an empty fill leaves the
+         * field alone). Everything fills the form for him to review before
+         * saving — searching alone changes nothing.
          */
         fun search() {
             val query = state.value.searchQuery.trim()
             if (query.isEmpty()) return
             state.update { it.copy(searching = true, searchResults = emptyList(), searchDone = false) }
             viewModelScope.launch {
-                val results = trackerManager.loggedInTrackers()
+                val trackerResults = trackerManager.loggedInTrackers()
                     .map { tracker ->
                         async {
                             runCatching { tracker.search(query) }
@@ -244,7 +251,18 @@ class MangaEditInfoScreen(
                     }
                     .awaitAll()
                     .flatten()
-                state.update { it.copy(searching = false, searchResults = results, searchDone = true) }
+                // A MangaUpdates outage must not sink the tracker results, so
+                // its failure reads as "no matches from there", nothing more.
+                val mangaUpdatesResults = runCatching { mangaUpdatesFillSource.search(query) }
+                    .getOrDefault(emptyList())
+                    .map { it.toFillSearchResult() }
+                state.update {
+                    it.copy(
+                        searching = false,
+                        searchResults = trackerResults + mangaUpdatesResults,
+                        searchDone = true,
+                    )
+                }
             }
         }
 
@@ -256,6 +274,7 @@ class MangaEditInfoScreen(
                     author = result.authors.joinToString(", ").ifEmpty { it.author },
                     artist = result.artists.joinToString(", ").ifEmpty { it.artist },
                     description = result.summary.ifEmpty { it.description },
+                    genres = result.genres.joinToString(", ").ifEmpty { it.genres },
                     status = publishingStatusToMangaStatus(result.publishingStatus) ?: it.status,
                 )
             }
@@ -275,6 +294,8 @@ class MangaEditInfoScreen(
         val summary: String,
         val publishingStatus: String,
         val coverUrl: String,
+        /** Only MangaUpdates supplies these; empty means "leave the field alone". */
+        val genres: List<String> = emptyList(),
     )
 
     @Immutable
@@ -324,8 +345,29 @@ private fun Manga.withEdits(edits: MangaUserEdits): Manga = copy(
 private fun String.toGenreList(): List<String> =
     split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
+/**
+ * A MangaUpdates record in the dialog's fill shape. Its credits arrive typed
+ * per person, so Author-typed names go to the author field and Artist-typed
+ * names to the artist field — the two lists are never merged. The status is
+ * free text ("2 Volumes (Complete) / …") and rides along verbatim; the form
+ * fill maps it through the same text matcher the tracker fills use. The
+ * record's release year is deliberately not carried — the app has nowhere to
+ * store a year, so it is ignored here (Bryan's ruling, Nov 30, 2026).
+ */
+internal fun MURecord.toFillSearchResult(): MangaEditInfoScreen.SearchResult =
+    MangaEditInfoScreen.SearchResult(
+        trackerName = "MangaUpdates",
+        title = title?.htmlDecode().orEmpty(),
+        authors = authors.filter { it.type == "Author" }.map { it.name },
+        artists = authors.filter { it.type == "Artist" }.map { it.name },
+        summary = description?.htmlDecode().orEmpty(),
+        publishingStatus = status.orEmpty(),
+        coverUrl = image?.url?.original.orEmpty(),
+        genres = genres.map { it.genre },
+    )
+
 /** Trackers describe status in their own words; map the common ones, else leave his. */
-private fun publishingStatusToMangaStatus(publishingStatus: String): Long? {
+internal fun publishingStatusToMangaStatus(publishingStatus: String): Long? {
     val text = publishingStatus.lowercase()
     return when {
         "hiatus" in text -> SManga.ON_HIATUS.toLong()
