@@ -120,4 +120,115 @@ class ImageDecoderSampleCopyTest {
             assertEquals(half, floatToHalf(halfToFloat(half)), "round trip of 0x${half.toString(16)}")
         }
     }
+
+    @Test
+    fun sampledDestinationFloorsEachAxis() {
+        assertEquals(1500 to 2250, sampledDestination(3000, 4500, 2))
+        assertEquals(2 to 1, sampledDestination(5, 3, 2))
+        // The tightest valid geometry: sampleSize exactly equals a source dimension.
+        assertEquals(1 to 2, sampledDestination(32, 64, 32))
+    }
+
+    @Test
+    fun sampledDestinationRejectsSampleSizeBeyondASourceDimension() {
+        // Coil's FIT rate takes the larger axis rate, so an extreme-aspect source
+        // can demand a sampleSize past its short side (16x8192 into 16x256 asks for
+        // 32). The block copy cannot honour the floored-to-zero axis; decode() must
+        // fall back instead. Regression test for the round-1 review's crash.
+        assertEquals(null, sampledDestination(16, 8192, 32))
+        assertEquals(null, sampledDestination(8192, 16, 32))
+    }
+
+    @Test
+    fun argbHandlesSampleSizeEqualToWidth() {
+        // 32x64 at sample size 32 -> 1x2, every block spanning the full width.
+        val src = ByteBuffer.allocate(32 * 64 * 4)
+        for (y in 0 until 64) {
+            for (x in 0 until 32) {
+                src.put(if (y < 32) 64.toByte() else 128.toByte())
+                src.put(0)
+                src.put(0)
+                src.put(255.toByte())
+            }
+        }
+        src.rewind()
+
+        val out = sampleCopyArgb(src, 32, 64, 32, 1, 2)
+
+        val bytes = ByteArray(8).also { out.get(it) }
+        assertEquals(64, bytes[0].toInt() and 0xFF)
+        assertEquals(128, bytes[4].toInt() and 0xFF)
+    }
+
+    @Test
+    fun argbAveragesSampleSizeFourBlocks() {
+        // 8x8 at sample size 4 -> 2x2; R = 10 * x, so each block averages its four columns.
+        val src = ByteBuffer.allocate(8 * 8 * 4)
+        for (y in 0 until 8) {
+            for (x in 0 until 8) {
+                src.put((x * 10).toByte())
+                src.put(0)
+                src.put(0)
+                src.put(255.toByte())
+            }
+        }
+        src.rewind()
+
+        val out = sampleCopyArgb(src, 8, 8, 4, 2, 2)
+
+        val bytes = ByteArray(16).also { out.get(it) }
+        assertEquals(15, bytes[0].toInt() and 0xFF) // columns 0-3: (0+10+20+30)/4
+        assertEquals(55, bytes[4].toInt() and 0xFF) // columns 4-7: (40+50+60+70)/4
+    }
+
+    @Test
+    fun f16DropsTheFloorDivisionRemainder() {
+        // 5x3 at sample size 2 covers a 4x2 region; column 4 and row 2 carry R = 1
+        // and must not leak into the 2x1 output.
+        fun putHalf(buf: ByteBuffer, half: Int) {
+            buf.put(half.toByte())
+            buf.put((half shr 8).toByte())
+        }
+        val src = ByteBuffer.allocate(5 * 3 * 8)
+        for (y in 0 until 3) {
+            for (x in 0 until 5) {
+                putHalf(src, if (x == 4 || y == 2) 0x3C00 else 0)
+                putHalf(src, 0)
+                putHalf(src, 0)
+                putHalf(src, 0x3C00)
+            }
+        }
+        src.rewind()
+
+        val out = sampleCopyF16(src, 5, 3, 2, 2, 1)
+
+        fun halfAt(i: Int): Int {
+            return (out.get(i).toInt() and 0xFF) or ((out.get(i + 1).toInt() and 0xFF) shl 8)
+        }
+        assertEquals(0, halfAt(0))
+        assertEquals(0, halfAt(8))
+        assertEquals(0x3C00, halfAt(6)) // alpha still averages to 1
+    }
+
+    @Test
+    fun everyHalfRoundTrips() {
+        // The full 16-bit sweep: this hand-rolled conversion pair earns its keep
+        // only if it is exact everywhere, not just at spot values. NaN payloads
+        // canonicalise through Float, so NaNs are checked as NaNs, not identity.
+        for (half in 0..0xFFFF) {
+            val back = floatToHalf(halfToFloat(half))
+            val isNan = (half and 0x7C00) == 0x7C00 && (half and 0x03FF) != 0
+            if (isNan) {
+                assertTrue(
+                    (back and 0x7C00) == 0x7C00 && (back and 0x03FF) != 0,
+                    "NaN half 0x${half.toString(16)} came back as 0x${back.toString(16)}",
+                )
+            } else {
+                assertEquals(half, back, "round trip of 0x${half.toString(16)}")
+            }
+        }
+        // The rounding carry out of the mantissa lands in the exponent: the first
+        // float above the largest finite half becomes Inf, not a wrapped value.
+        assertEquals(0x7C00, floatToHalf(65520f))
+    }
 }

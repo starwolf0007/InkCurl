@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.coil
 
 import android.graphics.Bitmap
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import ca.mpreg.imagedecoder.ImageDecoder
 import coil3.Canvas
 import coil3.Image
@@ -80,37 +81,68 @@ class ImageDecoder(private val resources: ImageSource, private val options: Opti
 
         // HDR frames are half-float RGBA.
         val config = if (res.isHdr) Bitmap.Config.RGBA_F16 else Bitmap.Config.ARGB_8888
-        val bitmap = if (sampleSize > 1) {
-            // Downsampled: copy the native buffer straight into a destination-size
-            // bitmap, box-averaging each sampleSize x sampleSize block (see the
-            // sampleCopy helpers). The old path first copied the frame into a
-            // full-resolution bitmap and scaled that one, so a large AVIF/JXL cover
-            // held the native frame, a full-res bitmap and the scaled bitmap alive
-            // at once - the spike this avoids. sampleSize is a power-of-two factor;
-            // the target dimensions are src / sampleSize, matching BitmapFactory
-            // inSampleSize behaviour.
-            val scaledWidth = (srcWidth / sampleSize).coerceAtLeast(1)
-            val scaledHeight = (srcHeight / sampleSize).coerceAtLeast(1)
-            val sampled = createBitmap(scaledWidth, scaledHeight, config)
-            res.image.rewind()
-            sampled.copyPixelsFromBuffer(
-                if (res.isHdr) {
-                    sampleCopyF16(res.image, srcWidth, srcHeight, sampleSize, scaledWidth, scaledHeight)
-                } else {
-                    sampleCopyArgb(res.image, srcWidth, srcHeight, sampleSize, scaledWidth, scaledHeight)
-                },
-            )
+        // The sampled copy's destination, or null when there is none: sampleSize 1,
+        // or a sampleSize that exceeds a source dimension (see sampledDestination).
+        val sampledSize = if (sampleSize > 1) sampledDestination(srcWidth, srcHeight, sampleSize) else null
+        val bitmap = try {
+            if (sampledSize != null) {
+                // Downsampled: copy the native buffer straight into a destination-size
+                // bitmap, box-averaging each sampleSize x sampleSize block (see the
+                // sampleCopy helpers). The old path first copied the frame into a
+                // full-resolution bitmap and scaled that one, so a large AVIF/JXL cover
+                // held the native frame, a full-res bitmap and the scaled bitmap alive
+                // at once - the spike this avoids. sampleSize is a power-of-two factor;
+                // the target dimensions are src / sampleSize, matching BitmapFactory
+                // inSampleSize behaviour.
+                val (scaledWidth, scaledHeight) = sampledSize
+                val sampled = createBitmap(scaledWidth, scaledHeight, config)
+                try {
+                    res.image.rewind()
+                    sampled.copyPixelsFromBuffer(
+                        if (res.isHdr) {
+                            sampleCopyF16(res.image, srcWidth, srcHeight, sampleSize, scaledWidth, scaledHeight)
+                        } else {
+                            sampleCopyArgb(res.image, srcWidth, srcHeight, sampleSize, scaledWidth, scaledHeight)
+                        },
+                    )
+                } catch (e: Throwable) {
+                    sampled.recycle()
+                    throw e
+                }
+                sampled
+            } else {
+                // Copy RGBA pixels from the native buffer into the bitmap. We must do
+                // this while `res` (and its native memory) is still alive. At a sample
+                // size of 1 the bitmap is the output, so there is no intermediate. A
+                // sampleSize that exceeds a source dimension - an extreme-aspect
+                // source into a mismatched target, where Coil's FIT rate comes from
+                // the long axis - keeps the original behaviour instead: copy full,
+                // then scale to the coerced size, which handles the 1px dimension
+                // the block copy cannot.
+                val fullBitmap = createBitmap(srcWidth, srcHeight, config)
+                try {
+                    res.image.rewind()
+                    fullBitmap.copyPixelsFromBuffer(res.image)
+                    if (sampleSize > 1) {
+                        val scaled = fullBitmap.scale(
+                            (srcWidth / sampleSize).coerceAtLeast(1),
+                            (srcHeight / sampleSize).coerceAtLeast(1),
+                        )
+                        fullBitmap.recycle()
+                        scaled
+                    } else {
+                        fullBitmap
+                    }
+                } catch (e: Throwable) {
+                    fullBitmap.recycle()
+                    throw e
+                }
+            }
+        } finally {
+            // Exactly once on every way out: the frame owns native memory, and a
+            // throw between createBitmap and here - OOM under memory pressure, a
+            // short buffer - must not leak it.
             res.frame.close()
-            sampled
-        } else {
-            // Copy RGBA pixels from the native buffer into the bitmap. We must do
-            // this while `res` (and its native memory) is still alive. At a sample
-            // size of 1 the bitmap is the output, so there is no intermediate.
-            val fullBitmap = createBitmap(srcWidth, srcHeight, config)
-            res.image.rewind()
-            fullBitmap.copyPixelsFromBuffer(res.image)
-            res.frame.close()
-            fullBitmap
         }
 
         return DecodeResult(
@@ -150,12 +182,27 @@ class ImageDecoder(private val resources: ImageSource, private val options: Opti
 }
 
 /**
+ * The destination size of a sampled decode of [srcWidth] x [srcHeight] at
+ * [sampleSize]: src / sampleSize per axis, floored. Null when sampleSize exceeds a
+ * source dimension and a quotient floors to 0 - Coil's FIT rate takes the larger
+ * axis rate, so an extreme-aspect source can demand exactly that - because the
+ * block copy's precondition (whole sampleSize blocks inside the source) cannot
+ * hold there. The caller falls back to a full copy + scale for that case.
+ */
+internal fun sampledDestination(srcWidth: Int, srcHeight: Int, sampleSize: Int): Pair<Int, Int>? {
+    val dstWidth = srcWidth / sampleSize
+    val dstHeight = srcHeight / sampleSize
+    return if (dstWidth >= 1 && dstHeight >= 1) dstWidth to dstHeight else null
+}
+
+/**
  * Box-averaging sampled copy of an 8-bit RGBA frame: output pixel (x, y) is the mean
  * of the [sampleSize] x [sampleSize] source block whose corner is (x * sampleSize,
  * y * sampleSize). Only the covered source region is read - the floor-division
  * remainder columns and rows a full-bitmap scale would fold in are dropped, an
- * invisible difference at cover sizes. The result is a fresh buffer in the source's
- * byte order, rewound and ready for [Bitmap.copyPixelsFromBuffer].
+ * invisible difference at cover sizes. The result is a fresh buffer holding the
+ * averaged bytes in the same per-pixel sequence as the source (the helpers never
+ * reorder bytes within a pixel), rewound and ready for [Bitmap.copyPixelsFromBuffer].
  */
 internal fun sampleCopyArgb(
     src: ByteBuffer,
