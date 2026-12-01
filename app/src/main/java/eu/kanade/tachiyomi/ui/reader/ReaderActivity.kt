@@ -58,6 +58,7 @@ import eu.kanade.presentation.reader.appbars.ReaderAppBars
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.data.database.models.toDomainChapter
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.databinding.ReaderActivityBinding
@@ -748,6 +749,14 @@ class ReaderActivity : BaseActivity() {
      */
     fun requestPreloadChapter(chapter: ReaderChapter) {
         lifecycleScope.launch(Dispatchers.IO) { viewModel.preload(chapter) }
+    }
+
+    /**
+     * Called from a transition page when the user taps the stay-and-download button for the
+     * next [chapter]. The download is enqueued; the reader does not move.
+     */
+    fun downloadChapter(chapter: ReaderChapter) {
+        chapter.chapter.toDomainChapter()?.let { viewModel.downloadChapter(it) }
     }
 
     /**

@@ -69,6 +69,7 @@ class WebtoonTransitionHolder(
             viewer.downloadManager,
             viewer.activity.viewModel.manga,
             viewer.activity.viewModel.source,
+            viewer.activity::downloadChapter,
         )
 
         transition.to?.let { observeStatus(it, transition) }

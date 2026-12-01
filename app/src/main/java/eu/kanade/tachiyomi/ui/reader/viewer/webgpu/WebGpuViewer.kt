@@ -42,6 +42,8 @@ import ca.mpreg.webgpuviewer.viewer.ImagePage
 import ca.mpreg.webgpuviewer.viewer.ImageViewerContinuousState
 import com.google.android.material.color.MaterialColors
 import eu.kanade.domain.manga.model.trimOverride
+import eu.kanade.presentation.reader.NextChapterDownloadStatus
+import eu.kanade.presentation.reader.nextChapterDownloadStatus
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
@@ -69,6 +71,8 @@ import kotlinx.coroutines.launch
 import logcat.LogPriority
 import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.logcat
+import eu.kanade.tachiyomi.data.database.models.Chapter
+import tachiyomi.source.local.isLocal
 import java.io.FilterInputStream
 import java.lang.ref.WeakReference
 import java.util.IdentityHashMap
@@ -103,6 +107,8 @@ open class WebGpuViewer(
     open val isContinuous: Boolean = false
 
     val readerPreferences by lazy { activity.appGraph.readerPreferences }
+
+    private val downloadManager by lazy { activity.appGraph.downloadManager }
 
     /** Resolved once: render() asks per frame, and createReaderThemeContext builds a Resources. */
     @Volatile
@@ -809,7 +815,10 @@ open class WebGpuViewer(
 
             val lines: MutableList<String> = mutableListOf()
             prevChapter?.chapter?.let { chapter -> lines.add("Previous: " + chapter.name) }
-            nextChapter?.chapter?.let { chapter -> lines.add("Next: " + chapter.name) }
+            nextChapter?.chapter?.let { chapter ->
+                lines.add("Next: " + chapter.name)
+                lines.add(nextChapterDownloadStatusLine(chapter))
+            }
 
             val text = lines.joinToString("\n")
 
@@ -831,6 +840,36 @@ open class WebGpuViewer(
                 align = TextAlign.Center,
                 maxWidth = dst.width - 2f * padding,
             )
+        }
+        /**
+         * One plain status line for the next chapter, from sync sources only (the queue
+         * snapshot and the download cache) so render() never blocks. This page is not
+         * interactive, so there is no download button here.
+         */
+        private fun nextChapterDownloadStatusLine(chapter: Chapter): String {
+            val manga = activity.viewModel.state.value.manga
+            val queued = downloadManager.queueState.value.find { it.chapter.id == chapter.id }
+            val status = nextChapterDownloadStatus(
+                isDownloaded = manga != null &&
+                    (
+                        manga.isLocal() ||
+                            downloadManager.isChapterDownloaded(
+                                chapterName = chapter.name,
+                                chapterScanlator = chapter.scanlator,
+                                chapterUrl = chapter.url,
+                                mangaTitle = manga.remoteTitle,
+                                sourceId = manga.source,
+                            )
+                        ),
+                queuedState = queued?.status,
+                progress = (queued?.progress ?: 0) / 100f,
+            )
+            return when (status) {
+                NextChapterDownloadStatus.Downloaded -> "Downloaded"
+                is NextChapterDownloadStatus.Downloading -> "Downloading… ${status.progressPercent}%"
+                NextChapterDownloadStatus.Queued -> "In queue"
+                NextChapterDownloadStatus.NotDownloaded -> "Not downloaded"
+            }
         }
     }
 

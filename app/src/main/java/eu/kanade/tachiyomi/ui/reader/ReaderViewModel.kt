@@ -499,6 +499,17 @@ class ReaderViewModel(
      * Called when the viewers decide it's a good time to preload a [chapter] and improve the UX so
      * that the user doesn't have to wait too long to continue reading.
      */
+    /**
+     * Enqueues a single [chapter] for download, e.g. from the end-of-chapter transition's
+     * stay-and-download button. The reader stays where it is; the download runs in the queue.
+     */
+    fun downloadChapter(chapter: Chapter) {
+        val manga = manga ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadManager.downloadChapters(manga, listOf(chapter))
+        }
+    }
+
     suspend fun preload(chapter: ReaderChapter) {
         if (chapter.state is ReaderChapter.State.Loaded || chapter.state == ReaderChapter.State.Loading) {
             return

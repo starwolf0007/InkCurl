@@ -7,16 +7,21 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.AbstractComposeView
 import eu.kanade.presentation.reader.ChapterTransition
+import eu.kanade.presentation.reader.nextChapterDownloadStatus
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.reader.model.ChapterTransition
+import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
+import kotlinx.coroutines.flow.StateFlow
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.source.local.isLocal
 
@@ -29,7 +34,13 @@ class ReaderTransitionView @JvmOverloads constructor(context: Context, attrs: At
         layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
     }
 
-    fun bind(transition: ChapterTransition, downloadManager: DownloadManager, manga: Manga?, source: Source?) {
+    fun bind(
+        transition: ChapterTransition,
+        downloadManager: DownloadManager,
+        manga: Manga?,
+        source: Source?,
+        onDownloadNextChapter: ((ReaderChapter) -> Unit)? = null,
+    ) {
         data = if (manga != null && source != null) {
             val goingToChapter = transition.to?.chapter.takeUnless { manga.isLocal() }
             Data(
@@ -56,6 +67,9 @@ class ReaderTransitionView @JvmOverloads constructor(context: Context, attrs: At
                         )
                     }
                 },
+                queueState = downloadManager.queueState,
+                goingToChapterId = transition.to?.chapter?.id,
+                onDownloadNextChapter = onDownloadNextChapter,
             )
         } else {
             null
@@ -68,6 +82,27 @@ class ReaderTransitionView @JvmOverloads constructor(context: Context, attrs: At
             val goingToChapterDownloaded by produceState(it.goingToChapterDownloaded, it) {
                 it.isGoingToChapterOnDisk?.let { isOnDisk -> value = isOnDisk() }
             }
+            val queue by it.queueState.collectAsState()
+            val queuedDownload = queue.find { download -> download.chapter.id == it.goingToChapterId }
+            val queuedStatus by produceState(queuedDownload?.status, queuedDownload) {
+                queuedDownload?.let { download ->
+                    download.statusFlow.collect { status -> value = status }
+                }
+            }
+            val queuedProgress by produceState(queuedDownload?.progress ?: 0, queuedDownload) {
+                queuedDownload?.let { download ->
+                    download.progressFlow.collect { progress -> value = progress }
+                }
+            }
+            val nextChapterStatus = if (it.transition is ChapterTransition.Next && it.transition.to != null) {
+                nextChapterDownloadStatus(
+                    isDownloaded = goingToChapterDownloaded,
+                    queuedState = queuedStatus,
+                    progress = queuedProgress / 100f,
+                )
+            } else {
+                null
+            }
             TachiyomiTheme {
                 CompositionLocalProvider(
                     LocalTextStyle provides MaterialTheme.typography.bodySmall,
@@ -77,6 +112,13 @@ class ReaderTransitionView @JvmOverloads constructor(context: Context, attrs: At
                         transition = it.transition,
                         currChapterDownloaded = it.currChapterDownloaded,
                         goingToChapterDownloaded = goingToChapterDownloaded,
+                        nextChapterStatus = nextChapterStatus,
+                        onDownloadNextChapter = {
+                            val toChapter = it.transition.to
+                            if (toChapter != null) {
+                                it.onDownloadNextChapter?.invoke(toChapter)
+                            }
+                        },
                     )
                 }
             }
@@ -88,5 +130,8 @@ class ReaderTransitionView @JvmOverloads constructor(context: Context, attrs: At
         val currChapterDownloaded: Boolean,
         val goingToChapterDownloaded: Boolean,
         val isGoingToChapterOnDisk: (suspend () -> Boolean)?,
+        val queueState: StateFlow<List<Download>>,
+        val goingToChapterId: Long?,
+        val onDownloadNextChapter: ((ReaderChapter) -> Unit)?,
     )
 }
