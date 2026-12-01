@@ -169,7 +169,9 @@
     <string name="edit_info_will_lock">Will lock when you save — the source can't change it after that.</string>
     <string name="edit_info_clear_hint">Clearing a field hands it back to the source.</string>
     <string name="edit_info_suggestion_immediate">This one applies straight away.</string>
-    <string name="edit_info_search_hint">Picking a match fills in the form — nothing is saved until you tap Save.</string>
+    <string name="edit_info_search_hint">Picking a match fills in the form — nothing is saved until you tap Save. A MangaUpdates match can fill in genres too.</string>
+    <string name="edit_info_search_from_trackers">From your trackers</string>
+    <string name="edit_info_search_from_mangaupdates">From MangaUpdates</string>
     <string name="category_hidden_explainer">Hiding a category takes its books out of the library. A book stays visible if any of its categories is visible, and hidden books still appear in History and Updates.</string>
     <string name="edit_info_genres_hint">Separate with commas</string>
     <string name="edit_info_discard_title">Discard changes?</string>

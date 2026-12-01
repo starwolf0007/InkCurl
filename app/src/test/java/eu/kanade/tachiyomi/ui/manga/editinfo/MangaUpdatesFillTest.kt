@@ -67,6 +67,11 @@ class MangaUpdatesFillTest {
         result.title shouldBe "My Nights Shine Brighter Than Your Days"
         result.summary shouldBe "A political thriller manhwa."
         result.coverUrl shouldBe "https://cdn.example.invalid/cover.jpg"
+        // Display-only pick helpers: the type helps tell records apart in the
+        // list, and the marker lets the dialog group fill results apart from
+        // tracker results. Neither is ever filled into the form.
+        result.type shouldBe "Manhwa"
+        result.fromMangaUpdatesFill shouldBe true
     }
 
     @Test
