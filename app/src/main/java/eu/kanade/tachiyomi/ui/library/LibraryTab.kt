@@ -113,8 +113,14 @@ data object LibraryTab : Tab {
         // counted chips + Settings gear), so the stock toolbar must not stack
         // above it. It comes back for selection mode (its actions live there),
         // search, filters, and the classic library view — all untouched.
+        // Search counts as "open" the moment its query is non-null — the classic
+        // toolbar opens it with an empty string, which isNullOrEmpty() would miss,
+        // leaving the search field hidden behind this surface. An active filter
+        // also brings the stock toolbar back: the home surface has no filter UI,
+        // so filtered results must never be stranded here with no way to clear them.
         val homeSurfaceActive = state.homeEnabled &&
-            state.searchQuery.isNullOrEmpty() &&
+            state.searchQuery == null &&
+            !state.hasActiveFilters &&
             state.selection.isEmpty() &&
             !state.isLoading &&
             !(!state.hasActiveFilters && state.isLibraryEmpty)
@@ -209,6 +215,14 @@ data object LibraryTab : Tab {
                         totalTitles = state.homeTotalTitles,
                         onChipChange = viewModel::setHomeChip,
                         onClickSettings = { navigator.push(SettingsScreen()) },
+                        // Same search-open path as the classic toolbar's search
+                        // action: LibraryToolbar/SearchToolbar opens search by
+                        // setting the query to "" via onSearchQueryChange =
+                        // viewModel::search. That flips homeSurfaceActive off
+                        // above, so the stock toolbar (with the live search
+                        // field) returns and typing filters through the
+                        // existing LibraryContent path.
+                        onClickSearch = { viewModel.search("") },
                         selection = state.selection,
                         contentPadding = contentPadding,
                         columns = homeColumns,
