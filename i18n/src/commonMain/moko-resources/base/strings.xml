@@ -1160,6 +1160,7 @@
     <string name="label_browse">Browse</string>
     <string name="label_jump_back_in">Jump back in</string>
     <string name="get_new_stories_discovery_hint">Search across your sources above, or jump back into something you sampled recently.</string>
+    <string name="home_opened">Opened</string>
     <string name="home_you_left_off">You left off · Ch. %1$s</string>
     <string name="home_you_left_off_page">You left off · Ch. %1$s · p. %2$d</string>
     <string name="home_unread_pill">%1$d unread</string>

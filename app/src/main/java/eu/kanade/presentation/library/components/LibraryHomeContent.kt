@@ -391,22 +391,37 @@ private fun ContinueReadingCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
         )
-        val chapterText = formatChapterNumber(entry.chapterNumber)
-        Text(
-            text = if (lastPageRead > 0L) {
-                stringResource(
-                    MR.strings.home_you_left_off_page,
-                    chapterText,
-                    (lastPageRead + 1).toInt(),
-                )
-            } else {
-                stringResource(MR.strings.home_you_left_off, chapterText)
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        // Mirror HistoryItem's guard: -1 is the "no recognised number" marker for
+        // special/unparsed chapters and must never print as "Ch. -1". History falls
+        // back to "Opened · time"; here the time already rides on its own line, so
+        // the fallback line is just "Opened" and the time line stays as-is.
+        // The meta line wraps to two lines instead of ellipsising the page number away.
+        if (hasRecognisedChapterNumber(entry.chapterNumber)) {
+            val chapterText = formatChapterNumber(entry.chapterNumber)
+            Text(
+                text = if (lastPageRead > 0L) {
+                    stringResource(
+                        MR.strings.home_you_left_off_page,
+                        chapterText,
+                        (lastPageRead + 1).toInt(),
+                    )
+                } else {
+                    stringResource(MR.strings.home_you_left_off, chapterText)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Text(
+                text = stringResource(MR.strings.home_opened),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         entry.readAt?.let { readAt ->
             Text(
                 text = relativeTimeSpanString(readAt.time),
