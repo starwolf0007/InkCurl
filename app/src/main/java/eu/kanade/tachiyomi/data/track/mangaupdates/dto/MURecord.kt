@@ -21,6 +21,9 @@ data class MURecord(
     val ratingVotes: Int? = null,
     @SerialName("latest_chapter")
     val latestChapter: Int? = null,
+    val genres: List<MUGenre> = emptyList(),
+    val status: String? = null,
+    val associated: List<MUAssociated> = emptyList(),
     val authors: List<MUAuthor> = emptyList(),
 ) {
     fun toTrackSearch(id: Long): TrackSearch {
