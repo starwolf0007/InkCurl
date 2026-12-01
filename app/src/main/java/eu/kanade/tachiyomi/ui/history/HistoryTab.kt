@@ -17,6 +17,7 @@ import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.TabOptions
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
+import eu.kanade.presentation.components.KeepSheet
 import eu.kanade.presentation.history.HistoryScreen
 import eu.kanade.presentation.history.components.HistoryDeleteAllDialog
 import eu.kanade.presentation.history.components.HistoryDeleteDialog
@@ -72,7 +73,7 @@ data object HistoryTab : Tab {
             onClickCover = { navigator.push(MangaScreen(it)) },
             onClickResume = viewModel::getNextChapterForManga,
             onDialogChange = viewModel::setDialog,
-            onClickFavorite = viewModel::addFavorite,
+            onClickKeep = viewModel::keep,
         )
 
         val onDismissRequest = { viewModel.setDialog(null) }
@@ -121,6 +122,15 @@ data object HistoryTab : Tab {
                     // Initiated from the context of [dialog.target] so we show [dialog.current].
                     onClickTitle = { navigator.push(MangaScreen(dialog.current.id)) },
                     onDismissRequest = onDismissRequest,
+                )
+            }
+            is HistoryViewModel.Dialog.Keep -> {
+                KeepSheet(
+                    title = dialog.title,
+                    onDismissRequest = onDismissRequest,
+                    onConfirm = { behavior, remember ->
+                        viewModel.confirmKeep(dialog.mangaId, behavior, remember)
+                    },
                 )
             }
             null -> {}

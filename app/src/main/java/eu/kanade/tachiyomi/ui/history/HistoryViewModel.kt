@@ -10,6 +10,7 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.util.insertSeparators
+import eu.kanade.domain.keep.KeepDownloads
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.presentation.history.HistoryUiModel
@@ -25,13 +26,16 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.plus
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
 import tachiyomi.core.common.preference.CheckboxState
@@ -46,6 +50,8 @@ import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.history.interactor.GetNextChapters
 import tachiyomi.domain.history.interactor.RemoveHistory
 import tachiyomi.domain.history.model.HistoryWithRelations
+import tachiyomi.domain.library.service.KeepBehavior
+import tachiyomi.domain.library.service.KeepPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetDuplicateLibraryManga
 import tachiyomi.domain.manga.interactor.GetManga
@@ -70,6 +76,8 @@ class HistoryViewModel(
     private val setMangaCategories: SetMangaCategories,
     private val updateManga: UpdateManga,
     private val sourceManager: SourceManager,
+    private val keepPreferences: KeepPreferences,
+    private val keepDownloads: KeepDownloads,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -195,6 +203,51 @@ class HistoryViewModel(
             .map { it.id }
     }
 
+    // Keep model - start
+
+    /**
+     * The labelled Keep action on a History row (replaces the unlabelled heart).
+     * Applies the remembered behaviour directly, or asks once via the Keep sheet.
+     * Sampling — reading without keeping — never prompts.
+     */
+    fun keep(mangaId: Long) {
+        val behavior = keepPreferences.behaviorFor(mangaId)
+        if (behavior != null) {
+            performKeep(mangaId, behavior)
+        } else {
+            viewModelScope.launch {
+                val manga = getManga.await(mangaId) ?: return@launch
+                dialog.update { Dialog.Keep(mangaId = mangaId, title = manga.title) }
+            }
+        }
+    }
+
+    fun confirmKeep(mangaId: Long, behavior: KeepBehavior, rememberDefault: Boolean) {
+        keepDownloads.recordChoice(mangaId, behavior, rememberDefault)
+        dialog.update { null }
+        performKeep(mangaId, behavior)
+    }
+
+    private fun performKeep(mangaId: Long, behavior: KeepBehavior) {
+        // The existing add-to-library flow (duplicate check, category choice) runs
+        // untouched; the one-time download is applied once the title actually lands
+        // in the library, whenever that flow completes.
+        addFavorite(mangaId)
+        viewModelScope.launch {
+            val favorited = withTimeoutOrNull(30.seconds) {
+                getManga.subscribe(mangaId)
+                    .map { it.favorite }
+                    .first { it }
+                true
+            } ?: false
+            if (favorited) {
+                keepDownloads.downloadForBehavior(mangaId, behavior)
+            }
+        }
+    }
+
+    // Keep model - end
+
     fun addFavorite(mangaId: Long) {
         viewModelScope.launch {
             val manga = getManga.await(mangaId) ?: return@launch
@@ -273,6 +326,7 @@ class HistoryViewModel(
             val initialSelection: List<CheckboxState<Category>>,
         ) : Dialog
         data class Migrate(val target: Manga, val current: Manga) : Dialog
+        data class Keep(val mangaId: Long, val title: String) : Dialog
     }
 
     sealed interface Event {
