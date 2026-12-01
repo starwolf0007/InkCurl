@@ -131,9 +131,10 @@ fun LibraryHomeContent(
 ) {
     var optionsItem by remember { mutableStateOf<LibraryItem?>(null) }
 
-    // Measured height of the floating header pill, fed back as the grid's top
-    // content padding. The pill's height is dynamic (title row + wrapping chip
-    // FlowRow), so a fixed reservation overlaps content on narrow widths.
+    // Measured FULL height of the floating header pill (content + inner
+    // padding), fed back as part of the grid's top content padding. The pill's
+    // height is dynamic (title row + wrapping chip FlowRow), so a fixed
+    // reservation overlaps content on narrow widths.
     val density = LocalDensity.current
     var headerHeight by remember { mutableStateOf(GlassHeaderHeightFallback) }
 
@@ -171,7 +172,13 @@ fun LibraryHomeContent(
                 contentPadding = PaddingValues(
                     start = 8.dp,
                     end = 8.dp,
-                    top = contentPadding.calculateTopPadding() + headerHeight + 16.dp,
+                    // The pill floats 8.dp below the scaffold top inset and the
+                    // first section starts 16.dp below the pill's bottom edge.
+                    // headerHeight is the pill's FULL measured height (see the
+                    // onSizeChanged placement on the header), so the first
+                    // section header fully clears the pill at rest while content
+                    // still scrolls beneath it.
+                    top = contentPadding.calculateTopPadding() + 8.dp + headerHeight + 16.dp,
                     bottom = contentPadding.calculateBottomPadding() + 16.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
@@ -307,13 +314,17 @@ fun LibraryHomeContent(
                     top = contentPadding.calculateTopPadding() + 8.dp,
                 )
                 .glassChrome(RoundedCornerShape(28.dp))
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                // Measured BEFORE the inner padding modifier so the reported
+                // height is the whole pill (content + its 10.dp vertical
+                // padding), not just the content inside the padding — the
+                // grid's top reservation depends on the full height.
                 .onSizeChanged { size ->
                     if (size.height > 0) {
                         val measured = with(density) { size.height.toDp() }
                         if (measured != headerHeight) headerHeight = measured
                     }
-                },
+                }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
