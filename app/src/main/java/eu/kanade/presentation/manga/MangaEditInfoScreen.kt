@@ -1,7 +1,9 @@
 package eu.kanade.presentation.manga
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -11,13 +13,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenu
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -68,6 +65,30 @@ fun MangaEditInfoScreen(
     onFillFromResult: (MangaEditInfoScreen.SearchResult) -> Unit,
 ) {
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+
+    // Dirtiness is measured against the form exactly as the screen opened
+    // (the State.from(manga) values on first composition), never against an
+    // empty/default state, so opening the screen and leaving straight away
+    // stays silent. Save pops the screen via Event.Saved -> navigator.pop(),
+    // which does not go through either back path below, so a successful save
+    // never prompts.
+    val initialForm = remember { state.editFormSnapshot() }
+    val isDirty = state.editFormSnapshot() != initialForm
+    val requestNavigateUp: () -> Unit = {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            navigateUp()
+        }
+    }
+
+    // System / predictive back. Registered after the navigator's own
+    // BackHandler, so while the form is dirty this one wins and the pop
+    // is held until he confirms.
+    BackHandler(enabled = isDirty) {
+        showDiscardConfirm = true
+    }
 
     Scaffold(
         topBar = { topBarScrollBehavior ->
@@ -81,7 +102,7 @@ fun MangaEditInfoScreen(
                         ),
                     )
                 },
-                navigateUp = navigateUp,
+                navigateUp = requestNavigateUp,
                 actions = {
                     TextButton(onClick = onSave) {
                         Text(text = stringResource(MR.strings.action_save))
@@ -235,6 +256,29 @@ fun MangaEditInfoScreen(
         )
     }
 
+    if (showDiscardConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirm = false },
+            title = { Text(text = stringResource(MR.strings.edit_info_discard_title)) },
+            text = { Text(text = stringResource(MR.strings.edit_info_discard_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirm = false
+                        navigateUp()
+                    },
+                ) {
+                    Text(text = stringResource(MR.strings.edit_info_discard))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardConfirm = false }) {
+                    Text(text = stringResource(MR.strings.edit_info_keep_editing))
+                }
+            },
+        )
+    }
+
     if (state.searchOpen) {
         TrackerSearchDialog(
             state = state,
@@ -248,6 +292,25 @@ fun MangaEditInfoScreen(
 
 private fun List<MetadataSuggestion>.forField(field: MetadataField): MetadataSuggestion? =
     firstOrNull { it.field == field }
+
+/** The editable form fields only — search/suggestion state is not an edit. */
+private data class EditFormSnapshot(
+    val title: String,
+    val author: String,
+    val artist: String,
+    val description: String,
+    val genres: String,
+    val status: Long,
+)
+
+private fun MangaEditInfoScreen.State.editFormSnapshot(): EditFormSnapshot = EditFormSnapshot(
+    title = title,
+    author = author,
+    artist = artist,
+    description = description,
+    genres = genres,
+    status = status,
+)
 
 @Composable
 private fun EditField(
@@ -308,7 +371,12 @@ private fun EditField(
 private fun String.truncatedForDisplay(singleLine: Boolean): String =
     if (singleLine || length <= 240) this else take(240) + "…"
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Inline status picker — deliberately no dropdown/popup here. The old
+ * exposed-dropdown popup raced predictive-back dismissal and crashed
+ * (IllegalStateException: "This input is not added to any dispatcher.");
+ * a windowless chip row has no popup back input to race.
+ */
 @Composable
 private fun StatusField(
     status: Long,
@@ -319,46 +387,42 @@ private fun StatusField(
     onAcceptSuggestion: (MetadataField) -> Unit,
     onDismissSuggestion: (MetadataSuggestion) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall)) {
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = { expanded = it },
+        Text(
+            text = stringResource(MR.strings.status),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
         ) {
-            OutlinedTextField(
-                value = statusLabel(status),
-                onValueChange = {},
-                readOnly = true,
-                label = { Text(text = stringResource(MR.strings.status)) },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                supportingText = {
-                    Column {
-                        if (locked) {
-                            Text(text = stringResource(MR.strings.edit_info_locked))
-                            Text(text = stringResource(MR.strings.edit_info_source_value, sourceValue))
-                            Text(text = stringResource(MR.strings.edit_info_unlock_hint))
-                        } else if (statusLabel(status) != sourceValue) {
-                            Text(text = stringResource(MR.strings.edit_info_will_lock))
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-            )
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-            ) {
-                STATUS_OPTIONS.forEach { (value, labelRes) ->
-                    DropdownMenuItem(
-                        text = { Text(text = stringResource(labelRes)) },
-                        onClick = {
-                            onStatusChange(value)
-                            expanded = false
-                        },
-                    )
-                }
+            STATUS_OPTIONS.forEach { (value, labelRes) ->
+                FilterChip(
+                    selected = status == value,
+                    onClick = { onStatusChange(value) },
+                    label = { Text(text = stringResource(labelRes)) },
+                )
+            }
+        }
+        Column {
+            if (locked) {
+                Text(
+                    text = stringResource(MR.strings.edit_info_locked),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = stringResource(MR.strings.edit_info_source_value, sourceValue),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = stringResource(MR.strings.edit_info_unlock_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else if (statusLabel(status) != sourceValue) {
+                Text(
+                    text = stringResource(MR.strings.edit_info_will_lock),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
         if (suggestion != null) {
