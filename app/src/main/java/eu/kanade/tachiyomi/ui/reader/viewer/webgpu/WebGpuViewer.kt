@@ -1756,10 +1756,14 @@ open class WebGpuViewer(
         } else {
             null
         }
-        val width = bounds?.width()?.takeIf { it > 0 } ?: pager.state.width
+        val metrics = activity.resources.displayMetrics
+        val width = bounds?.width()?.takeIf { it > 0 }
+            ?: metrics.widthPixels.takeIf { it > 0 }
+            ?: pager.state.width
         val height = when {
             isContinuous -> 0
             bounds != null && bounds.height() > 0 -> bounds.height()
+            metrics.heightPixels > 0 -> metrics.heightPixels
             else -> pager.state.height
         }
         return width to height
@@ -2015,11 +2019,10 @@ open class WebGpuViewer(
             }
             val trimThreshold = trimMode.threshold
 
-            // The display cap for this page's stored size - see [displayCap]. The
-            // streaming preview below is exempt: its frames are partial views of the
-            // decoder's full-size canvas, updated in place by dirty rect, so a streamed
-            // page keeps the source size for the session; once its file is complete it
-            // re-decodes through the whole-file path and takes the cap then.
+            // The display cap for this page's stored size - see [displayCap]. A
+            // streaming preview is created at source size (its partial frames land
+            // in place by dirty rect) and is brought inside the cap when its whole
+            // frame lands - the recap branch where the final image is chosen below.
             val (capWidth, capHeight) = displayCap()
 
             // The preview's textures become the image, or frame 0; one since replaced or freed
@@ -2027,24 +2030,52 @@ open class WebGpuViewer(
             val shown = preview?.takeIf { synchronized(lock) { page.imagePage === it && !it.destroyed } }
             // Only a page the reader hasn't moved re-homes for its trim.
             val wasHome = shown?.atHome == true
-            val firstImage = shown?.image?.also {
-                it.update(firstFrame.image)
-                if (!animated) it.createMipMaps(firstFrame.image)
-                it.measure(firstFrame.image, trimColors, trimThreshold = trimThreshold, backgroundColor = backgroundColor)
-            } ?: Image(
-                firstFrame.image,
-                firstFrame.width,
-                firstFrame.height,
-                createMipMaps = !animated,
-                trimColors = trimColors,
-                trimThreshold = trimThreshold,
-                backgroundColor = backgroundColor,
-                hdr = dec.isHdr,
-                hdrHeadroom = hdrHeadroom,
-                gainmap = gainmap?.toInput(),
-                maxWidth = capWidth,
-                maxHeight = capHeight,
-            )
+            // The size the finished frame will be stored at, preview or not.
+            val (cappedFrameWidth, cappedFrameHeight) =
+                Image.cappedSize(firstFrame.width, firstFrame.height, capWidth, capHeight)
+            val shownImage = shown?.image
+            val firstImage = when {
+                // No preview to reuse: a fresh image, capped at construction.
+                shownImage == null -> Image(
+                    firstFrame.image,
+                    firstFrame.width,
+                    firstFrame.height,
+                    createMipMaps = !animated,
+                    trimColors = trimColors,
+                    trimThreshold = trimThreshold,
+                    backgroundColor = backgroundColor,
+                    hdr = dec.isHdr,
+                    hdrHeadroom = hdrHeadroom,
+                    gainmap = gainmap?.toInput(),
+                    maxWidth = capWidth,
+                    maxHeight = capHeight,
+                )
+                // The preview already has the size the cap would store: finalise in place.
+                shownImage.width == cappedFrameWidth && shownImage.height == cappedFrameHeight ->
+                    shownImage.also {
+                        it.update(firstFrame.image)
+                        if (!animated) it.createMipMaps(firstFrame.image)
+                        it.measure(
+                            firstFrame.image,
+                            trimColors,
+                            trimThreshold = trimThreshold,
+                            backgroundColor = backgroundColor,
+                        )
+                    }
+                // The preview is bigger than the cap: re-store it at the capped size
+                // now that the whole frame is in - see [Image.recap].
+                else -> shownImage.also {
+                    it.recap(
+                        firstFrame.image,
+                        cappedFrameWidth,
+                        cappedFrameHeight,
+                        createMipMaps = !animated,
+                        trimColors = trimColors,
+                        trimThreshold = trimThreshold,
+                        backgroundColor = backgroundColor,
+                    )
+                }
+            }
             firstFrame.close()
 
             // The breathing guard: what this page measured is cached as measured, but

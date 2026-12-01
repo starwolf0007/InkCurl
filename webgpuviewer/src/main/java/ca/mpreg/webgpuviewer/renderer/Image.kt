@@ -48,8 +48,10 @@ class GainmapInput(
 }
 
 class Image private constructor(
-    val width: Int,
-    val height: Int,
+    // The stored size. Set at construction; [recap] may shrink it once, when a
+    // streaming preview's finished frame is brought inside the display cap.
+    var width: Int,
+    var height: Int,
     /**
      * True when this image's tiles hold extended-sRGB half-float rather than 8-bit sRGB, i.e.
      * when HDR source pixels met a device that can present them. An image decoded on a device
@@ -215,13 +217,24 @@ class Image private constructor(
          * [maxHeight] (0 on an axis = no cap there): scaled down proportionally until it
          * fits, never scaled up. Uncapped when it already fits.
          */
-        internal fun cappedSize(width: Int, height: Int, maxWidth: Int, maxHeight: Int): Pair<Int, Int> {
+        fun cappedSize(width: Int, height: Int, maxWidth: Int, maxHeight: Int): Pair<Int, Int> {
             var scale = 1f
             if (maxWidth > 0 && width > maxWidth) scale = minOf(scale, maxWidth.toFloat() / width)
             if (maxHeight > 0 && height > maxHeight) scale = minOf(scale, maxHeight.toFloat() / height)
             if (scale >= 1f) return width to height
             return maxOf(1, (width * scale).roundToInt()) to maxOf(1, (height * scale).roundToInt())
         }
+
+        /** [trim], measured in [srcWidth] x [srcHeight] pixels, in [dstWidth] x [dstHeight] ones. */
+        private fun scaleTrim(trim: Rect?, srcWidth: Int, srcHeight: Int, dstWidth: Int, dstHeight: Int): Rect? =
+            trim?.let {
+                Rect(
+                    (it.left.toFloat() * dstWidth / srcWidth).roundToInt().coerceIn(0, dstWidth),
+                    (it.top.toFloat() * dstHeight / srcHeight).roundToInt().coerceIn(0, dstHeight),
+                    (it.right.toFloat() * dstWidth / srcWidth).roundToInt().coerceIn(0, dstWidth),
+                    (it.bottom.toFloat() * dstHeight / srcHeight).roundToInt().coerceIn(0, dstHeight),
+                )
+            }
 
         private suspend fun finishImage(
             image: Image,
@@ -274,14 +287,7 @@ class Image private constructor(
                 }
                 levelWidth = dstWidth
                 levelHeight = dstHeight
-                image.trim = trim?.let {
-                    Rect(
-                        (it.left.toFloat() * dstWidth / width).roundToInt().coerceIn(0, dstWidth),
-                        (it.top.toFloat() * dstHeight / height).roundToInt().coerceIn(0, dstHeight),
-                        (it.right.toFloat() * dstWidth / width).roundToInt().coerceIn(0, dstWidth),
-                        (it.bottom.toFloat() * dstHeight / height).roundToInt().coerceIn(0, dstHeight),
-                    )
-                }
+                image.trim = scaleTrim(trim, width, height, dstWidth, dstHeight)
             } else {
                 image.trim = trim
             }
@@ -449,6 +455,72 @@ class Image private constructor(
     var contentVersion: Int = 0
         private set
 
+    /**
+     * Re-stores this image from [pixels], a full frame of its current size, at the
+     * smaller [dstWidth] x [dstHeight]: a streaming preview's completion. The preview
+     * is created at source size so its partial frames can land in place by dirty rect;
+     * only the finished frame can be brought inside the display cap, and this is where
+     * that happens, so the retained image and its mipmaps end at the capped size like
+     * any whole-file decode. Measurement (trim, ink map) runs on the full-size pixels
+     * first, exactly as at construction, and the trim is scaled into the new size. The
+     * old textures are released only once their replacements are uploaded. SDR only:
+     * HDR pages never take the preview path, so they never need this.
+     */
+    suspend fun recap(
+        pixels: ByteBuffer,
+        dstWidth: Int,
+        dstHeight: Int,
+        createMipMaps: Boolean,
+        trimColors: List<FloatArray>? = null,
+        trimThreshold: Float = 0.05f,
+        backgroundColor: Int? = null,
+    ) {
+        require(!isHdr) { "An HDR image has no preview to recap" }
+        requireFullImage(pixels)
+        require(dstWidth in 1..width && dstHeight in 1..height) {
+            "recap target ${dstWidth}x$dstHeight is not a downscale of ${width}x$height"
+        }
+        val srcWidth = width
+        val srcHeight = height
+        val (trim, background) = withContext(Dispatchers.Default) {
+            measurePixels(pixels, srcWidth, srcHeight, false, trimColors, trimThreshold, backgroundColor)
+        }
+        val newInkMap = withContext(Dispatchers.Default) { InkMap.from(pixels, srcWidth, srcHeight) }
+        val cappedPixels = withContext(Dispatchers.Default) {
+            ImageUtil.resize(pixels, srcWidth, srcHeight, dstWidth, dstHeight)
+        }
+        val newTrim = scaleTrim(trim, srcWidth, srcHeight, dstWidth, dstHeight)
+        val levels = listOf(Level(cappedPixels, dstWidth, dstHeight, 1f)) +
+            if (createMipMaps) smallerLevels(cappedPixels, dstWidth, dstHeight, false) else emptyList()
+        val uploaded = mutableListOf<Mipmap>()
+        try {
+            WebGpuRenderer.onDispatcher { _ ->
+                try {
+                    for (level in levels) uploaded.add(level.upload(TextureFormat.RGBA8Unorm))
+                    mipmaps.forEach { it.cleanup() }
+                    mipmaps.clear()
+                    mipmaps.addAll(uploaded)
+                    uploaded.clear()
+                    width = dstWidth
+                    height = dstHeight
+                    this@Image.trim = newTrim
+                    background?.let { this@Image.backgroundColor = it }
+                    inkMap = newInkMap
+                } catch (e: Exception) {
+                    uploaded.forEach { it.cleanup() }
+                    throw e
+                } finally {
+                    contentVersion++
+                }
+            }
+        } catch (e: Throwable) {
+            if (uploaded.isNotEmpty() && mipmaps.none { it in uploaded }) {
+                WebGpuRenderer.onDispatcher { _ -> uploaded.forEach { it.cleanup() } }
+            }
+            throw e
+        }
+    }
+
     /** Adds the smaller levels [invoke]'s createMipMaps makes, from [pixels] as in [update]. */
     suspend fun createMipMaps(pixels: ByteBuffer) {
         requireFullImage(pixels)
@@ -490,6 +562,7 @@ class Image private constructor(
         trimThreshold: Float = 0.05f,
         backgroundColor: Int? = null,
     ) {
+        requireFullImage(pixels)
         val (newTrim, background) = withContext(Dispatchers.Default) {
             measurePixels(pixels, width, height, isHdr, trimColors, trimThreshold, backgroundColor)
         }
