@@ -54,6 +54,14 @@ class NextChapterDownloadStatusTest {
     }
 
     @Test
+    fun `Only the not downloaded status offers the download action`() {
+        NextChapterDownloadStatus.NotDownloaded.offersDownloadAction() shouldBe true
+        NextChapterDownloadStatus.Downloaded.offersDownloadAction() shouldBe false
+        NextChapterDownloadStatus.Downloading(42).offersDownloadAction() shouldBe false
+        NextChapterDownloadStatus.Queued.offersDownloadAction() shouldBe false
+    }
+
+    @Test
     fun `Missing, not downloaded and failed downloads count as not downloaded`() {
         nextChapterDownloadStatus(isDownloaded = false, queuedState = null, progress = 0f) shouldBe
             NextChapterDownloadStatus.NotDownloaded

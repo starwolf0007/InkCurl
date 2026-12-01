@@ -177,7 +177,7 @@ private fun NextChapterDownloadStatusText(
             style = MaterialTheme.typography.bodyMedium,
         )
 
-        if (status is NextChapterDownloadStatus.NotDownloaded) {
+        if (status.offersDownloadAction()) {
             Button(
                 onClick = onDownload,
                 modifier = Modifier.padding(top = 12.dp),

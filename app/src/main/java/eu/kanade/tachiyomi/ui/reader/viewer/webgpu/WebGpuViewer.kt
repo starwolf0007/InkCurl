@@ -20,6 +20,7 @@ import androidx.webgpu.GPUTexture
 import ca.mpreg.imagedecoder.ImageDecoder
 import ca.mpreg.webgpuviewer.ImageView
 import ca.mpreg.webgpuviewer.closeTo
+import ca.mpreg.webgpuviewer.draw.Font
 import ca.mpreg.webgpuviewer.draw.TextAlign
 import ca.mpreg.webgpuviewer.renderer.GainmapInput
 import ca.mpreg.webgpuviewer.renderer.Image
@@ -44,6 +45,7 @@ import com.google.android.material.color.MaterialColors
 import eu.kanade.domain.manga.model.trimOverride
 import eu.kanade.presentation.reader.NextChapterDownloadStatus
 import eu.kanade.presentation.reader.nextChapterDownloadStatus
+import eu.kanade.presentation.reader.offersDownloadAction
 import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
@@ -98,6 +100,44 @@ private const val STREAM_BATCH_MS = 33L
  * go from phone to tablet. A foldable's inner screen is past it, its cover screen well short.
  */
 private const val UNFOLDED_MIN_WIDTH_DP = 600
+
+/**
+ * Rect of the WebGPU transition page's download button, in destination pixels
+ * ([left, top, right, bottom]). The button hangs below the transition's text block: the
+ * block's first line baseline sits at [firstLineBaseline], each further line advances
+ * [lineHeight] × [textSize], and the button starts a [gap] under the last line's
+ * descender ([descender] is negative, so its extent below the baseline is
+ * `-descender × textSize`).
+ */
+internal fun transitionDownloadButtonRect(
+    centerX: Float,
+    firstLineBaseline: Float,
+    lineCount: Int,
+    textSize: Float,
+    lineHeight: Float,
+    descender: Float,
+    gap: Float,
+    width: Float,
+    height: Float,
+): FloatArray {
+    val lastBaseline = firstLineBaseline + (lineCount - 1).coerceAtLeast(0) * lineHeight * textSize
+    val top = lastBaseline - descender * textSize + gap
+    return floatArrayOf(centerX - width / 2f, top, centerX + width / 2f, top + height)
+}
+
+/**
+ * Whether the point ([x], [y]) (destination pixels) falls inside the pill described by
+ * [rect] with round end caps of [radius]: the point must lie within [radius] of the
+ * segment between the two cap centres, so the bounding rect's corner slivers — visually
+ * background — don't count as the button.
+ */
+internal fun transitionDownloadButtonContains(rect: FloatArray, radius: Float, x: Float, y: Float): Boolean {
+    val centerY = (rect[1] + rect[3]) / 2f
+    val nearestX = x.coerceIn(rect[0] + radius, rect[2] - radius)
+    val dx = x - nearestX
+    val dy = y - centerY
+    return dx * dx + dy * dy <= radius * radius
+}
 
 open class WebGpuViewer(
     val activity: ReaderActivity,
@@ -811,15 +851,33 @@ open class WebGpuViewer(
 
         override val backgroundColor: Int = readerBackgroundColor()
 
+        /**
+         * The download button's rect from the latest render, in destination pixels
+         * ([left, top, right, bottom]), plus the size of the destination it was drawn
+         * into — taps arrive as view fractions, so the hit test converts through that
+         * size. Null whenever the button isn't on screen. Written on the render thread,
+         * read on the UI thread.
+         */
+        @Volatile
+        private var downloadButtonRect: FloatArray? = null
+
+        @Volatile
+        private var downloadButtonDstWidth: Int = 0
+
+        @Volatile
+        private var downloadButtonDstHeight: Int = 0
+
         override fun render(dst: GPUTexture, x: Float, y: Float, scale: Float) {
             // Its own footprint, so the page carries its background wherever a transition puts it.
             fillPage(dst, x, y, scale, backgroundColor)
+
+            val status = nextChapter?.chapter?.let { nextChapterStatus(it) }
 
             val lines: MutableList<String> = mutableListOf()
             prevChapter?.chapter?.let { chapter -> lines.add("Previous: " + chapter.name) }
             nextChapter?.chapter?.let { chapter ->
                 lines.add("Next: " + chapter.name)
-                lines.add(nextChapterDownloadStatusLine(chapter))
+                status?.let { lines.add(nextChapterStatusLine(it)) }
             }
 
             val text = lines.joinToString("\n")
@@ -842,17 +900,106 @@ open class WebGpuViewer(
                 align = TextAlign.Center,
                 maxWidth = dst.width - 2f * padding,
             )
+
+            drawDownloadButton(dst, cx, cy, scale, size, lines.size, status)
         }
 
         /**
-         * One plain status line for the next chapter, from sync sources only (the queue
-         * snapshot and the download cache) so render() never blocks. This page is not
-         * interactive, so there is no download button here.
+         * Below the status text, the stay-and-download button — drawn (and its tap rect
+         * recorded) only while the next chapter is not downloaded, mirroring the Compose
+         * transition's button. The continuous viewer scrolls straight through its
+         * transition pages rather than resting on one, so the button belongs to the
+         * paged viewer only.
          */
-        private fun nextChapterDownloadStatusLine(chapter: Chapter): String {
+        private fun drawDownloadButton(
+            dst: GPUTexture,
+            cx: Float,
+            cy: Float,
+            scale: Float,
+            textSize: Float,
+            lineCount: Int,
+            status: NextChapterDownloadStatus?,
+        ) {
+            if (isContinuous || status == null || !status.offersDownloadAction()) {
+                downloadButtonRect = null
+                return
+            }
+
+            val context = activity.baseContext
+            val font = Font.forFamily(context, FontFamily.Default)
+            val density = pager.state.density
+            val buttonHeight = scale * with(density) { 44.dp.toPx() }
+            val buttonWidth = min(
+                scale * width - 2f * with(density) { 24.dp.toPx() },
+                scale * with(density) { 320.dp.toPx() },
+            ).coerceAtLeast(buttonHeight)
+
+            val rect = transitionDownloadButtonRect(
+                centerX = cx,
+                firstLineBaseline = cy,
+                lineCount = lineCount,
+                textSize = textSize,
+                lineHeight = font.lineHeight,
+                descender = font.descender,
+                gap = scale * with(density) { 20.dp.toPx() },
+                width = buttonWidth,
+                height = buttonHeight,
+            )
+            downloadButtonRect = rect
+            downloadButtonDstWidth = dst.width
+            downloadButtonDstHeight = dst.height
+
+            val fill = readerOnBackgroundColor()
+            val centerYPx = (rect[1] + rect[3]) / 2f
+            val radiusPx = buttonHeight / 2f
+            // A pill: a rect between two round end caps. rect() draws in destination
+            // fractions; circle() in destination pixels.
+            rect(
+                (rect[0] + radiusPx) / dst.width,
+                rect[1] / dst.height,
+                (rect[2] - radiusPx) / dst.width,
+                rect[3] / dst.height,
+                fill,
+            )
+            circle(cx - buttonWidth / 2f + radiusPx, centerYPx, radiusPx, fill)
+            circle(cx + buttonWidth / 2f - radiusPx, centerYPx, radiusPx, fill)
+
+            text(
+                dst,
+                context,
+                FontFamily.Default,
+                context.stringResource(MR.strings.transition_download_next_chapter),
+                cx,
+                centerYPx + (font.ascender + font.descender) / 2f * textSize,
+                textSize,
+                backgroundColor,
+                align = TextAlign.Center,
+                maxWidth = buttonWidth - 2f * scale * with(density) { 16.dp.toPx() },
+            )
+        }
+
+        /** The chapter a tap at ([x], [y]) (view fractions) on the button downloads, or null. */
+        fun downloadTargetAt(x: Float, y: Float): ReaderChapter? {
+            val rect = downloadButtonRect ?: return null
+            val target = nextChapter ?: return null
+            val radius = (rect[3] - rect[1]) / 2f
+            val hit = transitionDownloadButtonContains(
+                rect = rect,
+                radius = radius,
+                x = x * downloadButtonDstWidth,
+                y = y * downloadButtonDstHeight,
+            )
+            return if (hit) target else null
+        }
+
+        /**
+         * The next chapter's download status, from sync sources only (the queue snapshot
+         * and the download cache) so render() never blocks.
+         */
+        private fun nextChapterStatus(chapter: Chapter): NextChapterDownloadStatus {
             val manga = activity.viewModel.state.value.manga
             val queued = downloadManager.queueState.value.find { it.chapter.id == chapter.id }
-            val status = nextChapterDownloadStatus(
+            return nextChapterDownloadStatus(
                 isDownloaded = manga != null &&
                     (
                         manga.isLocal() ||
@@ -867,6 +1014,10 @@ open class WebGpuViewer(
                 queuedState = queued?.status,
                 progress = (queued?.progress ?: 0) / 100f,
             )
+        }
+
+        /** [status] as the one plain line drawn under the chapter names. */
+        private fun nextChapterStatusLine(status: NextChapterDownloadStatus): String {
             val context = activity.baseContext
             return when (status) {
                 NextChapterDownloadStatus.Downloaded ->
@@ -1465,6 +1616,25 @@ open class WebGpuViewer(
     }
 
     init {
+        // The transition page draws its next-chapter status from a queue snapshot, and
+        // this canvas has no recomposition to refresh it — so when the download queue
+        // changes (a chapter enqueued from the transition's own button, a download
+        // finishing), redraw any transition page on hand so its status line and button
+        // catch up, the way the Compose transition's collected state flips it live.
+        scope.launch {
+            downloadManager.queueState.collect {
+                val transitionPages = synchronized(lock) {
+                    pageCache.values.filterIsInstance<ViewerTransitionPage>()
+                }
+                if (transitionPages.isNotEmpty()) {
+                    transitionPages.forEach { it.imagePage.invalidate() }
+                    pager.state.invalidate()
+                }
+            }
+        }
+    }
+
+    init {
         pager.state.apply {
             // Phase 2 of a configuration refresh, at the point the new size actually
             // arrives - see [applyPendingRefit]. Set before any surface exists, and
@@ -1490,13 +1660,15 @@ open class WebGpuViewer(
             }
 
             onTap = { offset ->
-                when (config.navigator.getAction(PointF(offset.x, offset.y))) {
-                    NavigationRegion.MENU -> activity.toggleMenu()
-                    NavigationRegion.NEXT -> if (isReversed) moveToPrevious() else moveToNext()
-                    NavigationRegion.PREV -> if (isReversed) moveToNext() else moveToPrevious()
-                    NavigationRegion.RIGHT -> moveRight()
-                    NavigationRegion.LEFT -> moveLeft()
-                    NavigationRegion.NONE -> {}
+                if (!tryDownloadNextChapterTap(offset.x, offset.y)) {
+                    when (config.navigator.getAction(PointF(offset.x, offset.y))) {
+                        NavigationRegion.MENU -> activity.toggleMenu()
+                        NavigationRegion.NEXT -> if (isReversed) moveToPrevious() else moveToNext()
+                        NavigationRegion.PREV -> if (isReversed) moveToNext() else moveToPrevious()
+                        NavigationRegion.RIGHT -> moveRight()
+                        NavigationRegion.LEFT -> moveLeft()
+                        NavigationRegion.NONE -> {}
+                    }
                 }
             }
 
@@ -1674,6 +1846,24 @@ open class WebGpuViewer(
     }
 
     override fun getView(): View = pager
+
+    /**
+     * If the current page is the transition page and the tap (in view fractions) lands on
+     * its download button, enqueue the next chapter and stay put — the WebGPU half of the
+     * transition's stay-and-download action. Returns true when the tap was consumed, so
+     * it doesn't also turn the page or open the menu.
+     */
+    private fun tryDownloadNextChapterTap(x: Float, y: Float): Boolean {
+        val transition = currentPage as? ViewerTransitionPage ?: return false
+        val page = transition.imagePage as? TransitionPage ?: return false
+        val target = page.downloadTargetAt(x, y) ?: return false
+        activity.downloadChapter(target)
+        // The tap just changed the queue state: redraw so the status line and the
+        // button catch up (the button goes away once the chapter is queued).
+        page.invalidate()
+        pager.state.invalidate()
+        return true
+    }
 
     /**
      * Asks the loader for [page], after whatever it was asked for before; a request replaces

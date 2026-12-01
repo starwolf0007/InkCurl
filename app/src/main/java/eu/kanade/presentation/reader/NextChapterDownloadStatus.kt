@@ -17,6 +17,15 @@ sealed interface NextChapterDownloadStatus {
 }
 
 /**
+ * Whether a transition page offers its stay-and-download action for this status: only a
+ * chapter that is not downloaded (including one whose download failed, which the mapper
+ * folds into [NextChapterDownloadStatus.NotDownloaded]) can be downloaded from here.
+ * Shared by every transition surface so they offer the action under the same condition.
+ */
+fun NextChapterDownloadStatus.offersDownloadAction(): Boolean =
+    this is NextChapterDownloadStatus.NotDownloaded
+
+/**
  * Derives the [NextChapterDownloadStatus] from the on-disk/cache [isDownloaded] flag and the
  * chapter's entry in the download queue, if any.
  *
