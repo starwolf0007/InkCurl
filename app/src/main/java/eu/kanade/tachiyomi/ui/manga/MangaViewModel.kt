@@ -55,8 +55,11 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,8 +82,12 @@ import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.model.NoChaptersException
 import tachiyomi.domain.chapter.service.calculateChapterGap
 import tachiyomi.domain.chapter.service.getChapterSort
+import tachiyomi.domain.download.service.DownloadPreferences
+import tachiyomi.domain.library.service.KeepBehavior
+import tachiyomi.domain.library.service.KeepPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetDuplicateLibraryManga
+import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.GetMangaWithChapters
 import tachiyomi.domain.manga.interactor.SetMangaChapterFlags
 import tachiyomi.domain.manga.model.Manga
@@ -92,7 +99,9 @@ import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.i18n.MR
 import tachiyomi.source.local.isLocal
 import kotlin.math.floor
+import eu.kanade.domain.keep.KeepDownloads
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 @AssistedInject
 class MangaViewModel(
@@ -127,6 +136,10 @@ class MangaViewModel(
     private val sourceManager: SourceManager,
     private val refreshTracks: RefreshTracks,
     private val coverCache: CoverCache,
+    private val getManga: GetManga,
+    private val keepPreferences: KeepPreferences,
+    private val keepDownloads: KeepDownloads,
+    private val downloadPreferences: DownloadPreferences,
 ) : ViewModel() {
 
     val state: StateFlow<MangaViewModel.State>
@@ -194,6 +207,7 @@ class MangaViewModel(
                         it.copy(
                             manga = manga,
                             chapters = chapters.toChapterListItems(manga),
+                            keepBehavior = effectiveKeepBehavior(manga),
                         )
                     }
                 }
@@ -330,6 +344,74 @@ class MangaViewModel(
             },
         )
     }
+
+    // Keep model - start
+
+    private val keepFavoriteTimeout = 30.seconds
+
+    /**
+     * The behaviour Keep applies to this title, for the in-words meta line: the title's
+     * override or the remembered default if one was recorded; otherwise it mirrors the
+     * existing auto-download preference (on = new chapters download, off = keep only).
+     * Null while the title isn't kept.
+     */
+    private fun effectiveKeepBehavior(manga: Manga): KeepBehavior? {
+        if (!manga.favorite) return null
+        return keepPreferences.behaviorFor(manga.id)
+            ?: if (downloadPreferences.downloadNewChapters.get()) {
+                KeepBehavior.DOWNLOAD_NEXT
+            } else {
+                KeepBehavior.JUST_KEEP
+            }
+    }
+
+    /**
+     * The Keep button on the details screen. Removing a kept title keeps the classic
+     * flow untouched. Keeping a new title applies the remembered behaviour directly, or
+     * asks once via the Keep sheet when no behaviour has been chosen yet. Reading
+     * (sampling) never comes through here and never prompts.
+     */
+    fun onKeepClicked() {
+        if (isFavorited) {
+            toggleFavorite()
+            return
+        }
+        val manga = successState?.manga ?: return
+        val behavior = keepPreferences.behaviorFor(manga.id)
+        if (behavior != null) {
+            performKeep(behavior)
+        } else {
+            updateSuccessState { it.copy(dialog = Dialog.KeepSheet) }
+        }
+    }
+
+    fun confirmKeep(behavior: KeepBehavior, rememberDefault: Boolean) {
+        val manga = successState?.manga ?: return
+        keepDownloads.recordChoice(manga.id, behavior, rememberDefault)
+        dismissDialog()
+        performKeep(behavior)
+    }
+
+    private fun performKeep(behavior: KeepBehavior) {
+        val manga = successState?.manga ?: return
+        // The existing add-to-library flow (duplicate check, category choice) runs
+        // untouched; the one-time download is applied once the title actually lands
+        // in the library, whenever that flow completes.
+        toggleFavorite()
+        viewModelScope.launch(Dispatchers.IO) {
+            val favorited = withTimeoutOrNull(keepFavoriteTimeout) {
+                getManga.subscribe(manga.id)
+                    .map { it.favorite }
+                    .first { it }
+                true
+            } ?: false
+            if (favorited) {
+                keepDownloads.downloadForBehavior(manga.id, behavior)
+            }
+        }
+    }
+
+    // Keep model - end
 
     /**
      * Update favorite status of manga, (removes / adds) manga (to / from) library.
@@ -1083,6 +1165,7 @@ class MangaViewModel(
         data object SettingsSheet : Dialog
         data object TrackSheet : Dialog
         data object FullCover : Dialog
+        data object KeepSheet : Dialog
     }
 
     fun dismissDialog() {
@@ -1134,6 +1217,7 @@ class MangaViewModel(
             val dialog: Dialog? = null,
             val hasPromptedToAddBefore: Boolean = false,
             val hideMissingChapters: Boolean = false,
+            val keepBehavior: KeepBehavior? = null,
         ) : State {
             val processedChapters by lazy {
                 chapters.applyFilters(manga).toList()
