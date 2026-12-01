@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,7 +34,8 @@ import eu.kanade.presentation.components.relativeDateText
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.manga.components.ChapterDownloadIndicator
 import eu.kanade.presentation.manga.components.DotSeparatorText
-import eu.kanade.presentation.manga.components.MangaCover
+import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
+import eu.kanade.presentation.manga.components.MangaCoverNatural
 import eu.kanade.presentation.util.relativeTimeSpanString
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.ui.updates.UpdatesItem
@@ -58,7 +60,13 @@ internal fun LazyListScope.updatesLastUpdatedItem(
                 .padding(horizontal = MaterialTheme.padding.medium, vertical = MaterialTheme.padding.small),
         ) {
             Text(
-                text = stringResource(MR.strings.updates_last_update_info, relativeTimeSpanString(lastUpdated)),
+                // A plain status line: "Never" over a screen full of updates read as
+                // broken; say "not checked yet" until the first check has happened.
+                text = if (lastUpdated <= 0L) {
+                    stringResource(MR.strings.updates_not_checked_yet)
+                } else {
+                    stringResource(MR.strings.updates_last_update_info, relativeTimeSpanString(lastUpdated))
+                },
                 fontStyle = FontStyle.Italic,
             )
         }
@@ -146,6 +154,7 @@ private fun UpdatesUiItem(
 ) {
     val haptic = LocalHapticFeedback.current
     val textAlpha = if (update.read) DISABLED_ALPHA else 1f
+    var coverAspect by remember(update.mangaId) { mutableFloatStateOf(COVER_PLACEHOLDER_ASPECT) }
 
     Row(
         modifier = modifier
@@ -157,15 +166,18 @@ private fun UpdatesUiItem(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 },
             )
-            .height(56.dp)
+            .height(64.dp)
             .padding(horizontal = MaterialTheme.padding.medium),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MangaCover.Square(
+        // Whole, true-shape cover (learned aspect) instead of the square crop.
+        MangaCoverNatural(
+            data = update.coverData,
+            aspectRatio = coverAspect,
             modifier = Modifier
                 .padding(vertical = 6.dp)
                 .fillMaxHeight(),
-            data = update.coverData,
+            onAspectLearned = { learned -> coverAspect = learned },
             onClick = onClickCover,
         )
 
