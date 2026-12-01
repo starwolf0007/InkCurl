@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -13,6 +14,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
+
+/** Measured height (plus clearance) of the floating bottom navigation pill. */
+val LocalFloatingNavHeight = compositionLocalOf { 0.dp }
 
 /**
  * InkCurl visual tokens shared by the main screens (Library, Get New Stories,

@@ -169,11 +169,12 @@ fun LibraryHomeContent(
             minColumns = 2,
             maxColumns = 6,
         )
+        val floatingNavHeight = eu.kanade.presentation.theme.LocalFloatingNavHeight.current
         val scrollContentPadding = PaddingValues(
             start = horizontalInset,
             end = horizontalInset,
             top = contentPadding.calculateTopPadding() + measuredHeaderHeight + 16.dp,
-            bottom = contentPadding.calculateBottomPadding() + 24.dp,
+            bottom = contentPadding.calculateBottomPadding() + floatingNavHeight + 16.dp,
         )
 
         PullRefresh(

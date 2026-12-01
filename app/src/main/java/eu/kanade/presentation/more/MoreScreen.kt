@@ -198,7 +198,11 @@ fun MoreScreen(
                 }
 
                 item {
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(
+                        modifier = Modifier.height(
+                            24.dp + eu.kanade.presentation.theme.LocalFloatingNavHeight.current,
+                        ),
+                    )
                 }
             }
         }
