@@ -88,6 +88,45 @@
     <!--== Default Theme ==-->
     <style name="Theme.Tachiyomi" parent="Base.Theme.Tachiyomi" />
 
+    <!--== InkCurl Original Warm Paper Theme ==-->
+    <style name="Theme.Tachiyomi.InkCurl">
+        <item name="colorPrimary">@color/inkcurl_primary</item>
+        <item name="colorOnPrimary">@color/inkcurl_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/inkcurl_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/inkcurl_onPrimaryContainer</item>
+        <item name="colorPrimaryInverse">@color/inkcurl_inversePrimary</item>
+        <item name="colorSecondary">@color/inkcurl_secondary</item>
+        <item name="colorOnSecondary">@color/inkcurl_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/inkcurl_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/inkcurl_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/inkcurl_tertiary</item>
+        <item name="colorOnTertiary">@color/inkcurl_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/inkcurl_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/inkcurl_onTertiaryContainer</item>
+        <item name="android:colorBackground">@color/inkcurl_background</item>
+        <item name="colorOnBackground">@color/inkcurl_onBackground</item>
+        <item name="colorSurface">@color/inkcurl_surface</item>
+        <item name="colorOnSurface">@color/inkcurl_onSurface</item>
+        <item name="colorSurfaceVariant">@color/inkcurl_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/inkcurl_onSurfaceVariant</item>
+        <item name="colorSurfaceInverse">@color/inkcurl_inverseSurface</item>
+        <item name="colorOnSurfaceInverse">@color/inkcurl_inverseOnSurface</item>
+        <item name="colorError">@color/inkcurl_error</item>
+        <item name="colorOnError">@color/inkcurl_onError</item>
+        <item name="colorErrorContainer">@color/inkcurl_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/inkcurl_onErrorContainer</item>
+        <item name="colorOutline">@color/inkcurl_outline</item>
+        <item name="colorOutlineVariant">@color/inkcurl_outlineVariant</item>
+        <item name="scrimBackground">@color/inkcurl_scrim</item>
+        <item name="colorSurfaceBright">@color/inkcurl_surfaceBright</item>
+        <item name="colorSurfaceDim">@color/inkcurl_surfaceDim</item>
+        <item name="colorSurfaceContainer">@color/inkcurl_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/inkcurl_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/inkcurl_surfaceContainerHighest</item>
+        <item name="colorSurfaceContainerLow">@color/inkcurl_surfaceContainerLow</item>
+        <item name="colorSurfaceContainerLowest">@color/inkcurl_surfaceContainerLowest</item>
+    </style>
+
     <!-- Monet theme only support S+ -->
     <style name="Theme.Tachiyomi.Monet" />
 

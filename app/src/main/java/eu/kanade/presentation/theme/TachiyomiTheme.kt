@@ -11,6 +11,7 @@ import eu.kanade.domain.ui.model.AppTheme
 import eu.kanade.presentation.theme.colorscheme.BaseColorScheme
 import eu.kanade.presentation.theme.colorscheme.CatppuccinColorScheme
 import eu.kanade.presentation.theme.colorscheme.GreenAppleColorScheme
+import eu.kanade.presentation.theme.colorscheme.InkCurlColorScheme
 import eu.kanade.presentation.theme.colorscheme.LavenderColorScheme
 import eu.kanade.presentation.theme.colorscheme.MidnightDuskColorScheme
 import eu.kanade.presentation.theme.colorscheme.MonetColorScheme
@@ -43,7 +44,7 @@ fun TachiyomiTheme(
 
 @Composable
 fun TachiyomiPreviewTheme(
-    appTheme: AppTheme = AppTheme.DEFAULT,
+    appTheme: AppTheme = AppTheme.INKCURL,
     isAmoled: Boolean = false,
     content: @Composable () -> Unit,
 ) = BaseTachiyomiTheme(appTheme, isAmoled, content)
@@ -69,7 +70,7 @@ private fun BaseTachiyomiTheme(
     )
 }
 
-private fun getThemeColorScheme(
+internal fun getThemeColorScheme(
     context: Context,
     appTheme: AppTheme,
     isDark: Boolean,
@@ -78,7 +79,7 @@ private fun getThemeColorScheme(
     val colorScheme = if (appTheme == AppTheme.MONET) {
         MonetColorScheme(context)
     } else {
-        colorSchemes.getOrDefault(appTheme, TachiyomiColorScheme)
+        colorSchemes.getOrDefault(appTheme, InkCurlColorScheme)
     }
     return colorScheme.getColorScheme(
         isDark = isDark,
@@ -87,7 +88,8 @@ private fun getThemeColorScheme(
     )
 }
 
-private val colorSchemes: Map<AppTheme, BaseColorScheme> = mapOf(
+internal val colorSchemes: Map<AppTheme, BaseColorScheme> = mapOf(
+    AppTheme.INKCURL to InkCurlColorScheme,
     AppTheme.DEFAULT to TachiyomiColorScheme,
     AppTheme.CATPPUCCIN to CatppuccinColorScheme,
     AppTheme.TOKYONIGHT to TokyoNightColorScheme,

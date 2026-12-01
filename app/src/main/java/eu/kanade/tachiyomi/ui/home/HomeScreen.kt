@@ -2,38 +2,67 @@ package eu.kanade.tachiyomi.ui.home
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
-import androidx.compose.material3.adaptive.navigationsuite.rememberNavigationSuiteScaffoldState
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.TabNavigator
-import eu.kanade.presentation.theme.paperChromeColor
-import eu.kanade.presentation.theme.warmNavIndicatorColor
+import eu.kanade.presentation.theme.glassChrome
+import eu.kanade.presentation.theme.inkCurlAccent
 import eu.kanade.presentation.util.Screen
-import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.ui.browse.BrowseTab
 import eu.kanade.tachiyomi.ui.download.DownloadQueueScreen
 import eu.kanade.tachiyomi.ui.history.HistoryTab
@@ -47,9 +76,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.KeyboardArrowLeft
+import mihon.icons.materialsymbols.rounded.KeyboardArrowRight
+import mihon.icons.materialsymbols.rounded.SwapCalls
 import soup.compose.material.motion.animation.materialFadeThroughIn
 import soup.compose.material.motion.animation.materialFadeThroughOut
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.material.LocalFloatingBottomPadding
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -65,6 +99,9 @@ object HomeScreen : Screen() {
     @Suppress("ConstPropertyName")
     private const val TabNavigatorKey = "HomeTabs"
 
+    private val PillOuterVerticalMargin = 10.dp
+    private val PillFallbackHeight = 64.dp
+
     private val TABS = listOf(
         LibraryTab,
         UpdatesTab,
@@ -76,45 +113,53 @@ object HomeScreen : Screen() {
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
+        val context = LocalContext.current
+        val density = LocalDensity.current
+        val uiPreferences = remember(context) { context.appGraph.uiPreferences }
+
+        val dockEnd by produceState(initialValue = uiPreferences.floatingNavDockEnd.get(), uiPreferences) {
+            uiPreferences.floatingNavDockEnd.changes().collectLatest { value = it }
+        }
+        val collapsedPref by produceState(initialValue = uiPreferences.floatingNavCollapsed.get(), uiPreferences) {
+            uiPreferences.floatingNavCollapsed.changes().collectLatest { value = it }
+        }
+
+        var requestedVisible by remember { mutableStateOf(true) }
+        var measuredPillHeightPx by remember { mutableIntStateOf(0) }
+
+        LaunchedEffect(Unit) {
+            showBottomNavEvent.receiveAsFlow().collectLatest { show ->
+                requestedVisible = show
+            }
+        }
+
+        val floatingBottomClearance = if (!requestedVisible) {
+            0.dp
+        } else {
+            val pillHeight = if (measuredPillHeightPx > 0) {
+                with(density) { measuredPillHeightPx.toDp() }
+            } else {
+                PillFallbackHeight
+            }
+            pillHeight + PillOuterVerticalMargin * 2
+        }
+
         TabNavigator(
             tab = LibraryTab,
             key = TabNavigatorKey,
         ) { tabNavigator ->
-            // Provide usable navigator to content screen
-            CompositionLocalProvider(LocalNavigator provides navigator) {
-                val tabletUi = isTabletUi()
-                val navigationSuiteType = if (tabletUi) {
-                    NavigationSuiteType.NavigationRail
-                } else {
-                    NavigationSuiteType.NavigationBar
-                }
-                val navigationSuiteState = rememberNavigationSuiteScaffoldState()
-                LaunchedEffect(navigationSuiteState, tabletUi) {
-                    if (tabletUi) navigationSuiteState.show()
-                    showBottomNavEvent.receiveAsFlow().collectLatest { show ->
-                        if (tabletUi || show) {
-                            navigationSuiteState.show()
-                        } else {
-                            navigationSuiteState.hide()
-                        }
-                    }
-                }
+            CompositionLocalProvider(
+                LocalNavigator provides navigator,
+                LocalFloatingBottomPadding provides floatingBottomClearance,
+            ) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val navState = FloatingNavPolicy.resolve(
+                        availableWidthDp = maxWidth.value,
+                        dockEnd = dockEnd,
+                        collapsedPreference = collapsedPref,
+                        requestedVisible = requestedVisible,
+                    )
 
-                NavigationSuiteScaffold(
-                    navigationSuiteType = navigationSuiteType,
-                    state = navigationSuiteState,
-                    // Warm paper/glass chrome from InkCurlTokens, not stock Material
-                    // surface tints — this scaffold is shared, so the one change
-                    // themes the rail/bottom bar on all five screens at once.
-                    navigationSuiteColors = NavigationSuiteDefaults.colors(
-                        navigationBarContainerColor = MaterialTheme.paperChromeColor,
-                        navigationRailContainerColor = MaterialTheme.paperChromeColor,
-                    ),
-                    navigationItemVerticalArrangement = Arrangement.Center,
-                    navigationItems = {
-                        TABS.fastForEach { NavigationSuiteItem(it, navigationSuiteType) }
-                    },
-                ) {
                     AnimatedContent(
                         targetState = tabNavigator.current,
                         transitionSpec = {
@@ -124,10 +169,32 @@ object HomeScreen : Screen() {
                             ) togetherWith materialFadeThroughOut(durationMillis = TabFadeDuration)
                         },
                         label = "tabContent",
+                        modifier = Modifier.fillMaxSize(),
                     ) {
                         tabNavigator.saveableState(key = "currentTab", it) {
                             it.Content()
                         }
+                    }
+
+                    AnimatedVisibility(
+                        visible = navState.isVisible,
+                        enter = fadeIn() + slideInVertically { it / 2 },
+                        exit = fadeOut() + slideOutVertically { it / 2 },
+                        modifier = Modifier
+                            .align(navState.alignment)
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(
+                                horizontal = if (navState.isWideDockable) 20.dp else 12.dp,
+                                vertical = PillOuterVerticalMargin,
+                            ),
+                    ) {
+                        FloatingGlassNavPill(
+                            navState = navState,
+                            dockEnd = dockEnd,
+                            onFlipDock = { uiPreferences.floatingNavDockEnd.set(!dockEnd) },
+                            onToggleCollapsed = { uiPreferences.floatingNavCollapsed.set(!collapsedPref) },
+                            modifier = Modifier.onSizeChanged { measuredPillHeightPx = it.height },
+                        )
                     }
                 }
             }
@@ -171,60 +238,264 @@ object HomeScreen : Screen() {
     }
 
     @Composable
-    private fun NavigationSuiteItem(
-        tab: eu.kanade.presentation.util.Tab,
-        navigationSuiteType: NavigationSuiteType,
+    private fun FloatingGlassNavPill(
+        navState: FloatingNavResolvedState,
+        dockEnd: Boolean,
+        onFlipDock: () -> Unit,
+        onToggleCollapsed: () -> Unit,
+        modifier: Modifier = Modifier,
     ) {
+        val tabNavigator = LocalTabNavigator.current
+        val currentTab = tabNavigator.current
+
+        Row(
+            modifier = modifier
+                .wrapContentWidth()
+                .glassChrome(RoundedCornerShape(32.dp))
+                .animateContentSize()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (navState.isCollapsedPill) {
+                val expandIcon = if (dockEnd) {
+                    MaterialSymbols.Rounded.KeyboardArrowLeft
+                } else {
+                    MaterialSymbols.Rounded.KeyboardArrowRight
+                }
+                if (dockEnd) {
+                    IconButton(
+                        onClick = onToggleCollapsed,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = expandIcon,
+                            contentDescription = stringResource(MR.strings.action_expand_nav_pill),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                CollapsedActivePillItem(
+                    tab = currentTab,
+                    hasAnyUnreadBadge = hasAnyNavBadge(),
+                    onExpand = onToggleCollapsed,
+                )
+                if (!dockEnd) {
+                    IconButton(
+                        onClick = onToggleCollapsed,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = expandIcon,
+                            contentDescription = stringResource(MR.strings.action_expand_nav_pill),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                if (navState.isWideDockable && !dockEnd) {
+                    WideDockControls(
+                        dockEnd = false,
+                        onFlipDock = onFlipDock,
+                        onCollapse = onToggleCollapsed,
+                    )
+                    VerticalDivider(
+                        modifier = Modifier
+                            .height(24.dp)
+                            .padding(horizontal = 2.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    )
+                }
+
+                TABS.fastForEach { tab ->
+                    FloatingNavItem(tab = tab)
+                }
+
+                if (navState.isWideDockable && dockEnd) {
+                    VerticalDivider(
+                        modifier = Modifier
+                            .height(24.dp)
+                            .padding(horizontal = 2.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    )
+                    WideDockControls(
+                        dockEnd = true,
+                        onFlipDock = onFlipDock,
+                        onCollapse = onToggleCollapsed,
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun WideDockControls(
+        dockEnd: Boolean,
+        onFlipDock: () -> Unit,
+        onCollapse: () -> Unit,
+    ) {
+        val collapseIcon = if (dockEnd) {
+            MaterialSymbols.Rounded.KeyboardArrowRight
+        } else {
+            MaterialSymbols.Rounded.KeyboardArrowLeft
+        }
+        IconButton(
+            onClick = onFlipDock,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = MaterialSymbols.Rounded.SwapCalls,
+                contentDescription = stringResource(
+                    if (dockEnd) MR.strings.action_dock_nav_left else MR.strings.action_dock_nav_right,
+                ),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(
+            onClick = onCollapse,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = collapseIcon,
+                contentDescription = stringResource(MR.strings.action_collapse_nav_pill),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+
+    @Composable
+    private fun CollapsedActivePillItem(
+        tab: cafe.adriel.voyager.navigator.tab.Tab,
+        hasAnyUnreadBadge: Boolean,
+        onExpand: () -> Unit,
+    ) {
+        val label = if (tab is BrowseTab) {
+            stringResource(MR.strings.tab_new_stories)
+        } else {
+            tab.options.title
+        }
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.onSurface)
+                .clickable(
+                    role = Role.Button,
+                    onClick = onExpand,
+                )
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BadgedBox(
+                badge = {
+                    if (hasAnyUnreadBadge) {
+                        Badge(
+                            containerColor = MaterialTheme.inkCurlAccent,
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape),
+                        )
+                    }
+                },
+            ) {
+                Icon(
+                    painter = tab.options.icon!!,
+                    contentDescription = label,
+                    tint = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.surface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+
+    @Composable
+    private fun FloatingNavItem(tab: eu.kanade.presentation.util.Tab) {
         val tabNavigator = LocalTabNavigator.current
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
         val selected = tabNavigator.current::class == tab::class
-        NavigationSuiteItem(
-            navigationSuiteType = navigationSuiteType,
-            selected = selected,
-            onClick = {
-                if (!selected) {
-                    tabNavigator.current = tab
-                } else {
-                    scope.launch { tab.onReselect(navigator) }
-                }
-            },
-            icon = {
+        val label = if (tab is BrowseTab) {
+            stringResource(MR.strings.tab_new_stories)
+        } else {
+            tab.options.title
+        }
+        val badge = tabBadge(tab)
+
+        val containerColor = if (selected) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+        }
+        val contentColor = if (selected) {
+            MaterialTheme.colorScheme.surface
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(24.dp))
+                .background(containerColor)
+                .clickable(
+                    role = Role.Tab,
+                    onClick = {
+                        if (!selected) {
+                            tabNavigator.current = tab
+                        } else {
+                            scope.launch { tab.onReselect(navigator) }
+                        }
+                    },
+                )
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            BadgedBox(
+                badge = { badge?.invoke() },
+            ) {
                 Icon(
                     painter = tab.options.icon!!,
-                    contentDescription = tab.options.title,
+                    contentDescription = label,
+                    tint = contentColor,
+                    modifier = Modifier.size(22.dp),
                 )
-            },
-            label = {
-                Text(
-                    // The Browse tab's full name ("Get New Stories") lives in its screen
-                    // header; the bar uses a short label that always fits, never ellipsised.
-                    text = if (tab is BrowseTab) {
-                        stringResource(MR.strings.tab_new_stories)
-                    } else {
-                        tab.options.title
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            badge = tabBadge(tab),
-            // Warm InkCurl item colours: the stock selected indicator is a
-            // lavender secondaryContainer pill — replace it (and the selected
-            // icon/text tints) with the warm paper tokens, on both the bottom
-            // bar and the rail. Unselected items keep the theme's surface tones.
-            // This NavigationSuiteItem version takes the unified
-            // NavigationItemColors, so one colours object serves bar and rail.
-            colors = ShortNavigationBarItemDefaults.colors(
-                selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                selectedTextColorTopIconPosition = MaterialTheme.colorScheme.onSurface,
-                selectedTextColorStartIconPosition = MaterialTheme.colorScheme.onSurface,
-                selectedIndicatorColor = MaterialTheme.warmNavIndicatorColor,
-                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-        )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+
+    @Composable
+    private fun hasAnyNavBadge(): Boolean {
+        val context = LocalContext.current
+        val total by produceState(initialValue = 0) {
+            val graph = context.appGraph
+            combine(
+                graph.libraryPreferences.newShowUpdatesCount.changes(),
+                graph.libraryPreferences.newUpdatesCount.changes(),
+                graph.sourcePreferences.extensionUpdatesCount.changes(),
+            ) { showUpdates, updatesCount, extCount ->
+                (if (showUpdates) updatesCount else 0) + extCount
+            }
+                .collectLatest { value = it }
+        }
+        return total > 0
     }
 
     @Composable
@@ -253,7 +524,10 @@ object HomeScreen : Screen() {
         }
         if (count <= 0) return null
         return {
-            Badge {
+            Badge(
+                containerColor = MaterialTheme.inkCurlAccent,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ) {
                 val desc = when (tab) {
                     is UpdatesTab -> pluralStringResource(
                         MR.plurals.notification_chapters_generic,
