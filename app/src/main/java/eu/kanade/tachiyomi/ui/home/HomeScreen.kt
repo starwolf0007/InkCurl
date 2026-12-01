@@ -50,6 +50,7 @@ import soup.compose.material.motion.animation.materialFadeThroughIn
 import soup.compose.material.motion.animation.materialFadeThroughOut
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.pluralStringResource
+import tachiyomi.presentation.core.i18n.stringResource
 
 object HomeScreen : Screen() {
 
@@ -102,8 +103,10 @@ object HomeScreen : Screen() {
                     navigationSuiteType = navigationSuiteType,
                     state = navigationSuiteState,
                     navigationSuiteColors = NavigationSuiteDefaults.colors(
+                        navigationBarContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                         navigationRailContainerColor = MaterialTheme.colorScheme
-                            .surfaceColorAtElevation(3.dp),
+                            .surfaceColorAtElevation(3.dp)
+                            .copy(alpha = 0.92f),
                     ),
                     navigationItemVerticalArrangement = Arrangement.Center,
                     navigationItems = {
@@ -192,7 +195,13 @@ object HomeScreen : Screen() {
             },
             label = {
                 Text(
-                    text = tab.options.title,
+                    // The Browse tab's full name ("Get New Stories") lives in its screen
+                    // header; the bar uses a short label that always fits, never ellipsised.
+                    text = if (tab is BrowseTab) {
+                        stringResource(MR.strings.tab_new_stories)
+                    } else {
+                        tab.options.title
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

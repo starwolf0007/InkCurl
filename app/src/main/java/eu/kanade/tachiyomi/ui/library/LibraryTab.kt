@@ -185,6 +185,7 @@ data object LibraryTab : Tab {
                     }
                     LibraryHomeContent(
                         continueReading = state.continueReading,
+                        continueReadingPages = state.continueReadingPages,
                         items = state.homeItems,
                         magazineItems = state.magazineItems,
                         magazineIds = state.magazineIds,
