@@ -66,6 +66,7 @@ import tachiyomi.i18n.MR
 import java.io.File
 import java.io.IOException
 import java.util.Locale
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -87,6 +88,8 @@ class Downloader(
     private val getTracks: GetTracks,
     private val store: DownloadStore,
     private val notifier: DownloadNotifier,
+    private val verifier: DownloadVerifier,
+    private val healthStore: DownloadHealthStore,
 ) {
     /**
      * Queue where active downloads are kept.
@@ -526,6 +529,11 @@ class Downloader(
             }
             cache.addChapter(chapterDirname, mangaDir, download.manga)
 
+            // Smart Downloads (item 6): cheap health check of the finished chapter
+            // where it sits — page count plus first/last page decodes. A failure is
+            // recorded for the series page, never raised: the download itself stands.
+            verifyFinishedDownload(download, mangaDir, chapterDirname, pageList.size)
+
             DiskUtil.createNoMediaFile(tmpDir, context)
 
             download.status = Download.State.DOWNLOADED
@@ -723,6 +731,42 @@ class Downloader(
             }
         }
         return downloadedImagesCount == downloadPageCount
+    }
+
+    /**
+     * Smart Downloads (item 6): verifies a just-finished download in place and records
+     * the result in the health store. Never throws: a verification problem must not
+     * fail the download itself.
+     */
+    private suspend fun verifyFinishedDownload(
+        download: Download,
+        mangaDir: UniFile,
+        chapterDirname: String,
+        expectedPages: Int,
+    ) {
+        try {
+            val chapterFile = mangaDir.findFile(chapterDirname)
+                ?: mangaDir.findFile("$chapterDirname.cbz")
+                ?: return
+            val result = verifier.verify(chapterFile, expectedPages)
+            healthStore.record(
+                DownloadHealthRecord(
+                    mangaId = download.manga.id,
+                    chapterId = download.chapter.id,
+                    expectedPages = expectedPages,
+                    broken = result.broken,
+                    checkedAtMillis = Clock.System.now().toEpochMilliseconds(),
+                ),
+            )
+            if (result.broken) {
+                logcat(LogPriority.WARN) {
+                    "Downloaded chapter failed verification: ${download.chapter.name} ${result.problems}"
+                }
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            logcat(LogPriority.ERROR, e) { "Failed to verify finished download: ${download.chapter.name}" }
+        }
     }
 
     /**
