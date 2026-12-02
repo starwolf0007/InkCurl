@@ -83,6 +83,8 @@ import mihon.icons.materialsymbols.rounded.SwapCalls
 import soup.compose.material.motion.animation.materialFadeThroughIn
 import soup.compose.material.motion.animation.materialFadeThroughOut
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.LocalModalOverlayTracker
+import tachiyomi.presentation.core.components.ModalOverlayTracker
 import tachiyomi.presentation.core.components.material.LocalFloatingBottomPadding
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
@@ -127,13 +129,19 @@ object HomeScreen : Screen() {
         var requestedVisible by remember { mutableStateOf(true) }
         var measuredPillHeightPx by remember { mutableIntStateOf(0) }
 
+        // Sheets composed inside the tabs register here while visible; the pill
+        // is drawn after the tab content in the box below, so it would sit on
+        // top of them — it hides instead until the last sheet dismisses.
+        val modalOverlayTracker = remember { ModalOverlayTracker() }
+        val modalOverlayVisible = modalOverlayTracker.isModalOverlayVisible
+
         LaunchedEffect(Unit) {
             showBottomNavEvent.receiveAsFlow().collectLatest { show ->
                 requestedVisible = show
             }
         }
 
-        val floatingBottomClearance = if (!requestedVisible) {
+        val floatingBottomClearance = if (!requestedVisible || modalOverlayVisible) {
             0.dp
         } else {
             val pillHeight = if (measuredPillHeightPx > 0) {
@@ -151,6 +159,7 @@ object HomeScreen : Screen() {
             CompositionLocalProvider(
                 LocalNavigator provides navigator,
                 LocalFloatingBottomPadding provides floatingBottomClearance,
+                LocalModalOverlayTracker provides modalOverlayTracker,
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val navState = FloatingNavPolicy.resolve(
@@ -177,7 +186,7 @@ object HomeScreen : Screen() {
                     }
 
                     AnimatedVisibility(
-                        visible = navState.isVisible,
+                        visible = navState.isVisible && !modalOverlayVisible,
                         enter = fadeIn() + slideInVertically { it / 2 },
                         exit = fadeOut() + slideOutVertically { it / 2 },
                         modifier = Modifier

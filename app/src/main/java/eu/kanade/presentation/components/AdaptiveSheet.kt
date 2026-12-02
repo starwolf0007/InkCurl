@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -14,6 +15,7 @@ import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.presentation.util.ScreenTransition
 import eu.kanade.presentation.util.isTabletUi
+import tachiyomi.presentation.core.components.LocalModalOverlayTracker
 import tachiyomi.presentation.core.components.AdaptiveSheet as AdaptiveSheetImpl
 
 @OptIn(InternalVoyagerApi::class)
@@ -67,6 +69,15 @@ fun AdaptiveSheet(
     content: @Composable () -> Unit,
 ) {
     val isTabletUi = isTabletUi()
+
+    // The Dialog window already layers this sheet above floating chrome, but
+    // register anyway so the chrome (HomeScreen's nav pill) hides uniformly
+    // while any sheet is up instead of sitting visible-but-dead beside it.
+    val overlayTracker = LocalModalOverlayTracker.current
+    DisposableEffect(overlayTracker) {
+        overlayTracker.overlayShown()
+        onDispose { overlayTracker.overlayHidden() }
+    }
 
     Dialog(
         onDismissRequest = onDismissRequest,
