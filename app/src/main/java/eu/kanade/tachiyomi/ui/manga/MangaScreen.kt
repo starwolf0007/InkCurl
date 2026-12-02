@@ -166,6 +166,9 @@ class MangaScreen(
             onChapterSelected = viewModel::toggleSelection,
             onAllChapterSelected = viewModel::toggleAllSelection,
             onInvertSelection = viewModel::invertSelection,
+            onRedownloadBrokenClicked = viewModel::redownloadBrokenDownloads.takeIf {
+                !successState.source.isLocalOrStub()
+            },
         )
 
         var showScanlatorsDialog by remember { mutableStateOf(false) }

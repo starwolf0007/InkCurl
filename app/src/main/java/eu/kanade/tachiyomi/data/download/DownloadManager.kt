@@ -54,6 +54,7 @@ class DownloadManager(
     private val downloadPreferences: DownloadPreferences,
     private val downloader: Downloader,
     private val pendingDeleter: DownloadPendingDeleter,
+    private val healthStore: DownloadHealthStore,
 ) {
 
     val isRunning: Boolean
@@ -291,6 +292,34 @@ class DownloadManager(
                 deleteManga(manga, source, removeQueued = false)
             }
         }
+    }
+
+    /**
+     * Smart Downloads (item 6): repairs broken downloads in place. The broken files
+     * are deleted and the chapters are queued again; read state and last page read
+     * live in the database and are untouched, so the reader keeps his place.
+     *
+     * Unlike [deleteChapters], the delete-after-read filters do not apply here: this
+     * is a repair the user asked for, and a read or bookmarked chapter can be broken.
+     *
+     * @param chapters the broken chapters to re-download.
+     * @param manga the manga of the chapters.
+     * @param source the source of the chapters.
+     */
+    suspend fun redownloadChapters(chapters: List<Chapter>, manga: Manga, source: Source) {
+        if (chapters.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            downloader.dequeue(chapters)
+
+            val (_, chapterDirs) = provider.findChapterDirs(chapters, manga, source)
+            chapterDirs.forEach { it.delete() }
+            cache.removeChapters(chapters, manga)
+
+            // The broken verdict goes with the broken files; the fresh download is
+            // verified again when it finishes.
+            healthStore.clear(chapters.map { it.id })
+        }
+        downloadChapters(manga, chapters)
     }
 
     /**

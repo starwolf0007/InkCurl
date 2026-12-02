@@ -36,6 +36,7 @@ import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
+import eu.kanade.tachiyomi.data.download.DownloadHealthStore
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
@@ -116,6 +117,7 @@ class MangaViewModel(
     private val trackChapter: TrackChapter,
     private val downloadManager: DownloadManager,
     private val downloadCache: DownloadCache,
+    private val downloadHealthStore: DownloadHealthStore,
     private val getMangaAndChapters: GetMangaWithChapters,
     private val getDuplicateLibraryManga: GetDuplicateLibraryManga,
     private val getAvailableScanlators: GetAvailableScanlators,
@@ -203,14 +205,24 @@ class MangaViewModel(
                 downloadManager.queueState,
             ) { mangaAndChapters, _, _ -> mangaAndChapters }
                 .collectLatest { (manga, chapters) ->
+                    val items = chapters.toChapterListItems(manga)
                     updateSuccessState {
                         it.copy(
                             manga = manga,
-                            chapters = chapters.toChapterListItems(manga),
+                            chapters = items,
+                            brokenDownloadedChapters = items.brokenDownloads(),
                             keepBehavior = effectiveKeepBehavior(manga),
                         )
                     }
                 }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadHealthStore.brokenByManga.collectLatest {
+                updateSuccessState { state ->
+                    state.copy(brokenDownloadedChapters = state.chapters.brokenDownloads())
+                }
+            }
         }
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -253,6 +265,7 @@ class MangaViewModel(
                     source = sourceManager.getOrStub(manga.source),
                     isFromSource = isFromSource,
                     chapters = chapters,
+                    brokenDownloadedChapters = chapters.brokenDownloads(),
                     availableScanlators = getAvailableScanlators.await(mangaId),
                     excludedScanlators = getExcludedScanlators.await(mangaId),
                     isRefreshingData = needRefreshInfo || needRefreshChapter,
@@ -926,6 +939,34 @@ class MangaViewModel(
         }
     }
 
+    /**
+     * Smart Downloads (item 6): the downloaded chapters currently recorded as broken,
+     * from the finish check and the idle verification sweep.
+     */
+    private fun List<ChapterList.Item>.brokenDownloads(): List<Chapter> {
+        val brokenIds = downloadHealthStore.brokenChapterIds(mangaId)
+        if (brokenIds.isEmpty()) return emptyList()
+        return filter { it.downloadState == Download.State.DOWNLOADED && it.chapter.id in brokenIds }
+            .map { it.chapter }
+    }
+
+    /**
+     * Smart Downloads (item 6): one-tap repair from the series page. The broken files
+     * are replaced with fresh downloads; read state and reading place are kept.
+     */
+    fun redownloadBrokenDownloads() {
+        val state = successState ?: return
+        val broken = state.brokenDownloadedChapters
+        if (broken.isEmpty()) return
+        appScope.launch {
+            try {
+                downloadManager.redownloadChapters(broken, state.manga, state.source)
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e)
+            }
+        }
+    }
+
     private fun downloadNewChapters(chapters: List<Chapter>) {
         appScope.launch {
             val manga = successState?.manga ?: return@launch
@@ -1212,6 +1253,8 @@ class MangaViewModel(
             val availableScanlators: Set<String>,
             val excludedScanlators: Set<String>,
             val trackingCount: Int = 0,
+            /** Smart Downloads (item 6): downloaded chapters recorded as broken. */
+            val brokenDownloadedChapters: List<Chapter> = emptyList(),
             val hasLoggedInTrackers: Boolean = false,
             val isRefreshingData: Boolean = false,
             val dialog: Dialog? = null,

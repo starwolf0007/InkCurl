@@ -40,7 +40,9 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.loader.ChapterLoader
 import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
+import eu.kanade.tachiyomi.ui.reader.loader.DownloadedSpreadPreloader
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
+import eu.kanade.tachiyomi.ui.reader.loader.isNearChapterEnd
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -49,6 +51,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
+import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.DevicePerformanceProfile
 import eu.kanade.tachiyomi.util.chapter.filterDownloaded
 import eu.kanade.tachiyomi.util.chapter.removeDuplicates
 import eu.kanade.tachiyomi.util.editCover
@@ -469,6 +472,9 @@ class ReaderViewModel(
 
     private var nextChapterPreloadJob: Job? = null
 
+    /** Smart Downloads (item 9): warms the next downloaded chapter's opening spread. */
+    private val spreadPreloader = DownloadedSpreadPreloader()
+
     /**
      * Preloads the next chapter of [chapters] once the current one has loaded, so it doesn't take bandwidth from the
      * pages being read. Skipped when loading ahead isn't allowed on this network.
@@ -581,7 +587,41 @@ class ReaderViewModel(
             downloadNextChapters()
         }
 
+        maybePreloadNextDownloadedSpread(page, pages)
+
         eventChannel.trySend(Event.PageChanged)
+    }
+
+    /**
+     * Smart Downloads (item 9): the downloaded-mode twin of [preloadNextChapterAfter].
+     * Near the end of a downloaded chapter, quietly pre-decodes the next downloaded
+     * chapter's opening spread so the chapter transition is instant. Everything here
+     * is local disk, so the load-ahead network gate does not apply.
+     */
+    private fun maybePreloadNextDownloadedSpread(page: ReaderPage, pages: List<ReaderPage>) {
+        // Only downloaded chapters have a spread worth warming on disk
+        if (page.chapter.pageLoader !is DownloadPageLoader) return
+        val budget = DevicePerformanceProfile.fromContext(context)
+        if (!isNearChapterEnd(page.index, pages.size, budget.preloadAhead)) return
+        val nextChapter = state.value.viewerChapters?.nextChapter ?: return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            // The same machinery the online preload uses to prepare a chapter
+            if (nextChapter.state !is ReaderChapter.State.Loaded) {
+                preload(nextChapter)
+            }
+            // The twin only touches downloaded chapters
+            if (nextChapter.pageLoader !is DownloadPageLoader) return@launch
+            val nextPages = nextChapter.pages ?: return@launch
+            val nextChapterId = nextChapter.chapter.id ?: return@launch
+            val displayMetrics = context.resources.displayMetrics
+            spreadPreloader.warmFirstSpread(
+                chapterId = nextChapterId,
+                pages = nextPages,
+                budget = budget,
+                maxDimensionPx = maxOf(displayMetrics.widthPixels, displayMetrics.heightPixels),
+            )
+        }
     }
 
     private fun downloadNextChapters() {

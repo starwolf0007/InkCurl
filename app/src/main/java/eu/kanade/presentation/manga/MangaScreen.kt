@@ -45,6 +45,7 @@ import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastMap
 import eu.kanade.presentation.components.relativeDateText
+import eu.kanade.presentation.manga.components.BrokenDownloadNotice
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.manga.components.ChapterHeader
 import eu.kanade.presentation.manga.components.ExpandableMangaDescription
@@ -126,6 +127,7 @@ fun MangaScreen(
     onChapterSelected: (ChapterList.Item, Boolean, Boolean) -> Unit,
     onAllChapterSelected: (Boolean) -> Unit,
     onInvertSelection: () -> Unit,
+    onRedownloadBrokenClicked: (() -> Unit)?,
 ) {
     val context = LocalContext.current
     val onCopyTagToClipboard: (tag: String) -> Unit = {
@@ -170,6 +172,7 @@ fun MangaScreen(
             onChapterSelected = onChapterSelected,
             onAllChapterSelected = onAllChapterSelected,
             onInvertSelection = onInvertSelection,
+            onRedownloadBrokenClicked = onRedownloadBrokenClicked,
         )
     } else {
         MangaScreenLargeImpl(
@@ -207,6 +210,7 @@ fun MangaScreen(
             onChapterSelected = onChapterSelected,
             onAllChapterSelected = onAllChapterSelected,
             onInvertSelection = onInvertSelection,
+            onRedownloadBrokenClicked = onRedownloadBrokenClicked,
         )
     }
 }
@@ -260,6 +264,7 @@ private fun MangaScreenSmallImpl(
     onChapterSelected: (ChapterList.Item, Boolean, Boolean) -> Unit,
     onAllChapterSelected: (Boolean) -> Unit,
     onInvertSelection: () -> Unit,
+    onRedownloadBrokenClicked: (() -> Unit)?,
 ) {
     val chapterListState = rememberLazyListState()
 
@@ -449,6 +454,8 @@ private fun MangaScreenSmallImpl(
                         onDownloadChapter = onDownloadChapter,
                         onChapterSelected = onChapterSelected,
                         onChapterSwipe = onChapterSwipe,
+                        brokenDownloadCount = state.brokenDownloadedChapters.size,
+                        onRedownloadBrokenClicked = onRedownloadBrokenClicked,
                     )
                 }
             }
@@ -505,6 +512,7 @@ fun MangaScreenLargeImpl(
     onChapterSelected: (ChapterList.Item, Boolean, Boolean) -> Unit,
     onAllChapterSelected: (Boolean) -> Unit,
     onInvertSelection: () -> Unit,
+    onRedownloadBrokenClicked: (() -> Unit)?,
 ) {
     val layoutDirection = LocalLayoutDirection.current
     val density = LocalDensity.current
@@ -689,6 +697,8 @@ fun MangaScreenLargeImpl(
                                 onDownloadChapter = onDownloadChapter,
                                 onChapterSelected = onChapterSelected,
                                 onChapterSwipe = onChapterSwipe,
+                                brokenDownloadCount = state.brokenDownloadedChapters.size,
+                                onRedownloadBrokenClicked = onRedownloadBrokenClicked,
                             )
                         }
                     }
@@ -750,7 +760,23 @@ private fun LazyListScope.sharedChapterItems(
     onDownloadChapter: ((List<ChapterList.Item>, ChapterDownloadAction) -> Unit)?,
     onChapterSelected: (ChapterList.Item, Boolean, Boolean) -> Unit,
     onChapterSwipe: (ChapterList.Item, LibraryPreferences.ChapterSwipeAction) -> Unit,
+    brokenDownloadCount: Int,
+    onRedownloadBrokenClicked: (() -> Unit)?,
 ) {
+    // Smart Downloads (item 6): the one plain line for broken downloads, above the
+    // chapter list. Only present when this series has a broken downloaded chapter.
+    if (brokenDownloadCount > 0 && onRedownloadBrokenClicked != null) {
+        item(
+            key = "broken-downloads",
+            contentType = MangaScreenItem.BROKEN_DOWNLOAD,
+        ) {
+            BrokenDownloadNotice(
+                brokenCount = brokenDownloadCount,
+                onRedownloadClicked = onRedownloadBrokenClicked,
+            )
+        }
+    }
+
     items(
         items = chapters,
         key = { item ->
