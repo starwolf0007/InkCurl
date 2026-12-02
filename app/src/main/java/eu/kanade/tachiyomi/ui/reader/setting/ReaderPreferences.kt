@@ -114,6 +114,10 @@ class ReaderPreferences(
 
     val imageScaleType: Preference<Int> = preferenceStore.getInt("pref_image_scale_type_key", 1)
 
+    // Stretch slice 1: Smart fit's target - the page covers this percentage of the
+    // viewport height on a folded-vertical window. Bryan's prototype pick: 80.
+    val smartFitFillPercent: Preference<Int> = preferenceStore.getInt("pref_smart_fit_fill_percent", 80)
+
     val zoomStart: Preference<Int> = preferenceStore.getInt("pref_zoom_start_key", 1)
 
     val readerTheme: Preference<Int> = preferenceStore.getInt("pref_reader_theme_key", 1)
@@ -415,11 +419,16 @@ class ReaderPreferences(
             MR.strings.scale_type_smart_fit,
         )
 
+        // Stretch slice 1: Stretch (2) and Smart fit (6) join the WebGPU list. Order must
+        // stay a subsequence of ImageScaleType above - both settings UIs map membership in
+        // this list back to the stored value by the entry's position in the full list.
         val ImageScaleTypeWebGpuViewer = listOf(
             MR.strings.scale_type_fit_screen,
+            MR.strings.scale_type_stretch,
             MR.strings.scale_type_fit_width,
             MR.strings.scale_type_fit_height,
             MR.strings.scale_type_original_size,
+            MR.strings.scale_type_smart_fit,
         )
 
         val ZoomStart = listOf(
