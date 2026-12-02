@@ -27,7 +27,7 @@ object SyncMerger {
         return merged.values.sortedWith(compareBy({ it.mangaId }, { it.url }))
     }
 
-    fun mergeEntry(local: SyncChapterEntry, remote: SyncChapterEntry>): SyncChapterEntry {
+    fun mergeEntry(local: SyncChapterEntry, remote: SyncChapterEntry): SyncChapterEntry {
         require(local.key() == remote.key()) {
             "Cannot merge entries for different chapters: ${local.key()} vs ${remote.key()}"
         }
