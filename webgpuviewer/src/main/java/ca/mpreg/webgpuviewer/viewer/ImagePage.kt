@@ -655,7 +655,7 @@ open class ImagePage {
         override fun pageRect(dst: GPUTexture): FloatArray? {
             val image = currentImage ?: return null
             if (image.mipmaps.isEmpty()) return null
-            return image.placement(dst, x, y, scale)
+            return image.placement(dst, x, y, scale, scale * homeStretchY)
         }
 
         override val backgroundColor: Int?
@@ -687,8 +687,8 @@ open class ImagePage {
             if (!linear || !masked) {
                 drawPageBackground(pass, dst, scale, maskedBackground = masked)
             }
-            forEachPlacedImage(dst, x, y, scale) { image, _, placeX, placeY, placeScale ->
-                for (tile in image.prepareTilesForRender(dst, placeX, placeY, placeScale)) {
+            forEachPlacedImage(dst, x, y, scale) { image, _, placeX, placeY, placeScale, placeScaleY ->
+                for (tile in image.prepareTilesForRender(dst, placeX, placeY, placeScale, placeScaleY)) {
                     RenderPage.drawTile(pass, dst, tile, variant)
                 }
             }
@@ -742,7 +742,7 @@ open class ImagePage {
                 val minY = minY(anchorScale)
                 val maxY = maxY(anchorScale)
                 val pixelsPerUnitX = parent.width.toFloat() * anchorScale
-                val pixelsPerUnitY = parent.height.toFloat() * anchorScale
+                val pixelsPerUnitY = parent.height.toFloat() * anchorScale * homeStretchY
                 return min(
                     boundProximity(this@ImageSingle.x, minX, maxX, pixelsPerUnitX),
                     boundProximity(this@ImageSingle.y, minY, maxY, pixelsPerUnitY)
@@ -800,7 +800,14 @@ open class ImagePage {
             x: Float,
             y: Float,
             scale: Float,
-            action: (image: Image, rect: FloatArray, placeX: Float, placeY: Float, placeScale: Float) -> Unit
+            action: (
+                image: Image,
+                rect: FloatArray,
+                placeX: Float,
+                placeY: Float,
+                placeScale: Float,
+                placeScaleY: Float,
+            ) -> Unit
         ) {
             // The snapshot is captured on the main thread and drawn later, so the page may have
             // been evicted since - its images' buffers are gone, and touching one throws.
@@ -813,8 +820,10 @@ open class ImagePage {
                     val placeY =
                         (this.y + y + WebGpuRenderer.offsetY) / imgScale - WebGpuRenderer.offsetY
                     val placeScale = this.scale * scale * imgScale
-                    val rect = img.placement(dst, placeX, placeY, placeScale)
-                    action(img, rect, placeX, placeY, placeScale)
+                    // The fit's vertical stretch rides along (1f unless Smart fit set it).
+                    val placeScaleY = placeScale * homeStretchY
+                    val rect = img.placement(dst, placeX, placeY, placeScale, placeScaleY)
+                    action(img, rect, placeX, placeY, placeScale, placeScaleY)
                 }
             }
         }
@@ -1572,6 +1581,16 @@ open class ImagePage {
             return minOf(parentWidth / w, parentHeight / h).coerceAtLeast(0.01f)
         }
 
+    /**
+     * Stretch slice 1: the home fit's extra vertical scale, on top of [homeScale] - 1f for
+     * every fit except Smart fit on a folded-vertical window, where the fit stretches the
+     * page taller than its aspect (see WebGpuViewer's fit-mode anchor). A property of the
+     * fit, not of user zoom: pinch ratios and [atHomeScale] stay scalar, and every Y-axis
+     * consumer (bounds, tile grid, draw transforms) uses `scale * homeStretchY` as its
+     * effective Y scale. Reset to 1f wherever the home fit is reset.
+     */
+    var homeStretchY: Float = 1f
+
     var homeX: Float = 0f
         get() {
             if (field != 0f) return field
@@ -1687,9 +1706,11 @@ open class ImagePage {
     private fun nudgedYBounds(scale: Float): Pair<Float, Float> {
         val parent = parent ?: return 0f to 0f
         val trimmed = scale >= homeScale
+        // Y geometry runs on the effective Y scale - the fit's stretch included.
+        val scaleY = scale * homeStretchY
         val (top, bottom) = yEdges(trimmed) ?: (0 to height)
         val (floor, natMax) = rawBounds(
-            height, top.toFloat(), bottom.toFloat(), parent.height, scale
+            height, top.toFloat(), bottom.toFloat(), parent.height, scaleY
         )
         val slack = floor > natMax
         val center = (floor + natMax) / 2f
@@ -1699,7 +1720,7 @@ open class ImagePage {
         }
 
         val fullPush =
-            if (isHalfWidth && !trimmed) 0f else parent.cutoutTopPx / (scale * parent.height)
+            if (isHalfWidth && !trimmed) 0f else parent.cutoutTopPx / (scaleY * parent.height)
         val pushed = natMax + fullPush
 
         if (slack) {

@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import kotlin.math.floor
 import kotlin.math.log2
+import kotlin.math.max
 import kotlin.math.round
 import kotlin.math.roundToInt
 
@@ -611,29 +612,41 @@ class Image private constructor(
      * [ca.mpreg.webgpuviewer.viewer.ImagePage.ImageSingle.pageRect]) with no reason to touch mip/tile
      * selection.
      */
-    fun placement(dst: GPUTexture, x: Float, y: Float, scale: Float): FloatArray =
-        placement(dst.width, dst.height, x, y, scale)
+    fun placement(dst: GPUTexture, x: Float, y: Float, scale: Float, scaleY: Float = scale): FloatArray =
+        placement(dst.width, dst.height, x, y, scale, scaleY)
 
     /** As [placement], for a surface of [dstWidth] x [dstHeight] - for callers off the GPU thread. */
-    fun placement(dstWidth: Int, dstHeight: Int, x: Float, y: Float, scale: Float): FloatArray {
+    fun placement(
+        dstWidth: Int, dstHeight: Int, x: Float, y: Float, scale: Float, scaleY: Float = scale
+    ): FloatArray {
         val adjustedX = x + this.x / dstWidth + WebGpuRenderer.offsetX
         val adjustedY = y + this.y / dstHeight + WebGpuRenderer.offsetY
         val x1 = 0.5f + scale * (adjustedX - 0.5f * width / dstWidth)
-        val y1 = 0.5f + scale * (adjustedY - 0.5f * height / dstHeight)
+        val y1 = 0.5f + scaleY * (adjustedY - 0.5f * height / dstHeight)
         return floatArrayOf(
-            x1, y1, x1 + scale * width / dstWidth, y1 + scale * height / dstHeight
+            x1, y1, x1 + scale * width / dstWidth, y1 + scaleY * height / dstHeight
         )
     }
 
     class MipMapForDraw(
-        val mipmap: Mipmap, val quad: Mipmap.Quad, val x: Float, val y: Float, val scale: Float
+        val mipmap: Mipmap,
+        val quad: Mipmap.Quad,
+        val x: Float,
+        val y: Float,
+        val scale: Float,
+        // Stretch slice 1: the draw's vertical scale (== scale unless anisotropic).
+        val scaleY: Float = scale
     )
 
-    fun prepareForRender(dst: GPUTexture, x: Float, y: Float, scale: Float): MipMapForDraw? {
+    fun prepareForRender(
+        dst: GPUTexture, x: Float, y: Float, scale: Float, scaleY: Float = scale
+    ): MipMapForDraw? {
         if (mipmaps.isEmpty()) return null
         if (isHdr) Hdr.noteHdrDrawn(this, hdrHeadroom)
 
-        var level = floor(log2(1 / scale)).toInt().coerceIn(0, mipmaps.size - 1)
+        // The level serves both axes, so pick by the larger scale - the sharper axis's need;
+        // the shader downsamples per axis from there. Isotropic draws are unaffected.
+        var level = floor(log2(1 / max(scale, scaleY))).toInt().coerceIn(0, mipmaps.size - 1)
 
         // Scale alone isn't enough: getQuad only promises half a tile either side of the view
         // centre, so the viewport must fit in one tile's texels. A <=2x2 grid binds in one go
@@ -644,7 +657,7 @@ class Image private constructor(
 
             // Source texels the viewport covers at this level.
             val visibleW = dst.width * m.scale / scale
-            val visibleH = dst.height * m.scale / scale
+            val visibleH = dst.height * m.scale / scaleY
             if (visibleW <= m.tilesize && visibleH <= m.tilesize) break
 
             level++
@@ -666,8 +679,9 @@ class Image private constructor(
             mipmap,
             quad,
             (0.5f / scale + adjustedX) * mipmap.scale + (quad.x - 0.5f * mipmap.width) / dst.width,
-            (0.5f / scale + adjustedY) * mipmap.scale + (quad.y - 0.5f * mipmap.height) / dst.height,
-            scale / mipmap.scale
+            (0.5f / scaleY + adjustedY) * mipmap.scale + (quad.y - 0.5f * mipmap.height) / dst.height,
+            scale / mipmap.scale,
+            scaleY / mipmap.scale
         )
     }
 
@@ -678,7 +692,9 @@ class Image private constructor(
         val uniform: GPUBuffer,
         val x: Float,
         val y: Float,
-        val scale: Float
+        val scale: Float,
+        // Stretch slice 1: the draw's vertical scale (== scale unless anisotropic).
+        val scaleY: Float = scale
     )
 
     /**
@@ -688,12 +704,13 @@ class Image private constructor(
      * guard is needed here since any viewport is just whichever tiles it happens to overlap.
      */
     fun prepareTilesForRender(
-        dst: GPUTexture, x: Float, y: Float, scale: Float
+        dst: GPUTexture, x: Float, y: Float, scale: Float, scaleY: Float = scale
     ): List<TileForDraw> {
         if (isHdr) Hdr.noteHdrDrawn(this, hdrHeadroom)
         if (mipmaps.isEmpty()) return emptyList()
 
-        val level = floor(log2(1 / scale)).toInt().coerceIn(0, mipmaps.size - 1)
+        // As prepareForRender: the level serves both axes, so pick by the larger scale.
+        val level = floor(log2(1 / max(scale, scaleY))).toInt().coerceIn(0, mipmaps.size - 1)
         val mipmap = mipmaps[level]
 
         val adjustedX = x + this.x / dst.width + WebGpuRenderer.offsetX
@@ -704,7 +721,7 @@ class Image private constructor(
         val cx = -adjustedX * dst.width * mipmap.scale + mipmap.width / 2f
         val cy = -adjustedY * dst.height * mipmap.scale + mipmap.height / 2f
         val halfW = dst.width * mipmap.scale / (2f * scale)
-        val halfH = dst.height * mipmap.scale / (2f * scale)
+        val halfH = dst.height * mipmap.scale / (2f * scaleY)
 
         return mipmap.tilesInRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH).map { tile ->
             // Same reconstruction prepareForRender uses for quad.x/quad.y, evaluated at this
@@ -715,8 +732,9 @@ class Image private constructor(
                 tile.view,
                 tile.uniform,
                 (0.5f / scale + adjustedX) * mipmap.scale + (tile.x - 0.5f * mipmap.width) / dst.width,
-                (0.5f / scale + adjustedY) * mipmap.scale + (tile.y - 0.5f * mipmap.height) / dst.height,
-                scale / mipmap.scale
+                (0.5f / scaleY + adjustedY) * mipmap.scale + (tile.y - 0.5f * mipmap.height) / dst.height,
+                scale / mipmap.scale,
+                scaleY / mipmap.scale
             )
         }
     }

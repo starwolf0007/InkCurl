@@ -61,9 +61,10 @@ import java.nio.ByteOrder
 object RenderPage {
     private val device get() = WebGpuRenderer.device
 
-    // Thread-local ByteBuffer to avoid per-frame allocation
+    // Thread-local ByteBuffer to avoid per-frame allocation. 64 bytes: the full-page
+    // Uniforms write is 36 (vec2 scale since stretch slice 1), the tile write 24.
     private val byteBufferLocal = ThreadLocal.withInitial {
-        ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder())
+        ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder())
     }
 
     /**
@@ -310,7 +311,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     private const val HEADER = """
 struct Uniforms {
     offset: vec2<f32>,
-    scale: f32,
+    scale: vec2<f32>,
     tile_size: f32,
     tiles_width: f32,
     tiles_height: f32,
@@ -427,7 +428,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     private const val TILE_HEADER = """
 struct TileUniforms {
     offset: vec2<f32>,
-    scale: f32,
+    scale: vec2<f32>,
     dst_width: f32,
     dst_height: f32,
 }
@@ -569,13 +570,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         y: Float,
         scale: Float,
         filtered: Filtered,
+        // Stretch slice 1: the draw's vertical scale, when it differs from [scale]
+        // (Smart fit's anisotropic home fit). Defaults to [scale] - every isotropic caller.
+        scaleY: Float = scale,
     ) {
-        val res = image.prepareForRender(dst, x, y, scale) ?: return
+        val res = image.prepareForRender(dst, x, y, scale, scaleY) ?: return
         // Decided here rather than per fragment: it is one value for the whole draw, and a shader
         // carrying both resolves needs registers for the union of them. Against
         // [Image.MipMapForDraw.scale], not the caller's - picking a mip level moves the scale the
-        // draw resolves at, and moves it toward 1, the very boundary being tested.
-        draw(pass, image, dst, res, if (res.scale < 1f) filtered.minify else filtered.magnify)
+        // draw resolves at, and moves it toward 1, the very boundary being tested. Anisotropic
+        // draws minify when either axis does - the minify resolve takes a per-axis footprint.
+        val minifies = minOf(res.scale, res.scaleY) < 1f
+        draw(pass, image, dst, res, if (minifies) filtered.minify else filtered.magnify)
     }
 
     /** Picks one of the 4 tile pipelines - shared by [renderFast] and [ImagePage.ImageSingle.renderPage]. */
@@ -600,8 +606,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         y: Float,
         scale: Float,
         linear: Boolean = true,
-        masked: Boolean = true
-    ) = renderImageTiled(pass, image, dst, x, y, scale, variantFor(linear, masked))
+        masked: Boolean = true,
+        // Stretch slice 1: see [render]'s scaleY.
+        scaleY: Float = scale
+    ) = renderImageTiled(pass, image, dst, x, y, scale, variantFor(linear, masked), scaleY)
 
     /** As [render], for [renderFast]/[ImagePage.ImageSingle.renderPage] - draws every tile separately. */
     private fun renderImageTiled(
@@ -611,9 +619,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         x: Float,
         y: Float,
         scale: Float,
-        variant: Variant
+        variant: Variant,
+        scaleY: Float = scale
     ) {
-        for (tile in image.prepareTilesForRender(dst, x, y, scale)) {
+        for (tile in image.prepareTilesForRender(dst, x, y, scale, scaleY)) {
             drawTile(pass, dst, tile, variant)
         }
     }
@@ -630,6 +639,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         byteBuffer.putFloat(res.x)
         byteBuffer.putFloat(res.y)
         byteBuffer.putFloat(res.scale)
+        byteBuffer.putFloat(res.scaleY)
         byteBuffer.putFloat(res.mipmap.tilesize.toFloat())
         byteBuffer.putFloat(res.mipmap.tilesCols.toFloat())
         byteBuffer.putFloat(res.mipmap.tilesRows.toFloat())
@@ -668,6 +678,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         byteBuffer.putFloat(tile.x)
         byteBuffer.putFloat(tile.y)
         byteBuffer.putFloat(tile.scale)
+        byteBuffer.putFloat(tile.scaleY)
         byteBuffer.putFloat(dst.width.toFloat())
         byteBuffer.putFloat(dst.height.toFloat())
         byteBuffer.flip()
