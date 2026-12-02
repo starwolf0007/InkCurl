@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer.webgpu
 
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
+import tachiyomi.presentation.core.components.adaptive.InkCurlWindowState
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation
 import eu.kanade.tachiyomi.ui.reader.viewer.navigation.BottomMenuNavigation
@@ -34,6 +35,26 @@ class WebGpuConfig(
 
     var imageScaleType = 1
         private set
+
+    /** Stretch slice 1: Smart fit's fill target, percent of viewport height (default 80). */
+    var smartFitFillPercent = 80
+        private set
+
+    /**
+     * Stretch slice 1: the reader window's adaptive state, pushed in by [WebGpuViewer]
+     * from the live surface size. Nothing upstream provides the Compose
+     * LocalInkCurlWindowState inside the reader, so the viewer resolves it itself.
+     */
+    var windowState: InkCurlWindowState = InkCurlWindowState.Default
+        private set
+
+    /** True when the window is a folded-vertical one - see [FoldedVerticalGate]. */
+    val isFoldedVertical: Boolean
+        get() = FoldedVerticalGate.isFoldedVertical(windowState)
+
+    fun updateWindowState(state: InkCurlWindowState) {
+        windowState = state
+    }
 
     var imageZoomType = ReaderPageImageView.ZoomStartPosition.LEFT
         private set
@@ -116,6 +137,11 @@ class WebGpuConfig(
         )
 
         readerPreferences.imageScaleType.register({ imageScaleType = it }, { imagePropertyChangedListener?.invoke() })
+
+        readerPreferences.smartFitFillPercent.register(
+            { smartFitFillPercent = it },
+            { imagePropertyChangedListener?.invoke() },
+        )
 
         readerPreferences.zoomStart.register({ zoomTypeFromPreference(it) }, { imagePropertyChangedListener?.invoke() })
 

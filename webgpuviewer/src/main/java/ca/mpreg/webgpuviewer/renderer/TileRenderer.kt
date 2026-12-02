@@ -104,12 +104,14 @@ internal fun solveImagePlacement(
     imageScale: Float,
     image: Image,
     dstWidth: Float,
-    dstHeight: Float
+    dstHeight: Float,
+    // Stretch slice 1: the placement's vertical scale, when it differs from [imageScale].
+    imageScaleY: Float = imageScale
 ): Pair<Float, Float> {
     val x =
         (targetX - dstWidth / 2f) / (imageScale * dstWidth) - image.x / dstWidth - WebGpuRenderer.offsetX
     val y =
-        (targetY - dstHeight / 2f) / (imageScale * dstHeight) - image.y / dstHeight - WebGpuRenderer.offsetY
+        (targetY - dstHeight / 2f) / (imageScaleY * dstHeight) - image.y / dstHeight - WebGpuRenderer.offsetY
     return x to y
 }
 
@@ -489,6 +491,10 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
      * cut a tile, and [drawCore], which decides whether one cut plain is owed an upgrade.
      */
     private fun rescalerApplies(st: PageTiles): Boolean {
+        // Stretch slice 1: the staged rescalers resize isotropically (one span, one halo) -
+        // an anisotropically stretched grid resolves through the plain path instead, whose
+        // shader resolves take a per-axis scale.
+        if (st.scaleY != st.scale) return false
         val rescaler: Rescaler = if (st.scale >= 1f) upscaler else downscaler
         return rescaler.factor > 1 && rescaler.supported &&
                 rescaler.appliesAt(st.scale) && rescaler.fits(st.tileSize)
@@ -644,13 +650,14 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
         return ceil(sqrt(slabs.toFloat())).toInt().coerceAtLeast(1) * SLAB_SIZE
     }
 
-    private fun newGrid(page: ImagePage.ImageSingle, pageScale: Float) = PageTiles(
-        pageScale, page, device.createBuffer(
-            GPUBufferDescriptor(
-                size = FRAME_UNIFORM_BYTES, usage = BufferUsage.Uniform or BufferUsage.CopyDst
-            )
-        ), preferredTileSize
-    )
+    private fun newGrid(page: ImagePage.ImageSingle, pageScale: Float, pageScaleY: Float = pageScale) =
+        PageTiles(
+            pageScale, page, device.createBuffer(
+                GPUBufferDescriptor(
+                    size = FRAME_UNIFORM_BYTES, usage = BufferUsage.Uniform or BufferUsage.CopyDst
+                )
+            ), preferredTileSize, pageScaleY
+        )
 
     /**
      * Release the grid longest without a draw, to get whole slabs back. Never one on screen: its
@@ -688,6 +695,12 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
         val frameUniform: GPUBuffer,
         /** Cut at this size until the grid is wiped, which is when it adopts a new preferred one. */
         var tileSize: Int,
+        /**
+         * Stretch slice 1: the grid's vertical scale - [scale] times the page's home
+         * stretch. Equals [scale] for every isotropic grid; part of the grid's identity
+         * like [scale], so a stretch change re-cuts the grid.
+         */
+        var scaleY: Float = scale,
     ) {
         /** [ImagePage.ImageSingle.contentVersion] the tiles were cut from. */
         var contentVersion = page.contentVersion
@@ -982,7 +995,12 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
      * actually is this frame - tiles then can't stand in for a live draw of it.
      */
     private class PagedAnchor(
-        val pageScale: Float, val anchorX: Float, val anchorY: Float, val pinned: Boolean
+        val pageScale: Float,
+        val anchorX: Float,
+        val anchorY: Float,
+        val pinned: Boolean,
+        // Stretch slice 1: the anchor's vertical scale (== pageScale unless stretched).
+        val pageScaleY: Float = pageScale
     )
 
     private fun pagedAnchor(
@@ -997,11 +1015,14 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
         val effectivePageY = if (goingHome) page.animationTargetY ?: page.y else page.y
         val effectivePageScale = if (goingHome) page.homeScale else page.scale
         val pageScale = effectivePageScale * scale
+        // The page's Y position lives in stretched geometry, so its centre lands by the
+        // vertical scale - the same effective scale the draw transform resolves with.
+        val pageScaleY = pageScale * page.homeStretchY
         val anchorX =
             dst.width / 2f + pageScale * ((effectivePageX + x + WebGpuRenderer.offsetX) * dst.width)
         val anchorY =
-            dst.height / 2f + pageScale * ((effectivePageY + y + WebGpuRenderer.offsetY) * dst.height)
-        return PagedAnchor(pageScale, anchorX, anchorY, goingHome)
+            dst.height / 2f + pageScaleY * ((effectivePageY + y + WebGpuRenderer.offsetY) * dst.height)
+        return PagedAnchor(pageScale, anchorX, anchorY, goingHome, pageScaleY)
     }
 
     /**
@@ -1033,11 +1054,13 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
         anchorY: Float,
         centerYOffset: Float,
         pageScale: Float,
-        tileSize: Int
+        tileSize: Int,
+        // Stretch slice 1: the grid's vertical scale - the page's extent is taller by it.
+        pageScaleY: Float = pageScale
     ): GridPlacement? {
         val ts = tileSize.toFloat()
         val (leftHalf, rightHalf) = pageHorizontalExtent(page, pageScale)
-        val halfH = pageScale * page.height / 2f
+        val halfH = pageScaleY * page.height / 2f
         if (leftHalf + rightHalf <= 0f || halfH <= 0f) return null
 
         val wantL = max(-anchorX - ts, -leftHalf)
@@ -1144,10 +1167,10 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
         val st = pages[page] ?: return null
         val a = pagedAnchor(page, dst, 0f, 0f, 1f)
         if (st.contentVersion != page.contentVersion || st.scale != a.pageScale ||
-            st.tileSize != preferredTileSize
+            st.scaleY != a.pageScaleY || st.tileSize != preferredTileSize
         ) return emptySet()
         val gp =
-            gridPlacement(page, dst, a.anchorX, a.anchorY, 0f, a.pageScale, st.tileSize)
+            gridPlacement(page, dst, a.anchorX, a.anchorY, 0f, a.pageScale, st.tileSize, a.pageScaleY)
                 ?: return null
         if (gp.wantL >= gp.wantR || gp.wantT >= gp.wantB) return emptySet()
 
@@ -1179,21 +1202,22 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
         viewportHeight = dst.height
 
         val a = pagedAnchor(page, dst, 0f, 0f, 1f)
-        val st = pages.getOrPut(page) { newGrid(page, a.pageScale) }
+        val st = pages.getOrPut(page) { newGrid(page, a.pageScale, a.pageScaleY) }
 
         val version = page.contentVersion
-        if (st.scale != a.pageScale || st.tileSize != preferredTileSize ||
+        if (st.scale != a.pageScale || st.scaleY != a.pageScaleY || st.tileSize != preferredTileSize ||
             st.contentVersion != version
         ) {
             releaseTiles(st)
             st.pending.clear()
             st.scale = a.pageScale
+            st.scaleY = a.pageScaleY
             st.tileSize = preferredTileSize
             st.contentVersion = version
         }
         st.stable = true
 
-        val gp = gridPlacement(page, dst, a.anchorX, a.anchorY, 0f, a.pageScale, st.tileSize)
+        val gp = gridPlacement(page, dst, a.anchorX, a.anchorY, 0f, a.pageScale, st.tileSize, a.pageScaleY)
             ?: return
         if (gp.wantL >= gp.wantR || gp.wantT >= gp.wantB) return
 
@@ -1273,7 +1297,8 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
             a.pageScale,
             page.isScaleAnimating,
             applyRetainWindow = true,
-            useStencilMask = true
+            useStencilMask = true,
+            pageScaleY = a.pageScaleY
         )
         // Never "covered" off a pinned grid: it sits at the animation's target, so the live draw
         // is the only thing showing the page where it is mid-animation.
@@ -1336,7 +1361,9 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
         pageScale: Float,
         suppressGeneration: Boolean,
         applyRetainWindow: Boolean,
-        useStencilMask: Boolean = false
+        useStencilMask: Boolean = false,
+        // Stretch slice 1: the grid's vertical scale (== pageScale unless stretched).
+        pageScaleY: Float = pageScale
     ): Boolean {
         if (page.destroyed || !page.highQuality || page.isAnimated) return false
         if (!page.hasUploadedImage) return false
@@ -1347,7 +1374,7 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
         viewportWidth = dst.width
         viewportHeight = dst.height
 
-        val st = pages.getOrPut(page) { newGrid(page, pageScale) }
+        val st = pages.getOrPut(page) { newGrid(page, pageScale, pageScaleY) }
 
         if (applyRetainWindow) {
             // getOrPut just moved page to the end of this access-ordered map - trim the front
@@ -1362,7 +1389,7 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
         }
 
         val version = page.contentVersion
-        if (st.scale != pageScale || st.centerYOffset != centerYOffset ||
+        if (st.scale != pageScale || st.scaleY != pageScaleY || st.centerYOffset != centerYOffset ||
             st.tileSize != preferredTileSize || st.contentVersion != version
         ) {
             // A changed centerYOffset at fixed scale means a placeholder corrected its guessed
@@ -1371,6 +1398,7 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
             releaseTiles(st)
             st.pending.clear()
             st.scale = pageScale
+            st.scaleY = pageScaleY
             st.tileSize = preferredTileSize
             st.contentVersion = version
             st.stable = false
@@ -1385,7 +1413,7 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
         st.centerYOffset = centerYOffset
 
         val gp =
-            gridPlacement(page, dst, anchorX, anchorY, centerYOffset, pageScale, st.tileSize)
+            gridPlacement(page, dst, anchorX, anchorY, centerYOffset, pageScale, st.tileSize, pageScaleY)
         if (gp == null) {
             st.pending.clear()
             return false
@@ -1832,6 +1860,10 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
         // destination without moving the tile within it.
         val ts = tileSize.toFloat()
         val s = scale
+        // The Y counterpart of [s]: the grid's stretch carried across the same step [s]
+        // took from [st.scale] (identity for plain renders, the first-step ratio for the
+        // staged rescaler - which never runs on a stretched grid, see [rescalerApplies]).
+        val sY = scale * (st.scaleY / st.scale)
         val centerY = st.centerYOffset * (scale / st.scale)
         val dst = ts + 2f * inset
         val filtered = filtered()
@@ -1840,10 +1872,11 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
             st.page.forEachImage { image, srcOffsetX, imageScale ->
                 if (image.mipmaps.isNotEmpty()) {
                     val si = s * imageScale
+                    val siY = sY * imageScale
                     val targetX = -tx * ts + inset + s * srcOffsetX + si * image.x
-                    val targetY = centerY - ty * ts + inset + si * image.y
-                    val (x, y) = solveImagePlacement(targetX, targetY, si, image, dst, dst)
-                    RenderPage.render(pass, image, texture, x, y, si, filtered)
+                    val targetY = centerY - ty * ts + inset + siY * image.y
+                    val (x, y) = solveImagePlacement(targetX, targetY, si, image, dst, dst, siY)
+                    RenderPage.render(pass, image, texture, x, y, si, filtered, siY)
                 }
             }
         } finally {
@@ -1882,7 +1915,8 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
             0f,
             a.pageScale,
             suppressGeneration = false,
-            applyRetainWindow = false
+            applyRetainWindow = false,
+            pageScaleY = a.pageScaleY
         )
 
         val st = pages[page] ?: return null
@@ -1905,7 +1939,8 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
                 0f,
                 a.pageScale,
                 suppressGeneration = false,
-                applyRetainWindow = false
+                applyRetainWindow = false,
+                pageScaleY = a.pageScaleY
             )
         }
 

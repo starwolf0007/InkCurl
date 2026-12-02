@@ -528,6 +528,8 @@
     <string name="scale_type_fit_height">Fit height</string>
     <string name="scale_type_original_size">Original size</string>
     <string name="scale_type_smart_fit">Smart fit</string>
+    <string name="pref_smart_fit_fill">Smart fit fill</string>
+    <string name="pref_smart_fit_fill_summary">Covers %1$d%% of the screen height on a folded phone</string>
     <string name="pref_navigate_pan">Pan wide images</string>
     <string name="pref_bubble_zoom">Bubble zoom</string>
     <string name="pref_bubble_zoom_gesture">Bubble zoom gesture</string>

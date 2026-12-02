@@ -14,7 +14,9 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import tachiyomi.presentation.core.components.adaptive.InkCurlWindowState
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.webgpu.GPUTexture
 import ca.mpreg.imagedecoder.ImageDecoder
@@ -1337,6 +1339,7 @@ open class WebGpuViewer(
                 // new size: the sentinel resets make the home getters recompute from it.
                 single.parent = pager.state
                 single.homeScale = -1f
+                single.homeStretchY = 1f
                 single.minScale = 0f
                 single.homeX = 0f
                 single.homeY = 0f
@@ -2428,6 +2431,7 @@ open class WebGpuViewer(
         val fromScale = page.scale
         // Cached from the old size.
         page.homeScale = -1f
+        page.homeStretchY = 1f
         page.homeX = 0f
         page.homeY = 0f
         page.minScale = 0f
@@ -2470,7 +2474,9 @@ open class WebGpuViewer(
 
         page.parent = pager.state
 
-        // Half the image width fills the screen width.
+        // Half the image width fills the screen width. This fit replaces any Smart-fit
+        // stretch wholesale, so the stretch goes with the home scale it belonged to.
+        page.homeStretchY = 1f
         page.homeScale = screenW.toFloat() / (page.trimWidth / 2f)
 
         page.scale = page.homeScale
@@ -2489,8 +2495,81 @@ open class WebGpuViewer(
         return true
     }
 
+    /**
+     * Stretch slice 1: push the live window's adaptive state into [config], resolved from
+     * the surface's pixel size. Called at fit time (from [applyStretchAnchor]) rather than
+     * cached from onConfigurationChanged - at that callback the surface still reports the
+     * OLD size, while a fit always runs against the size actually in force.
+     */
+    private fun refreshWindowState() {
+        val wPx = pager.state.width
+        val hPx = pager.state.height
+        val size = if (wPx > 0 && hPx > 0) {
+            with(pager.state.density) { DpSize(wPx.toDp(), hPx.toDp()) }
+        } else {
+            val cfg = activity.resources.configuration
+            DpSize(cfg.screenWidthDp.dp, cfg.screenHeightDp.dp)
+        }
+        config.updateWindowState(InkCurlWindowState.resolve(size))
+    }
+
+    /**
+     * Stretch slice 1: stored scale types 2 (Stretch) and 6 (Smart fit), folded-vertical
+     * single pages only. Everywhere else - unfolded, landscape, a spread or spread side,
+     * the continuous viewer - these values keep their pre-slice behaviour (the fit-screen
+     * sentinel home), so this clears any stale stretch and leaves the home fit alone.
+     */
+    private fun applyStretchAnchor(page: ImagePage.ImageSingle, scaleType: Int) {
+        // The fit below is the only place a stretch is ever set; clearing first means a
+        // page refit after unfolding (or a mode switch) can never keep one.
+        page.homeStretchY = 1f
+        if (isContinuous || page.isHalfWidth) return
+        refreshWindowState()
+        if (!config.isFoldedVertical) return
+
+        val screenW = pager.state.width
+        val screenH = pager.state.viewportHeight
+        if (screenW <= 0 || screenH <= 0) return
+
+        val w = page.trimWidth.toFloat()
+        val h = page.trimHeight.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        page.parent = pager.state
+
+        when (scaleType) {
+            // Stretch: the classic viewer's uniform cover - fills both axes, overflow crops.
+            2 -> page.homeScale = SmartFitMath.coverScale(w, h, screenW.toFloat(), screenH)
+            // Smart fit: fit-width horizontally, stretched vertically to the fill target.
+            else -> {
+                page.homeScale = SmartFitMath.fitWidthScale(w, screenW.toFloat())
+                page.homeStretchY = SmartFitMath.smartStretchY(
+                    w, h, screenW.toFloat(), screenH, config.smartFitFillPercent,
+                )
+            }
+        }
+        page.homeScale = page.homeScale.coerceAtLeast(0.01f)
+
+        page.scale = page.homeScale
+
+        val minX = page.minX(page.homeScale)
+        val maxX = page.maxX(page.homeScale)
+
+        page.x = when (config.imageZoomType) {
+            ZoomStartPosition.LEFT -> maxX
+            ZoomStartPosition.RIGHT -> minX
+            ZoomStartPosition.CENTER -> 0f
+        }
+
+        page.y = page.homeY
+    }
+
     private fun applyFitModeAnchor(page: ImagePage.ImageSingle) {
         val scaleType = config.imageScaleType
+        if (scaleType == 2 || scaleType == 6) {
+            applyStretchAnchor(page, scaleType)
+            return
+        }
         if (scaleType != 3 && scaleType != 4 && scaleType != 5) return
 
         val screenW = pager.state.width

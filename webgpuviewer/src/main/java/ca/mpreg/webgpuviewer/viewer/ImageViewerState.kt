@@ -281,6 +281,11 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
     suspend fun showBubble(tap: Offset): Boolean {
         if (!bubbleZoomEnabled || pageOffset != 0f || bubble != null) return false
         val page = getPage(0) as? ImagePage.ImageSingle ?: return false
+        // Stretch slice 1: bubble detection and the crop draw solve their geometry from the
+        // scalar page scale - on a Smart-fit-stretched page they would cut the wrong region.
+        // Decline, so the double tap falls through to panel / double-tap zoom, which work
+        // through the page's (stretch-aware) bounds.
+        if (page.homeStretchY > 1f) return false
         val w = width
         val h = height
         if (w <= 0 || h <= 0) return false
