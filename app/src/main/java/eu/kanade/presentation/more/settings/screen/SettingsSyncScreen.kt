@@ -12,8 +12,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import com.hippo.unifile.UniFile
 import eu.kanade.presentation.more.settings.Preference
+import eu.kanade.tachiyomi.data.sync.SyncManager
 import eu.kanade.tachiyomi.data.sync.SyncPreferences
 import eu.kanade.tachiyomi.util.system.toast
+import java.text.DateFormat
+import java.util.Date
 import logcat.LogPriority
 import mihon.app.di.appGraph
 import tachiyomi.core.common.storage.displayablePath
@@ -32,11 +35,15 @@ object SettingsSyncScreen : SearchableSettings {
     override fun getPreferences(): List<Preference> {
         val context = LocalContext.current
         val syncPreferences = remember { context.appGraph.syncPreferences }
-        return listOf(getSyncGroup(syncPreferences))
+        val syncManager = remember { context.appGraph.syncManager }
+        return listOf(getSyncGroup(syncPreferences, syncManager))
     }
 
     @Composable
-    private fun getSyncGroup(syncPreferences: SyncPreferences): Preference.PreferenceGroup {
+    private fun getSyncGroup(
+        syncPreferences: SyncPreferences,
+        syncManager: SyncManager,
+    ): Preference.PreferenceGroup {
         val context = LocalContext.current
 
         // Same folder-picker pattern as the storage location in SettingsDataScreen:
@@ -56,6 +63,12 @@ object SettingsSyncScreen : SearchableSettings {
 
                 UniFile.fromUri(context, uri)?.let {
                     syncPreferences.syncFolderUri.set(it.uri.toString())
+                    // A new folder means a new sync file: forget the old
+                    // folder's resolved file and the stale status line.
+                    syncPreferences.syncFileUri.set("")
+                    syncPreferences.lastSyncOutcome.set("")
+                    syncPreferences.lastSyncAt.set(0L)
+                    syncManager.onFolderChanged()
                 }
             }
         }
@@ -69,24 +82,60 @@ object SettingsSyncScreen : SearchableSettings {
             } ?: stringResource(MR.strings.invalid_location, folderUri)
         }
 
+        val items = mutableListOf<Preference.PreferenceItem<out Any, out Any>>(
+            Preference.PreferenceItem.TextPreference(
+                title = stringResource(MR.strings.pref_sync_choose_folder),
+                subtitle = folderSubtitle,
+                onClick = {
+                    try {
+                        pickSyncFolder.launch(null)
+                    } catch (e: ActivityNotFoundException) {
+                        context.toast(MR.strings.file_picker_error)
+                    }
+                },
+            ),
+        )
+
+        // Durable sync status: the picked folder alone used to read as
+        // "sync is on" even when every write was failing. Show the last
+        // pass's outcome so a broken sync is visible here, not just in logs.
+        if (folderUri.isNotBlank()) {
+            val lastOutcome by syncPreferences.lastSyncOutcome.collectAsState()
+            val lastSyncAt by syncPreferences.lastSyncAt.collectAsState()
+            if (lastOutcome.isNotBlank() && lastSyncAt > 0L) {
+                val statusText = if (lastOutcome == SyncManager.Outcome.SUCCESS.name) {
+                    val formatted = remember(lastSyncAt) {
+                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                            .format(Date(lastSyncAt))
+                    }
+                    stringResource(MR.strings.pref_sync_last_synced, formatted)
+                } else {
+                    stringResource(MR.strings.pref_sync_last_failed)
+                }
+                items += Preference.PreferenceItem.InfoPreference(statusText)
+            }
+
+            items += Preference.PreferenceItem.TextPreference(
+                title = stringResource(MR.strings.pref_sync_turn_off),
+                onClick = {
+                    // S1 shipped with no way to un-pick a folder; turning
+                    // sync off must always be one tap away.
+                    syncPreferences.syncFolderUri.set("")
+                    syncPreferences.syncFileUri.set("")
+                    syncPreferences.lastSyncOutcome.set("")
+                    syncPreferences.lastSyncAt.set(0L)
+                    syncManager.onFolderChanged()
+                },
+            )
+        }
+
+        items += Preference.PreferenceItem.InfoPreference(
+            stringResource(MR.strings.pref_sync_info),
+        )
+
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_category_sync),
-            preferenceItems = listOf(
-                Preference.PreferenceItem.TextPreference(
-                    title = stringResource(MR.strings.pref_sync_choose_folder),
-                    subtitle = folderSubtitle,
-                    onClick = {
-                        try {
-                            pickSyncFolder.launch(null)
-                        } catch (e: ActivityNotFoundException) {
-                            context.toast(MR.strings.file_picker_error)
-                        }
-                    },
-                ),
-                Preference.PreferenceItem.InfoPreference(
-                    stringResource(MR.strings.pref_sync_info),
-                ),
-            ),
+            preferenceItems = items,
         )
     }
 }
