@@ -30,6 +30,7 @@ import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.data.sync.SyncManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.saver.Image
@@ -133,6 +134,7 @@ class ReaderViewModel(
     private val coverCache: CoverCache,
     private val chapterCache: ChapterCache,
     private val downloadCache: DownloadCache,
+    private val syncManager: SyncManager,
 ) : ViewModel() {
 
     @AssistedFactory
@@ -776,6 +778,11 @@ class ReaderViewModel(
                         lastPageRead = chapter.last_page_read.toLong()
                     },
                 )
+
+                // Drive sync (S1): this save is the moment progress becomes
+                // durable, so it's the write-back trigger. The manager
+                // debounces — this never fires a sync per page turn.
+                syncManager.onReaderProgressSaved()
             }
         }
     }

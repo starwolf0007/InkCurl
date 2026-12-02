@@ -246,6 +246,12 @@
     <string name="pref_backup_summary">Manual &amp; automatic backups, storage space</string>
     <string name="pref_security_summary">App lock, secure screen</string>
     <string name="pref_advanced_summary">Dump crash logs, battery optimizations</string>
+    <string name="pref_category_sync">Sync</string>
+    <string name="pref_sync_summary">Reading position &amp; read state, through a Drive folder</string>
+    <string name="pref_sync_choose_folder">Choose Drive folder</string>
+    <string name="pref_sync_info">Keeps your reading position and read state in a small file in the folder you choose, so your other devices pick up right where you left off. Your books themselves are never uploaded.</string>
+    <string name="sync_folder_unavailable">Sync folder isn\'t available — progress is staying on this device for now</string>
+    <string name="sync_file_corrupt">The sync file couldn\'t be read — your progress on this device is untouched</string>
 
       <!-- General section -->
     <string name="pref_category_theme">Theme</string>

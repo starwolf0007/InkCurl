@@ -64,6 +64,7 @@ import eu.kanade.presentation.util.DefaultNavigatorScreenTransition
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
+import eu.kanade.tachiyomi.data.sync.SyncManager
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
@@ -76,6 +77,7 @@ import eu.kanade.tachiyomi.ui.more.OnboardingScreen
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.tachiyomi.util.system.isBenchmarkBuildType
+import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.system.isNavigationBarNeedsScrim
 import eu.kanade.tachiyomi.util.system.updaterEnabled
 import eu.kanade.tachiyomi.util.view.setComposeContent
@@ -96,6 +98,7 @@ import mihon.core.migration.Migrator
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.library.service.LibraryPreferences
+import tachiyomi.i18n.MR
 import tachiyomi.domain.release.interactor.GetApplicationRelease
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.util.collectAsState
@@ -115,6 +118,8 @@ class MainActivity : BaseActivity() {
     @Inject private lateinit var getIncognitoState: GetIncognitoState
 
     @Inject private lateinit var extensionManager: ExtensionManager
+
+    @Inject private lateinit var syncManager: SyncManager
 
     // To be checked by splash screen. If true then splash screen will be removed.
     var ready = false
@@ -259,6 +264,41 @@ class MainActivity : BaseActivity() {
             lifecycleScope.launch(Dispatchers.IO) {
                 chapterCache.clear()
             }
+        }
+
+        // Drive sync (S1): apply-on-open — pull the other devices' progress
+        // in and publish ours, silently. Failures degrade to local-only.
+        if (isLaunch) {
+            lifecycleScope.launch {
+                notifySyncOutcome(syncManager.syncNow())
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Returning to the app (e.g. back to the Library) re-syncs, rate-limited
+        // inside the manager so plain resumes stay cheap.
+        lifecycleScope.launch {
+            syncManager.syncOnOpen()?.let { notifySyncOutcome(it) }
+        }
+    }
+
+    override fun onStop() {
+        // Publish any progress the reader saved before the app leaves the foreground.
+        syncManager.onAppBackground()
+        super.onStop()
+    }
+
+    /** The brief's "quiet toast": degraded sync is mentioned once per incident, never nagged. */
+    private fun notifySyncOutcome(outcome: SyncManager.Outcome) {
+        val messageRes = when (outcome) {
+            SyncManager.Outcome.FOLDER_UNAVAILABLE -> MR.strings.sync_folder_unavailable
+            SyncManager.Outcome.FILE_CORRUPT -> MR.strings.sync_file_corrupt
+            else -> return
+        }
+        if (syncManager.consumeDegradedNotice()) {
+            toast(messageRes)
         }
     }
 

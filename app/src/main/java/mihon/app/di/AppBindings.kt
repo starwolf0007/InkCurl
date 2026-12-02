@@ -4,6 +4,8 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.tachiyomi.data.sync.SafSyncFileStore
+import eu.kanade.tachiyomi.data.sync.SyncFileStore
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,4 +62,8 @@ object AppBindings {
     @Provides
     @SingleIn(AppScope::class)
     fun providesProtoBuf(): ProtoBuf = ProtoBuf
+
+    @Provides
+    @SingleIn(AppScope::class)
+    fun providesSyncFileStore(impl: SafSyncFileStore): SyncFileStore = impl
 }
