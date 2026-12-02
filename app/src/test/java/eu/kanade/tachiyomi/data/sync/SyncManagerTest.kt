@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.chapter.model.Chapter
@@ -229,15 +231,127 @@ class SyncManagerTest {
         device.manager.consumeDegradedNotice() shouldBe true
     }
 
+    @Test
+    fun `write failure arms the degraded notice once`() = runTest {
+        val store = FakeSyncFileStore(writeSucceeds = false)
+        val device = progressedDevice(store)
+
+        // FAILED used to be the silent outcome: no notice armed, nothing
+        // shown. It must behave like the other degraded outcomes.
+        device.manager.syncNow() shouldBe SyncManager.Outcome.FAILED
+        device.manager.consumeDegradedNotice() shouldBe true
+        device.manager.consumeDegradedNotice() shouldBe false
+    }
+
+    @Test
+    fun `last outcome and time are recorded for the settings status line`() = runTest {
+        var now = 1_700_000_000_000L
+        val store = FakeSyncFileStore()
+        val device = progressedDevice(store)
+        device.manager.nowMillis = { now }
+
+        device.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+        device.preferences.lastSyncOutcome.get() shouldBe SyncManager.Outcome.SUCCESS.name
+        device.preferences.lastSyncAt.get() shouldBe now
+
+        store.writeSucceeds = false
+        now += 60_000L
+        device.manager.syncNow() shouldBe SyncManager.Outcome.FAILED
+        device.preferences.lastSyncOutcome.get() shouldBe SyncManager.Outcome.FAILED.name
+        device.preferences.lastSyncAt.get() shouldBe now
+    }
+
+    // endregion
+
+    // region Failure backoff (trigger discipline)
+
+    @Test
+    fun `failure backoff suppresses automatic passes inside the window`() = runTest {
+        var now = 1_700_000_000_000L
+        val store = FakeSyncFileStore(writeSucceeds = false)
+        val device = progressedDevice(store, appScope = backgroundScope)
+        device.manager.nowMillis = { now }
+
+        device.manager.syncNow() shouldBe SyncManager.Outcome.FAILED
+        store.readCount shouldBe 1
+
+        // Clean resume inside the window: no pass, no store IO at all.
+        device.manager.syncOnOpen() shouldBe null
+        store.readCount shouldBe 1
+
+        // Reader progress inside the window: the debounce fires, but the
+        // pass itself is suppressed.
+        device.manager.onReaderProgressSaved()
+        advanceTimeBy(10_001L)
+        runCurrent()
+        store.readCount shouldBe 1
+
+        // Background flush inside the window: also suppressed.
+        device.manager.onAppBackground()
+        runCurrent()
+        store.readCount shouldBe 1
+
+        // Explicit passes ignore the backoff — they are how recovery proves itself.
+        device.manager.syncNow() shouldBe SyncManager.Outcome.FAILED
+        store.readCount shouldBe 2
+
+        // After the window (5 min backoff + the 10 s debounce), the still
+        // dirty state publishes again on resume.
+        now += 5 * 60_000L + 10_001L
+        device.manager.syncOnOpen() shouldBe SyncManager.Outcome.FAILED
+        store.readCount shouldBe 3
+    }
+
+    @Test
+    fun `success clears the failure backoff`() = runTest {
+        var now = 1_700_000_000_000L
+        val store = FakeSyncFileStore(writeSucceeds = false)
+        val device = progressedDevice(store, appScope = backgroundScope)
+        device.manager.nowMillis = { now }
+
+        device.manager.syncNow() shouldBe SyncManager.Outcome.FAILED
+        store.writeSucceeds = true
+        device.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+        val readsAfterRecovery = store.readCount
+
+        // 31 s later: past the open rate limit but well inside what the
+        // backoff window would have been — the resume runs, so the success
+        // really did clear it.
+        now += 31_000L
+        device.manager.syncOnOpen() shouldBe SyncManager.Outcome.SUCCESS
+        store.readCount shouldBe readsAfterRecovery + 1
+    }
+
+    @Test
+    fun `folder change clears the failure backoff`() = runTest {
+        var now = 1_700_000_000_000L
+        val store = FakeSyncFileStore(writeSucceeds = false)
+        val device = progressedDevice(store, appScope = backgroundScope)
+        device.manager.nowMillis = { now }
+
+        device.manager.syncNow() shouldBe SyncManager.Outcome.FAILED
+        store.readCount shouldBe 1
+
+        device.manager.onFolderChanged()
+
+        // Immediately — deep inside the old backoff window — a resume runs.
+        device.manager.syncOnOpen() shouldBe SyncManager.Outcome.FAILED
+        store.readCount shouldBe 2
+    }
+
     // endregion
 
     // region Fixtures
 
-    private fun progressedDevice(store: FakeSyncFileStore): FakeDevice = FakeDevice(
+    private fun progressedDevice(
+        store: FakeSyncFileStore,
+        appScope: CoroutineScope = CoroutineScope(SupervisorJob()),
+    ): FakeDevice = FakeDevice(
         store = store,
         manga = listOf(manga(1)),
         chapters = listOf(chapter(id = 11, mangaId = 1, url = "c1", read = true, page = 12)),
         histories = listOf(history(chapterId = 11, at = T2)),
+        appScope = appScope,
     )
 
     private fun decodeEntries(content: String?): List<SyncChapterEntry> {
@@ -270,6 +384,7 @@ class SyncManagerTest {
         manga: List<Manga>,
         chapters: List<Chapter>,
         histories: List<History>,
+        appScope: CoroutineScope = CoroutineScope(SupervisorJob()),
     ) {
         val chapterRepo = FakeChapterRepository(chapters)
         private val historyRepo = FakeHistoryRepository(
@@ -277,12 +392,14 @@ class SyncManagerTest {
             mangaIdByChapterId = chapters.associate { it.id to it.mangaId },
         )
         private val mangaRepo = FakeMangaRepository(manga)
+        val preferences = SyncPreferences(InMemoryPreferenceStore())
         val manager = SyncManager(
             chapterRepository = chapterRepo,
             historyRepository = historyRepo,
             mangaRepository = mangaRepo,
             fileStore = store,
-            appScope = CoroutineScope(SupervisorJob()),
+            preferences = preferences,
+            appScope = appScope,
         )
 
         fun chapter(id: Long): Chapter = chapterRepo.chapters.getValue(id)
@@ -296,12 +413,17 @@ class SyncManagerTest {
     ) : SyncFileStore {
         var writeCount = 0
             private set
+        var readCount = 0
+            private set
 
-        override suspend fun read(): SyncFileStore.ReadResult = when {
-            !configured -> SyncFileStore.ReadResult.NoFolder
-            unavailable -> SyncFileStore.ReadResult.Unavailable
-            content == null -> SyncFileStore.ReadResult.NotFound
-            else -> SyncFileStore.ReadResult.Content(content!!)
+        override suspend fun read(): SyncFileStore.ReadResult {
+            readCount++
+            return when {
+                !configured -> SyncFileStore.ReadResult.NoFolder
+                unavailable -> SyncFileStore.ReadResult.Unavailable
+                content == null -> SyncFileStore.ReadResult.NotFound
+                else -> SyncFileStore.ReadResult.Content(content!!)
+            }
         }
 
         override suspend fun write(text: String): Boolean {

@@ -295,6 +295,7 @@ class MainActivity : BaseActivity() {
         val messageRes = when (outcome) {
             SyncManager.Outcome.FOLDER_UNAVAILABLE -> MR.strings.sync_folder_unavailable
             SyncManager.Outcome.FILE_CORRUPT -> MR.strings.sync_file_corrupt
+            SyncManager.Outcome.FAILED -> MR.strings.sync_failed
             else -> return
         }
         if (syncManager.consumeDegradedNotice()) {

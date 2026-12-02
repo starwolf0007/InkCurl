@@ -41,6 +41,7 @@ class SyncManager(
     private val historyRepository: HistoryRepository,
     private val mangaRepository: MangaRepository,
     private val fileStore: SyncFileStore,
+    private val preferences: SyncPreferences,
     @AppCoroutineScope private val appScope: CoroutineScope,
 ) {
 
@@ -63,12 +64,27 @@ class SyncManager(
 
     private val mutex = Mutex()
 
+    /** Wall clock, behind a var so tests can drive the backoff window. */
+    internal var nowMillis: () -> Long = System::currentTimeMillis
+
     /** Set when the reader saved progress that hasn't been published yet. */
     @Volatile
     private var dirty = false
 
     @Volatile
     private var lastSyncFinishedAt = 0L
+
+    /**
+     * Automatic passes are suppressed until this time after a provider
+     * failure. A permanently failing folder (the Drive bug: every write
+     * fails) otherwise gets a full pass at every launch, resume, background
+     * flush and reader debounce — churning the foreground path and, through
+     * the provider, minting litter. Explicit [syncNow] calls ignore the
+     * backoff, so a success (or a folder re-pick, via [onFolderChanged])
+     * can always reset it.
+     */
+    @Volatile
+    private var backoffUntilMillis = 0L
 
     private var debounceJob: Job? = null
 
@@ -78,7 +94,11 @@ class SyncManager(
     private var degradedNoticeReady = false
     private var degradedNotified = false
 
-    /** Runs a full sync pass now. Safe to call concurrently; passes are serialized. */
+    /**
+     * Runs a full sync pass now. Safe to call concurrently; passes are
+     * serialized. Explicit calls (app launch) ignore the failure backoff —
+     * they are how a recovered folder proves itself and resets it.
+     */
     suspend fun syncNow(): Outcome = mutex.withLock {
         val outcome = try {
             doSync()
@@ -87,15 +107,24 @@ class SyncManager(
             logcat(LogPriority.ERROR, e) { "Sync failed" }
             Outcome.FAILED
         }
-        lastSyncFinishedAt = System.currentTimeMillis()
+        val now = nowMillis()
+        lastSyncFinishedAt = now
+        // Persisted for the Settings → Sync status line: the durable signal
+        // that sync is (or isn't) actually working.
+        preferences.lastSyncOutcome.set(outcome.name)
+        preferences.lastSyncAt.set(now)
         when (outcome) {
             Outcome.SUCCESS -> {
                 dirty = false
                 degradedNoticeReady = false
                 degradedNotified = false
+                backoffUntilMillis = 0L
             }
-            Outcome.FOLDER_UNAVAILABLE, Outcome.FILE_CORRUPT -> {
+            Outcome.FOLDER_UNAVAILABLE, Outcome.FILE_CORRUPT, Outcome.FAILED -> {
                 if (!degradedNotified) degradedNoticeReady = true
+                if (outcome != Outcome.FILE_CORRUPT) {
+                    backoffUntilMillis = now + FAILURE_BACKOFF_MS
+                }
             }
             else -> Unit
         }
@@ -103,14 +132,24 @@ class SyncManager(
     }
 
     /**
-     * Sync for app open / return to the foreground. Skips (returns null) when
-     * a pass ran very recently and nothing new needs publishing, so resuming
-     * the app doesn't hammer the folder.
+     * Sync for app open / return to the foreground. Skips (returns null)
+     * during the failure backoff, and when a pass ran very recently with
+     * nothing new to publish, so resuming the app doesn't hammer the folder.
      */
     suspend fun syncOnOpen(): Outcome? {
-        val recentlySynced = System.currentTimeMillis() - lastSyncFinishedAt < MIN_OPEN_INTERVAL_MS
+        val now = nowMillis()
+        if (now < backoffUntilMillis) return null
+        val recentlySynced = now - lastSyncFinishedAt < MIN_OPEN_INTERVAL_MS
         if (recentlySynced && !dirty) return null
         return syncNow()
+    }
+
+    /** The user picked a new sync folder or turned sync off: forget backoff and notice state. */
+    fun onFolderChanged() {
+        backoffUntilMillis = 0L
+        degradedNoticeReady = false
+        degradedNotified = false
+        lastSyncFinishedAt = 0L
     }
 
     /** True at most once per degraded incident; the caller shows the quiet toast. */
@@ -127,7 +166,7 @@ class SyncManager(
         debounceJob?.cancel()
         debounceJob = appScope.launch {
             delay(PROGRESS_DEBOUNCE_MS)
-            syncNow()
+            syncAutomatic()
         }
     }
 
@@ -135,7 +174,13 @@ class SyncManager(
     fun onAppBackground() {
         if (!dirty) return
         debounceJob?.cancel()
-        appScope.launch { syncNow() }
+        appScope.launch { syncAutomatic() }
+    }
+
+    /** Automatic (non-explicit) passes honour the failure backoff. */
+    private suspend fun syncAutomatic() {
+        if (nowMillis() < backoffUntilMillis) return
+        syncNow()
     }
 
     private suspend fun doSync(): Outcome {
@@ -271,6 +316,7 @@ class SyncManager(
     companion object {
         private const val MIN_OPEN_INTERVAL_MS = 30_000L
         private const val PROGRESS_DEBOUNCE_MS = 10_000L
+        private const val FAILURE_BACKOFF_MS = 5 * 60_000L
     }
 }
 
