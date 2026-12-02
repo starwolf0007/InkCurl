@@ -29,6 +29,15 @@ val MaterialTheme.paperBackground: Color
         colorScheme.background
     }
 
+/** Signature InkCurl warm red accent from the prototype (#D93A1E light, #FF5A36 dark). */
+val MaterialTheme.inkCurlAccent: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFD93A1E)
+    } else {
+        Color(0xFFFF5A36)
+    }
+
 /**
  * Fake glass for floating chrome: a translucent surface gradient (never below the ~68%
  * legibility floor at its weakest stop), a bright lifting edge, and a soft shadow, with

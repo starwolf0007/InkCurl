@@ -6,8 +6,6 @@ import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.ui.model.AppTheme
 import eu.kanade.domain.ui.model.TabletUiMode
 import eu.kanade.domain.ui.model.ThemeMode
-import eu.kanade.tachiyomi.util.system.DeviceUtil
-import eu.kanade.tachiyomi.util.system.isDynamicColorAvailable
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
@@ -25,11 +23,7 @@ class UiPreferences(
 
     val appTheme: Preference<AppTheme> = preferenceStore.getEnum(
         "pref_app_theme",
-        if (DeviceUtil.isDynamicColorAvailable) {
-            AppTheme.MONET
-        } else {
-            AppTheme.DEFAULT
-        },
+        AppTheme.INKCURL,
     )
 
     val themeDarkAmoled: Preference<Boolean> = preferenceStore.getBoolean("pref_theme_dark_amoled_key", false)
@@ -43,6 +37,10 @@ class UiPreferences(
     val imagesInDescription: Preference<Boolean> = preferenceStore.getBoolean("pref_render_images_description", true)
 
     val libraryHomeEnabled: Preference<Boolean> = preferenceStore.getBoolean("pref_library_home_enabled", true)
+
+    val floatingNavDockEnd: Preference<Boolean> = preferenceStore.getBoolean("pref_floating_nav_dock_end", true)
+
+    val floatingNavCollapsed: Preference<Boolean> = preferenceStore.getBoolean("pref_floating_nav_collapsed", false)
 
     companion object {
         fun dateFormat(format: String): DateTimeFormatter = when (format) {

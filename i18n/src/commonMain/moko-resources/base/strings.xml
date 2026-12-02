@@ -253,7 +253,12 @@
     <string name="theme_system">System</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
+    <string name="theme_inkcurl">Original</string>
     <string name="theme_monet">Dynamic</string>
+    <string name="action_dock_nav_left">Dock navigation to left side</string>
+    <string name="action_dock_nav_right">Dock navigation to right side</string>
+    <string name="action_collapse_nav_pill">Collapse navigation pill</string>
+    <string name="action_expand_nav_pill">Expand navigation bar</string>
     <string name="theme_catppuccin">Catppuccin</string>
     <string name="theme_tokyonight">Tokyo Night</string>
     <string name="theme_greenapple">Green Apple</string>
