@@ -207,11 +207,13 @@ object SettingsReaderScreen : SearchableSettings {
     private fun getPagedGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
         val navModePref = readerPreferences.navigationModePager
         val imageScaleTypePref = readerPreferences.imageScaleType
+        val smartFitFillPercentPref = readerPreferences.smartFitFillPercent
         val dualPageSplitPref = readerPreferences.dualPageSplitPaged
         val rotateToFitPref = readerPreferences.dualPageRotateToFit
 
         val navMode by navModePref.collectAsState()
         val imageScaleType by imageScaleTypePref.collectAsState()
+        val smartFitFillPercent by smartFitFillPercentPref.collectAsState()
         val dualPageSplit by dualPageSplitPref.collectAsState()
         val rotateToFit by rotateToFitPref.collectAsState()
         // The WebGPU reader can't split or rotate wide pages, and has scale types of its own.
@@ -248,6 +250,15 @@ object SettingsReaderScreen : SearchableSettings {
                         .associate { (index, it) -> index to stringResource(it) },
                     title = stringResource(MR.strings.pref_image_scale_type),
                 ),
+                // Stretch slice 1: Smart fit's fill target - only meaningful with the
+                // WebGPU reader and Smart fit selected.
+                Preference.PreferenceItem.SliderPreference(
+                    value = smartFitFillPercent,
+                    valueRange = 50..100,
+                    title = stringResource(MR.strings.pref_smart_fit_fill),
+                    valueString = stringResource(MR.strings.pref_smart_fit_fill_summary, smartFitFillPercent),
+                    onValueChanged = { smartFitFillPercentPref.set(it) },
+                ).takeIf { webGpu && imageScaleType == 6 },
                 Preference.PreferenceItem.ListPreference(
                     preference = readerPreferences.zoomStart,
                     entries = ReaderPreferences.ZoomStart
