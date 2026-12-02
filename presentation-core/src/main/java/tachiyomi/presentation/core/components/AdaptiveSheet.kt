@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -59,6 +60,17 @@ fun AdaptiveSheet(
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+
+    // This sheet is an in-composition overlay: it renders underneath floating
+    // chrome hosted by the screen's parent (e.g. HomeScreen's nav pill), so it
+    // registers with the shared tracker while composed and the chrome hides
+    // itself until the sheet is dismissed.
+    val overlayTracker = LocalModalOverlayTracker.current
+    DisposableEffect(overlayTracker) {
+        overlayTracker.overlayShown()
+        onDispose { overlayTracker.overlayHidden() }
+    }
+
     if (isTabletUi) {
         var targetAlpha by remember { mutableFloatStateOf(0f) }
         val alpha by animateFloatAsState(
