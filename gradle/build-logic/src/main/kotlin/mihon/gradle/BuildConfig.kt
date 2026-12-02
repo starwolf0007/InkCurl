@@ -3,7 +3,6 @@ package mihon.gradle
 import org.gradle.api.Project
 
 interface BuildConfig {
-    val includeTelemetry: Boolean
     val enableUpdater: Boolean
     val includeDependencyInfo: Boolean
 }
@@ -22,9 +21,6 @@ val Project.Config: BuildConfig get() = object : BuildConfig {
                 ?: error("Unknown -Pdist=$name, expected one of $distributionNames")
         }
         ?: Distribution.LOCAL
-
-    // Foldchiyomi never ships Firebase analytics or crash reporting, whatever the distribution.
-    override val includeTelemetry: Boolean = false
 
     override val enableUpdater: Boolean = project.flag("enable-updater")
         ?: (distribution != Distribution.LOCAL)

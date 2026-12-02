@@ -32,7 +32,6 @@ android {
         versionCode = 18
         versionName = "1.8.6"
 
-        buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -100,7 +99,6 @@ android {
 
             matchingFallbacks.addAll(commonMatchingFallbacks)
         }
-
     }
 
     sourceSets {
@@ -202,7 +200,6 @@ dependencies {
     implementation(projects.domain)
     implementation(projects.presentationCore)
     implementation(projects.presentationWidget)
-    implementation(projects.telemetry)
 
     // Compose
     implementation(libs.androidx.activity.compose)
