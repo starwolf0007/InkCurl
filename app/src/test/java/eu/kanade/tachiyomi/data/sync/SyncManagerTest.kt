@@ -357,7 +357,7 @@ class SyncManagerTest {
         override suspend fun getBookmarkedChaptersByMangaId(mangaId: Long): List<Chapter> =
             throw UnsupportedOperationException()
 
-        override fun getChapterByMangaIdAsFlow(
+        override suspend fun getChapterByMangaIdAsFlow(
             mangaId: Long,
             applyScanlatorFilter: Boolean,
         ): Flow<List<Chapter>> = throw UnsupportedOperationException()
