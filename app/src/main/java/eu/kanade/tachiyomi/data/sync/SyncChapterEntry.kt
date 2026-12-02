@@ -29,8 +29,16 @@ fun SyncChapterEntry.key(): SyncKey = SyncKey(mangaId, url)
 data class SyncFileData(
     val version: Int = CURRENT_VERSION,
     val chapters: List<SyncChapterEntry> = emptyList(),
+    /**
+     * S2 library membership + categories + locked metadata. All defaulted,
+     * so a version-1 file (S1-only) decodes cleanly with empty library
+     * lists, and the chapter merge above never sees a shape it can't read.
+     */
+    val manga: List<SyncLibraryEntry> = emptyList(),
+    val categories: List<SyncCategoryEntry> = emptyList(),
+    val tombstones: List<SyncTombstone> = emptyList(),
 ) {
     companion object {
-        const val CURRENT_VERSION = 1
+        const val CURRENT_VERSION = 2
     }
 }

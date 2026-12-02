@@ -58,4 +58,230 @@ object SyncMerger {
             null
         }
     }
+
+    // region S2 library merge
+
+    /** The merged library state: what gets applied locally and written back. */
+    data class LibraryMergeResult(
+        val manga: List<SyncLibraryEntry>,
+        val categories: List<SyncCategoryEntry>,
+        val tombstones: List<SyncTombstone>,
+    )
+
+    /**
+     * The S2 library merge. Pure, like the chapter merge: no Android, no
+     * database. The rules (Brief S2, do not improvise):
+     *
+     * - Tombstones are minted here, and only here: a manga key or category
+     *   name in [published] (what this device last wrote) that is no longer
+     *   in this device's local state was removed *here*. Anything this
+     *   device never published can never be tombstoned by it — first sync
+     *   is additive.
+     * - A manga tombstone beats a membership entry whose `favoriteAt` is
+     *   older than the deletion; a re-add (newer `favoriteAt`) beats the
+     *   tombstone. Merged membership takes the *earlier* `favoriteAt`
+     *   (the backup restore's precedent).
+     * - A category tombstone beats an entry for that name with an older
+     *   `updatedAt`; a re-created category (newer `updatedAt`) beats it.
+     *   Between two entries, newer `updatedAt` wins the whole entry.
+     *   Category `updatedAt` values are assigned here: unchanged since
+     *   [published] keeps the published stamp; changed or new gets [now].
+     * - A book's merged categories are the union of both sides, minus any
+     *   category that didn't survive the category merge.
+     * - Locked metadata merges per field via `MangaUserEdits.mergedWith`,
+     *   this device first — the restore precedent.
+     * - Post-restore reseed (Dec 2 safeguard): while [published] carries an
+     *   `authoritativeAt` instant, a tombstone recorded at or before it is
+     *   superseded — and dropped from the file — wherever the restored
+     *   local library contradicts it. A tombstone for something the
+     *   restore did not bring back applies as usual.
+     *
+     * [localCategories] arrives with `updatedAt` unset; stamping it is part
+     * of the merge because only the merge can see [published].
+     */
+    fun mergeLibrary(
+        localManga: List<SyncLibraryEntry>,
+        localCategories: List<SyncCategoryEntry>,
+        remoteManga: List<SyncLibraryEntry>,
+        remoteCategories: List<SyncCategoryEntry>,
+        remoteTombstones: List<SyncTombstone>,
+        published: SyncPublishedState,
+        now: Instant,
+    ): LibraryMergeResult {
+        val nowIso = now.toString()
+        // Post-restore reseed: while the published record carries an
+        // authoritative instant, tombstones recorded at or before it are
+        // superseded by the restored library where the two contradict —
+        // the thing is present locally — and drop out of the file.
+        val reseedAt = published.authoritativeAt.toInstantOrNull()
+        val supersededTombstones = mutableSetOf<String>()
+
+        fun isSuperseded(tombstone: SyncTombstone, presentLocally: Boolean): Boolean {
+            if (!presentLocally || reseedAt == null) return false
+            val deletedAt = tombstone.deletedAt.toInstantOrNull() ?: return false
+            return !deletedAt.isAfter(reseedAt)
+        }
+
+        // Stamp local category entries: unchanged since this device last
+        // published them keeps the published clock (so the other side's
+        // newer edit can still win); anything new or changed is minted now.
+        val stampedLocalCategories = localCategories.map { entry ->
+            val previous = published.categories[entry.name]
+            if (previous != null && previous.order == entry.order && previous.flags == entry.flags) {
+                entry.copy(updatedAt = previous.updatedAt)
+            } else {
+                entry.copy(updatedAt = nowIso)
+            }
+        }
+
+        // Mint tombstones from the published record.
+        val localMangaKeys = localManga.map { it.key() }.toSet()
+        val minted = mutableListOf<SyncTombstone>()
+        published.mangaKeys.forEach { key ->
+            if (key !in localMangaKeys) {
+                minted += SyncTombstone(
+                    kind = SyncTombstone.Kind.MANGA,
+                    sourceId = key.sourceId,
+                    url = key.url,
+                    deletedAt = nowIso,
+                )
+            }
+        }
+        val localCategoryNames = localCategories.map { it.name }.toSet()
+        published.categories.keys.forEach { name ->
+            if (name !in localCategoryNames) {
+                minted += SyncTombstone(
+                    kind = SyncTombstone.Kind.CATEGORY,
+                    name = name,
+                    deletedAt = nowIso,
+                )
+            }
+        }
+
+        // All tombstones, one per identity, newest deletion wins.
+        val tombstonesByIdentity = LinkedHashMap<String, SyncTombstone>()
+        (remoteTombstones + minted).forEach { tombstone ->
+            val existing = tombstonesByIdentity[tombstone.identity()]
+            if (existing == null ||
+                (tombstone.deletedAt.toInstantOrNull() ?: Instant.MIN) >
+                (existing.deletedAt.toInstantOrNull() ?: Instant.MIN)
+            ) {
+                tombstonesByIdentity[tombstone.identity()] = tombstone
+            }
+        }
+        val tombstones = tombstonesByIdentity.values.toList()
+        val categoryTombstones = tombstones
+            .filter { it.kind == SyncTombstone.Kind.CATEGORY }
+            .associateBy { it.name }
+        val mangaTombstones = tombstones
+            .filter { it.kind == SyncTombstone.Kind.MANGA }
+            .associateBy { SyncMangaKey(it.sourceId, it.url) }
+
+        // Categories: newer updatedAt wins the whole entry; a tombstone
+        // beats any entry not strictly newer than the deletion.
+        val localCategoriesByName = stampedLocalCategories.associateBy { it.name }
+        val remoteCategoriesByName = remoteCategories.associateBy { it.name }
+        val mergedCategories = (localCategoriesByName.keys + remoteCategoriesByName.keys)
+            .mapNotNull { name ->
+                val local = localCategoriesByName[name]
+                val remote = remoteCategoriesByName[name]
+                val winner = when {
+                    local == null -> remote
+                    remote == null -> local
+                    (remote.updatedAt.toInstantOrNull() ?: Instant.MIN) >
+                        (local.updatedAt.toInstantOrNull() ?: Instant.MIN) -> remote
+                    else -> local
+                } ?: return@mapNotNull null
+                val tombstone = categoryTombstones[name]
+                if (tombstone != null &&
+                    (winner.updatedAt.toInstantOrNull() ?: Instant.MIN) <=
+                    (tombstone.deletedAt.toInstantOrNull() ?: Instant.MIN)
+                ) {
+                    if (isSuperseded(tombstone, presentLocally = local != null)) {
+                        supersededTombstones += tombstone.identity()
+                        winner
+                    } else {
+                        null
+                    }
+                } else {
+                    winner
+                }
+            }
+            .sortedWith(compareBy({ it.order }, { it.name }))
+        val survivingCategoryNames = mergedCategories.map { it.name }.toSet()
+
+        // Manga: tombstones beat stale membership; membership merges take
+        // the earlier favoriteAt; categories are the union, pruned to the
+        // categories that survived; metadata merges local-first per field.
+        val localMangaByKey = localManga.associateBy { it.key() }
+        val remoteMangaByKey = remoteManga.associateBy { it.key() }
+        val mergedManga = (localMangaByKey.keys + remoteMangaByKey.keys)
+            .mapNotNull { key ->
+                val local = localMangaByKey[key]
+                val remote = remoteMangaByKey[key]
+                val candidate = when {
+                    local == null -> remote
+                    remote == null -> local
+                    else -> mergeLibraryEntry(local, remote)
+                } ?: return@mapNotNull null
+                val tombstone = mangaTombstones[key]
+                if (tombstone != null) {
+                    val deletedAt = tombstone.deletedAt.toInstantOrNull()
+                    val favoriteAt = candidate.favoriteAt
+                    // The entry survives only if the book was (re-)added
+                    // strictly after the deletion.
+                    var survives = favoriteAt != null && deletedAt != null &&
+                        favoriteAt > deletedAt.toEpochMilli()
+                    if (!survives &&
+                        isSuperseded(tombstone, presentLocally = local != null)
+                    ) {
+                        // The restore brought this book back after the
+                        // deletion was recorded: the restored library wins
+                        // and the tombstone is superseded.
+                        supersededTombstones += tombstone.identity()
+                        survives = true
+                    }
+                    if (!survives) return@mapNotNull null
+                }
+                candidate.copy(
+                    categories = candidate.categories
+                        .filter { it in survivingCategoryNames }
+                        .distinct()
+                        .sorted(),
+                )
+            }
+            .sortedWith(compareBy({ it.sourceId }, { it.url }))
+
+        return LibraryMergeResult(
+            manga = mergedManga,
+            categories = mergedCategories,
+            tombstones = tombstones
+                .filter { it.identity() !in supersededTombstones }
+                .sortedWith(
+                    compareBy({ it.kind.name }, { it.sourceId }, { it.url }, { it.name }),
+                ),
+        )
+    }
+
+    private fun mergeLibraryEntry(
+        local: SyncLibraryEntry,
+        remote: SyncLibraryEntry,
+    ): SyncLibraryEntry {
+        require(local.key() == remote.key()) {
+            "Cannot merge entries for different manga: ${local.key()} vs ${remote.key()}"
+        }
+        return SyncLibraryEntry(
+            sourceId = local.sourceId,
+            sourceName = local.sourceName.ifBlank { remote.sourceName },
+            sourceLang = local.sourceLang.ifBlank { remote.sourceLang },
+            url = local.url,
+            title = local.title.ifBlank { remote.title },
+            thumbnailUrl = local.thumbnailUrl ?: remote.thumbnailUrl,
+            favoriteAt = listOfNotNull(local.favoriteAt, remote.favoriteAt).minOrNull(),
+            categories = (local.categories + remote.categories).distinct(),
+            userEdits = local.userEdits.mergedWith(remote.userEdits),
+        )
+    }
+
+    // endregion
 }

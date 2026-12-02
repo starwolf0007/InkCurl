@@ -25,7 +25,12 @@ object SyncFileCodec {
     fun decode(raw: String?): ParseResult {
         if (raw.isNullOrBlank()) return ParseResult.Empty
         return try {
-            ParseResult.Ok(json.decodeFromString(SyncFileData.serializer(), raw))
+            val data = json.decodeFromString(SyncFileData.serializer(), raw)
+            // Older files upgrade on read: the in-memory shape is always the
+            // current version (a v1 file simply has no library lists yet).
+            // The file on disk keeps its version until the next write, which
+            // always writes the current one.
+            ParseResult.Ok(data.copy(version = SyncFileData.CURRENT_VERSION))
         } catch (e: Exception) {
             ParseResult.Corrupt
         }

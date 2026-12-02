@@ -105,8 +105,31 @@ object SettingsDataScreen : SearchableSettings {
             Preference.PreferenceItem.InfoPreference(stringResource(MR.strings.pref_storage_location_info)),
 
             getBackupAndRestoreGroup(backupPreferences = backupPreferences),
+            getSyncGroup(),
             getDataGroup(),
             getExportGroup(),
+        )
+    }
+
+    /**
+     * The sync controls, next to backup: a backup is a wholesale snapshot
+     * (the emergency restore), sync is the continuous merge — different
+     * jobs, and the controls for both live here so neither is mistaken
+     * for the other. The items themselves are shared with the Sync
+     * settings screen ([SettingsSyncScreen.syncControlItems]).
+     */
+    @Composable
+    private fun getSyncGroup(): Preference.PreferenceGroup {
+        val context = LocalContext.current
+        val syncPreferences = remember { context.appGraph.syncPreferences }
+        val syncManager = remember { context.appGraph.syncManager }
+
+        return Preference.PreferenceGroup(
+            title = stringResource(MR.strings.pref_category_sync),
+            preferenceItems = SettingsSyncScreen.syncControlItems(
+                syncPreferences = syncPreferences,
+                syncManager = syncManager,
+            ),
         )
     }
 

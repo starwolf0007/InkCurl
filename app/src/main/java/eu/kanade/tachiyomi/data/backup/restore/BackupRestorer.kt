@@ -17,6 +17,7 @@ import eu.kanade.tachiyomi.data.backup.restore.restorers.ExtensionStoreRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.download.DownloadCache
+import eu.kanade.tachiyomi.data.sync.SyncManager
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -48,6 +49,8 @@ class BackupRestorer(
     private val extensionStoreRestorer: ExtensionStoreRestorer,
     private val mangaRestorer: MangaRestorer,
     private val backupDecoder: BackupDecoder,
+    private val preRestoreSafetyBackup: PreRestoreSafetyBackup,
+    private val syncManager: SyncManager,
 ) {
 
     @AssistedFactory
@@ -67,6 +70,12 @@ class BackupRestorer(
     suspend fun restore(uri: Uri, options: RestoreOptions) {
         val startTime = System.currentTimeMillis()
 
+        // Safety first: a fresh backup of the CURRENT state, taken with the
+        // existing backup mechanism, before the restore overwrites anything.
+        // If it can't be taken, this throws and the restore never starts —
+        // the restore job surfaces the plain message as the failure.
+        preRestoreSafetyBackup.takeSafetyBackup()
+
         restoreFromFile(uri, options)
 
         // Invalidate download cache to ensure UI reflects any restored downloads
@@ -76,6 +85,16 @@ class BackupRestorer(
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to invalidate download cache after restore" }
             }
+        }
+
+        // The restored library is authoritative for sync: reseed so a
+        // deletion recorded before the restore can't silently re-delete
+        // what the restore just brought back on the next sync pass. A
+        // reseed failure must never fail a completed restore.
+        try {
+            syncManager.reseedAfterRestore()
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Failed to reseed sync after restore" }
         }
 
         val time = System.currentTimeMillis() - startTime

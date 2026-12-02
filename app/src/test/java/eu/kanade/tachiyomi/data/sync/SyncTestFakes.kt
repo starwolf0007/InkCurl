@@ -1,0 +1,71 @@
+package eu.kanade.tachiyomi.data.sync
+
+import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.online.HttpSource
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import tachiyomi.domain.category.model.Category
+import tachiyomi.domain.category.model.NewCategory
+import tachiyomi.domain.category.repository.CategoryRepository
+import tachiyomi.domain.source.model.StubSource
+import tachiyomi.domain.source.repository.StubSourceRepository
+import tachiyomi.domain.source.service.SourceManager
+
+/**
+ * Inert fakes for SyncManager's S2 collaborators, for tests that exercise
+ * the S1 chapter pass only: no categories, no installed sources, no stub
+ * sources, an empty published record. The library pass runs but has
+ * nothing to merge or apply.
+ */
+class FakeCategoryRepository(
+    private val categories: List<Category> = emptyList(),
+) : CategoryRepository {
+    override suspend fun get(id: Long): Category? = categories.firstOrNull { it.id == id }
+    override suspend fun getAll(): List<Category> = categories
+    override fun getAllAsFlow(): Flow<List<Category>> = emptyFlow()
+    override suspend fun getCategoriesByMangaId(mangaId: Long): List<Category> = emptyList()
+    override fun getCategoriesByMangaIdAsFlow(mangaId: Long): Flow<List<Category>> = emptyFlow()
+    override suspend fun insert(category: NewCategory) = Unit
+    override suspend fun insertAll(categories: List<NewCategory>) = Unit
+    override suspend fun updateName(categoryId: Long, name: String) = Unit
+    override suspend fun updateFlags(categoryId: Long, flags: Long) = Unit
+    override suspend fun updateAllFlags(flags: Long) = Unit
+    override suspend fun updateAllOrders(orderedIds: List<Long>) = Unit
+    override suspend fun delete(categoryId: Long) = Unit
+}
+
+class FakeSourceManager(
+    private val installed: Map<Long, Source> = emptyMap(),
+) : SourceManager {
+    override val sources: Flow<List<Source>> = emptyFlow()
+    override suspend fun get(sourceKey: Long): Source? = installed[sourceKey]
+    override suspend fun getOrStub(sourceKey: Long): Source =
+        installed[sourceKey] ?: StubSource(id = sourceKey, lang = "", name = "")
+    override suspend fun getAll(): List<Source> = installed.values.toList()
+    override suspend fun getOnlineSources(): List<HttpSource> = emptyList()
+    override suspend fun getStubSources(): List<StubSource> = emptyList()
+}
+
+class FakeStubSourceRepository : StubSourceRepository {
+    val upserted = mutableListOf<StubSource>()
+    override fun subscribeAll(): Flow<List<StubSource>> = emptyFlow()
+    override suspend fun getStubSource(id: Long): StubSource? = upserted.lastOrNull { it.id == id }
+    override suspend fun upsertStubSource(id: Long, lang: String, name: String) {
+        upserted += StubSource(id = id, lang = lang, name = name)
+    }
+}
+
+class InMemoryPublishedStore(
+    initial: SyncPublishedState = SyncPublishedState(),
+) : SyncPublishedStore {
+    var state: SyncPublishedState = initial
+        private set
+
+    override suspend fun load(): SyncPublishedState = state
+    override suspend fun save(state: SyncPublishedState) {
+        this.state = state
+    }
+    override suspend fun clear() {
+        state = SyncPublishedState()
+    }
+}
