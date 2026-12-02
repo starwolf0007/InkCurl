@@ -252,6 +252,10 @@
     <string name="pref_sync_info">Keeps your reading position and read state in a small file in the folder you choose, so your other devices pick up right where you left off. Your books themselves are never uploaded.</string>
     <string name="sync_folder_unavailable">Sync folder isn\'t available — progress is staying on this device for now</string>
     <string name="sync_file_corrupt">The sync file couldn\'t be read — your progress on this device is untouched</string>
+    <string name="sync_failed">Sync didn\'t finish — your reading is safe on this device</string>
+    <string name="pref_sync_last_synced">Last synced %1$s</string>
+    <string name="pref_sync_last_failed">Last sync failed — the folder is set, but the sync file couldn\'t be written</string>
+    <string name="pref_sync_turn_off">Turn off sync</string>
 
       <!-- General section -->
     <string name="pref_category_theme">Theme</string>
