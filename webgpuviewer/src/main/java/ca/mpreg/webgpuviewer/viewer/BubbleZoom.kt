@@ -1005,6 +1005,9 @@ internal object BubbleZoom {
      * the reader already uses to sharpen zoomed line art - so lettering gains real edges rather
      * than blur. Where ArtCNN can't run, the page is simply drawn at the full zoom.
      *
+     * A/B diagnostic (Dec 3, 2026): ArtCNN is currently bypassed in this path - see
+     * [artCnnInBubblePath] - so every bubble takes the direct draw.
+     *
      * An attempt that draws zero tiles is never kept: it holds the page background only, and
      * keeping it was the blank-bubble defect - the crop drawn before its tiles arrived stayed
      * white for the bubble's whole life. Instead the attempt is dropped (and logged, see
@@ -1019,8 +1022,17 @@ internal object BubbleZoom {
         val bubbleSide = max((bubble.rect[2] - bubble.rect[0]) * w, (bubble.rect[3] - bubble.rect[1]) * h)
         if (bubbleSide < 1f) return null
 
+        // A/B diagnostic (Dec 3, 2026): ArtCNN is bypassed in the bubble path - direct draw
+        // only - to test on device whether the network's resolved output is what renders
+        // blank. The branch below was kept on the input draw's tile count alone; the resolved
+        // output itself was never checked for content, and every other link in the chain
+        // (crop geometry, input sizing, resolve halo) verified clean in the Dec 3 recon.
+        // The ArtCNN code stays intact and in use elsewhere; flip this flag back on - or
+        // restructure the branch into a fallback after the direct draw - once the A/B
+        // verdict is in.
+        val artCnnInBubblePath = false
         val art = artCnn
-        if (art.supported) {
+        if (artCnnInBubblePath && art.supported) {
             val halo = art.halo
             // Native resolution where the zoom reaches past it, and never less than half the zoom
             // - ArtCNN doubles - but small enough to keep its working textures modest.
@@ -1089,11 +1101,16 @@ internal object BubbleZoom {
      * way [BubbleZoomMath.keepEnlargement] has already ruled the attempt is not kept.
      */
     private fun logZeroTiles(bubble: BubbleOverlay, artCnn: Boolean, scale: Float) {
-        val image = bubble.page.image
+        // A spread holds no image of its own - its sides do - so walk every image the page
+        // draws. Reading page.image here logged nulls for every spread, which split nothing.
+        val states = mutableListOf<String>()
+        bubble.page.forEachImage { image, _, _ ->
+            states += "mipmapsEmpty=${image.mipmaps.isEmpty()}, mipmaps=${image.mipmaps.size}"
+        }
         Log.w(
             "BubbleZoom",
             "enlarge drew 0 tiles (artCnn=$artCnn, scale=$scale, " +
-                    "mipmapsEmpty=${image?.mipmaps?.isEmpty()}, mipmaps=${image?.mipmaps?.size}); " +
+                    "images=[${states.joinToString(" | ")}]); " +
                     "not caching a blank enlargement"
         )
     }
