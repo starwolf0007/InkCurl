@@ -47,6 +47,14 @@ data class SyncLibraryEntry(
     val favoriteAt: Long? = null,
     val categories: List<String> = emptyList(),
     val userEdits: MangaUserEdits = MangaUserEdits(),
+    /**
+     * The clock for [categories] as a whole: an ISO-8601 instant minted by
+     * the sync layer when this device changes the book's category set
+     * relative to what it last published. Newer wins the whole set, so a
+     * removal can propagate. Null when never changed here (or written
+     * before the clock existed): the merge then keeps the old union rule.
+     */
+    val categoriesUpdatedAt: String? = null,
 )
 
 fun SyncLibraryEntry.key(): SyncMangaKey = SyncMangaKey(sourceId, url)
@@ -129,4 +137,28 @@ data class SyncPublishedState(
      * without it; by then the superseded tombstones are already gone.
      */
     val authoritativeAt: String? = null,
+    /**
+     * Per-chapter bookmark state as last published, so the next pass can
+     * tell a bookmark this device changed from one it merely received —
+     * including an un-bookmark, which otherwise leaves no trace.
+     */
+    val bookmarks: List<PublishedBookmark> = emptyList(),
+    /** Per-book category sets as last published; same purpose as [bookmarks]. */
+    val bookCategories: List<PublishedBookCategories> = emptyList(),
+)
+
+@Serializable
+data class PublishedBookmark(
+    val mangaId: Long,
+    val url: String,
+    val bookmark: Boolean,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class PublishedBookCategories(
+    val sourceId: Long,
+    val url: String,
+    val categories: List<String> = emptyList(),
+    val updatedAt: String? = null,
 )

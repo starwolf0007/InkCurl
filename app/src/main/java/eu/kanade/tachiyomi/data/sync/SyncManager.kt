@@ -194,6 +194,12 @@ class SyncManager(
                     categories = library.categoryEntries.associate { entry ->
                         entry.name to entry.copy(updatedAt = nowIso)
                     },
+                    // Baseline the per-book category sets unstamped: the
+                    // first pass after a restore merges additively, the same
+                    // as before the clocks existed.
+                    bookCategories = library.entries.map {
+                        PublishedBookCategories(it.sourceId, it.url, it.categories, null)
+                    },
                     authoritativeAt = nowIso,
                 ),
             )
@@ -235,9 +241,12 @@ class SyncManager(
     }
 
     private suspend fun doSync(): Outcome {
-        val local = loadLocalSnapshot()
-        val localLibrary = loadLocalLibrarySnapshot()
         val published = publishedStore.load()
+        // One instant per pass: the clocks minted for bookmark and
+        // category changes, and the library merge's own `now`, agree.
+        val now = Instant.ofEpochMilli(nowMillis())
+        val local = loadLocalSnapshot(published, now)
+        val localLibrary = loadLocalLibrarySnapshot()
 
         val remote: SyncFileData
         when (val read = fileStore.read()) {
@@ -267,7 +276,7 @@ class SyncManager(
             remoteCategories = remote.categories,
             remoteTombstones = remote.tombstones,
             published = published,
-            now = Instant.ofEpochMilli(nowMillis()),
+            now = now,
         )
         val mergedData = SyncFileData(
             chapters = mergedChapters,
@@ -288,6 +297,16 @@ class SyncManager(
             SyncPublishedState(
                 mangaKeys = mergedLibrary.manga.map { it.key() }.toSet(),
                 categories = mergedLibrary.categories.associateBy { it.name },
+                // What this device now holds for each bookmark and category
+                // set, with the clocks that travelled: the next pass diffs
+                // against this to tell its own changes from received ones.
+                bookmarks = mergedChapters
+                    .filter { SyncKey(it.mangaId, it.url) in local.chapterByKey }
+                    .filter { it.bookmark || it.bookmarkUpdatedAt != null }
+                    .map { PublishedBookmark(it.mangaId, it.url, it.bookmark, it.bookmarkUpdatedAt) },
+                bookCategories = mergedLibrary.manga.map {
+                    PublishedBookCategories(it.sourceId, it.url, it.categories, it.categoriesUpdatedAt)
+                },
             ),
         )
         return Outcome.SUCCESS
@@ -342,8 +361,9 @@ class SyncManager(
                 ChapterUpdate(chapter.id) {
                     read = entry.read
                     lastPageRead = entry.lastPageRead
-                    // The merged bookmark is an OR of both sides, so
-                    // applying it can set a bookmark but never clear one.
+                    // The merged bookmark follows its own clock (OR only
+                    // where no clock exists), so applying it can clear a
+                    // bookmark the other device removed as well as set one.
                     bookmark = entry.bookmark
                 }
             }
@@ -361,7 +381,14 @@ class SyncManager(
      * a bookmarked chapter with no reading progress must still publish, or
      * the bookmark could never reach the other device.
      */
-    private suspend fun loadLocalSnapshot(): LocalSnapshot {
+    private suspend fun loadLocalSnapshot(published: SyncPublishedState, now: Instant): LocalSnapshot {
+        // A chapter this device last published as bookmarked must stay in
+        // the snapshot after its bookmark is cleared, even with no other
+        // progress: the cleared bookmark is the change to publish.
+        val publishedBookmarked = published.bookmarks
+            .filter { it.bookmark }
+            .map { SyncKey(it.mangaId, it.url) }
+            .toSet()
         val libraryManga = mangaRepository.getLibraryManga().map { it.manga }
         val readOutsideLibrary = mangaRepository.getReadMangaNotInLibrary()
         val allManga = (libraryManga + readOutsideLibrary).distinctBy { it.id }
@@ -382,7 +409,9 @@ class SyncManager(
                 chaptersByUrl.getOrPut(chapter.url) { mutableListOf() } += chapter
 
                 val readAt = readAtByChapterId[chapter.id]
-                if (chapter.read || chapter.lastPageRead > 0 || readAt != null || chapter.bookmark) {
+                if (chapter.read || chapter.lastPageRead > 0 || readAt != null || chapter.bookmark ||
+                    SyncKey(chapter.mangaId, chapter.url) in publishedBookmarked
+                ) {
                     entries += SyncChapterEntry(
                         mangaId = chapter.mangaId,
                         url = chapter.url,
@@ -395,7 +424,11 @@ class SyncManager(
             }
         }
 
-        return LocalSnapshot(entries, chapterByKey, chaptersByUrl)
+        return LocalSnapshot(
+            SyncMerger.stampBookmarks(entries, published, now),
+            chapterByKey,
+            chaptersByUrl,
+        )
     }
 
     private class LocalSnapshot(

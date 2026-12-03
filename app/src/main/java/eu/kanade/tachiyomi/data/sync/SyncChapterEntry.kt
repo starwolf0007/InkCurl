@@ -21,6 +21,15 @@ data class SyncChapterEntry(
     val lastPageRead: Long,
     val readAt: String?,
     val bookmark: Boolean = false,
+    /**
+     * The bookmark's own merge clock: an ISO-8601 instant minted by the sync
+     * layer when this device changes the chapter's bookmark (set OR clear)
+     * relative to what it last published. Null on entries from before the
+     * clock existed, and on entries whose bookmark never changed since.
+     * Newer wins; with a missing clock on either side the merge falls back
+     * to the old OR rule. Defaulted, so older files decode unchanged.
+     */
+    val bookmarkUpdatedAt: String? = null,
 )
 
 /** The identity of a sync entry: a chapter within a manga, stable across devices. */

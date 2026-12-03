@@ -156,11 +156,19 @@ class SyncManagerTest {
         deviceB.chapter(22).bookmark shouldBe true
 
         // The write-back keeps both bookmarks: c2's merged entry is A's
-        // read state OR'd with B's bookmark.
+        // read state OR'd with B's bookmark. Since 2b the entry also
+        // carries B's bookmarkUpdatedAt stamp; the stamp's exact value
+        // comes from the manager's clock, so the expectation takes it
+        // from the produced entry and separately requires it to be set.
         val afterB = decodeEntries(store.content)
         afterB.first { it.url == "c1" }.bookmark shouldBe true
-        afterB.first { it.url == "c2" } shouldBe
-            SyncChapterEntry(1, "c2", read = true, lastPageRead = 4, readAt = T2_ISO, bookmark = true)
+        val c2AfterB = afterB.first { it.url == "c2" }
+        (c2AfterB.bookmarkUpdatedAt != null) shouldBe true
+        c2AfterB shouldBe
+            SyncChapterEntry(
+                1, "c2", read = true, lastPageRead = 4, readAt = T2_ISO, bookmark = true,
+                bookmarkUpdatedAt = c2AfterB.bookmarkUpdatedAt,
+            )
 
         // A syncs again and picks up the c2 bookmark B added.
         deviceA.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
