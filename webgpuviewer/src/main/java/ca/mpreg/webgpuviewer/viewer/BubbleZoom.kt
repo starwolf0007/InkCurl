@@ -325,7 +325,13 @@ internal object BubbleZoom {
             val placeX = (page.x + offsetX / screenWidth + WebGpuRenderer.offsetX) / imageScale -
                     WebGpuRenderer.offsetX
             val placeY = (page.y + WebGpuRenderer.offsetY) / imageScale - WebGpuRenderer.offsetY
-            val imageRect = image.placement(screenWidth, screenHeight, placeX, placeY, page.scale * imageScale)
+            // With the fit's vertical stretch, as forEachPlacedImage places it for the draw:
+            // on a Smart-fit page the image stands taller than the scalar placement, and a
+            // rect solved without the stretch misplaces every bubble on it.
+            val imageRect = image.placement(
+                screenWidth, screenHeight, placeX, placeY,
+                page.scale * imageScale, page.scale * imageScale * page.homeStretchY,
+            )
             val openEdge = when {
                 page !is ImagePage.ImageSpread -> NO_EDGE
                 offsetX < 0f -> RIGHT_EDGE
@@ -511,8 +517,10 @@ internal object BubbleZoom {
             val placeX = (page.x + offsetX / screenWidth + WebGpuRenderer.offsetX) / imageScale -
                     WebGpuRenderer.offsetX
             val placeY = (page.y + WebGpuRenderer.offsetY) / imageScale - WebGpuRenderer.offsetY
+            // With the fit's vertical stretch, as forEachPlacedImage places it for the draw.
             val rect = image.placement(
-                screenWidth, screenHeight, placeX, placeY, page.scale * imageScale
+                screenWidth, screenHeight, placeX, placeY,
+                page.scale * imageScale, page.scale * imageScale * page.homeStretchY,
             )
             if (tapX >= rect[0] && tapX < rect[2] && tapY >= rect[1] && tapY < rect[3]) {
                 hit = Hit(image, rect, offsetX)
