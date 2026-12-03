@@ -15,6 +15,7 @@ on:
     branches:
       - personal-main
       - remy/bubble-stretch
+      - remy/sync-hardening-2ab
 
 jobs:
   unit-tests:
