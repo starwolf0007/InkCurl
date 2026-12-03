@@ -18,6 +18,9 @@ import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.source.interactor.GetSourceTags
+import eu.kanade.domain.source.interactor.SourceTags
+import eu.kanade.domain.source.interactor.isComicsChipMember
+import eu.kanade.domain.source.interactor.isMangaChipMember
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.library.components.HomeChip
 import eu.kanade.presentation.library.components.LibraryToolbarTitle
@@ -265,13 +268,19 @@ class LibraryViewModel(
         }.orEmpty()
         val magazineItems = orderedHomeItems.filter { it.id in home.magazineIds }
         val nonMagazineItems = orderedHomeItems.filter { it.id !in home.magazineIds }
+        // One shared classification predicate for filtering and counts alike
+        // (see LibraryChipClassification), so the two can never disagree.
+        val sourceTags = SourceTags(
+            comicsSourceIds = home.comicsSourceIds,
+            mangaSourceIds = home.mangaSourceIds,
+        )
         val homeItems = when (home.chip) {
             HomeChip.All -> nonMagazineItems
             HomeChip.Manga -> nonMagazineItems.filter {
-                it.libraryManga.manga.source in home.mangaSourceIds
+                it.libraryManga.isMangaChipMember(sourceTags)
             }
             HomeChip.Comics -> nonMagazineItems.filter {
-                it.libraryManga.manga.source in home.comicsSourceIds
+                it.libraryManga.isComicsChipMember(sourceTags)
             }
             // The Magazines chip filters the home list to magazine titles — the
             // same list the "Your Magazines" section shows.
@@ -282,10 +291,10 @@ class LibraryViewModel(
         val homeChipCounts = mapOf(
             HomeChip.All to nonMagazineItems.size,
             HomeChip.Manga to nonMagazineItems.count {
-                it.libraryManga.manga.source in home.mangaSourceIds
+                it.libraryManga.isMangaChipMember(sourceTags)
             },
             HomeChip.Comics to nonMagazineItems.count {
-                it.libraryManga.manga.source in home.comicsSourceIds
+                it.libraryManga.isComicsChipMember(sourceTags)
             },
             HomeChip.Magazines to magazineItems.size,
         )
