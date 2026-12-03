@@ -100,7 +100,7 @@ Coming from GarrettKK's Foldchiyomi? That's a different signing key, so Android 
 
 - **No analytics and no crash reporting.** Mihon's optional Firebase telemetry is not included in any InkCurl build: the telemetry module compiles to a no-op, and the Firebase code is gone from the project.
 - **No accounts or servers of our own.** InkCurl doesn't phone home.
-- **Network traffic is only what you ask for.** That means the sources and extension repositories you add, the trackers you log into, and the update check, which asks GitHub for this repository's latest release.
+- **Network traffic is only what you ask for.** That means the sources and extension repositories you add, the trackers you log into, the update check, which asks GitHub for this repository's latest release, and, if you turn sync on, the sync file saved to a folder you choose (for example in Google Drive).
 - **Builds are public.** Releases are built by GitHub Actions from this repository's source, and you can read each build's workflow and logs.
 
 ## Honest disclaimer

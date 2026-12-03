@@ -39,6 +39,50 @@ class SyncFileCodecTest {
     }
 
     @Test
+    fun `an entry with bookmark true round-trips`() {
+        val data = SyncFileData(
+            chapters = listOf(
+                SyncChapterEntry(
+                    mangaId = 42,
+                    url = "https://example.com/manga/chapter-1",
+                    read = false,
+                    lastPageRead = 0,
+                    readAt = null,
+                    bookmark = true,
+                ),
+            ),
+        )
+
+        val decoded = SyncFileCodec.decode(SyncFileCodec.encode(data))
+
+        decoded shouldBe SyncFileCodec.ParseResult.Ok(data)
+    }
+
+    @Test
+    fun `a file written before bookmarks decodes with bookmark false`() {
+        // Every field the old writer emitted, but no "bookmark" key: the
+        // additive field must default to false, not corrupt the file.
+        val raw = """
+            {"version": 2, "chapters": [{"mangaId": 1, "url": "u", "read": true, "lastPageRead": 4, "readAt": null}]}
+        """.trimIndent()
+
+        SyncFileCodec.decode(raw) shouldBe SyncFileCodec.ParseResult.Ok(
+            SyncFileData(
+                chapters = listOf(
+                    SyncChapterEntry(
+                        mangaId = 1,
+                        url = "u",
+                        read = true,
+                        lastPageRead = 4,
+                        readAt = null,
+                        bookmark = false,
+                    ),
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun `blank inputs are empty, not corrupt`() {
         SyncFileCodec.decode(null) shouldBe SyncFileCodec.ParseResult.Empty
         SyncFileCodec.decode("") shouldBe SyncFileCodec.ParseResult.Empty

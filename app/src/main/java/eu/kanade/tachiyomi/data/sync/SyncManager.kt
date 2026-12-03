@@ -333,12 +333,18 @@ class SyncManager(
     private suspend fun applyMerged(local: LocalSnapshot, merged: List<SyncChapterEntry>) {
         val updates = merged.mapNotNull { entry ->
             val chapter = local.chapterByKey[entry.key()] ?: return@mapNotNull null
-            if (chapter.read == entry.read && chapter.lastPageRead == entry.lastPageRead) {
+            if (chapter.read == entry.read &&
+                chapter.lastPageRead == entry.lastPageRead &&
+                chapter.bookmark == entry.bookmark
+            ) {
                 null
             } else {
                 ChapterUpdate(chapter.id) {
                     read = entry.read
                     lastPageRead = entry.lastPageRead
+                    // The merged bookmark is an OR of both sides, so
+                    // applying it can set a bookmark but never clear one.
+                    bookmark = entry.bookmark
                 }
             }
         }
@@ -349,9 +355,11 @@ class SyncManager(
 
     /**
      * This device's syncable state: every chapter with any progress (read,
-     * a saved page, or a history row) across the library and read-but-not-
-     * in-library manga. Untouched chapters carry no information and are
-     * left out of the file.
+     * a saved page, a history row, or a bookmark) across the library and
+     * read-but-not-in-library manga. Untouched chapters carry no information
+     * and are left out of the file. A bookmark counts as state on its own:
+     * a bookmarked chapter with no reading progress must still publish, or
+     * the bookmark could never reach the other device.
      */
     private suspend fun loadLocalSnapshot(): LocalSnapshot {
         val libraryManga = mangaRepository.getLibraryManga().map { it.manga }
@@ -374,13 +382,14 @@ class SyncManager(
                 chaptersByUrl.getOrPut(chapter.url) { mutableListOf() } += chapter
 
                 val readAt = readAtByChapterId[chapter.id]
-                if (chapter.read || chapter.lastPageRead > 0 || readAt != null) {
+                if (chapter.read || chapter.lastPageRead > 0 || readAt != null || chapter.bookmark) {
                     entries += SyncChapterEntry(
                         mangaId = chapter.mangaId,
                         url = chapter.url,
                         read = chapter.read,
                         lastPageRead = chapter.lastPageRead,
                         readAt = readAt?.toIsoString(),
+                        bookmark = chapter.bookmark,
                     )
                 }
             }

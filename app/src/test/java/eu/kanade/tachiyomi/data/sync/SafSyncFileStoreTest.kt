@@ -160,6 +160,73 @@ class SafSyncFileStoreTest {
     }
 
     @Test
+    fun `simultaneous writers converge - loser re-syncs and the final file holds the union of both writes`() =
+        runTest {
+            val provider = FakeDriveProvider()
+            val base = SyncFileData(
+                chapters = listOf(
+                    SyncChapterEntry(1, "shared", read = true, lastPageRead = 3, readAt = T_OLD),
+                ),
+            )
+            val baseText = SyncFileCodec.encode(base)
+            provider.seedFile(SyncFileStore.FILE_NAME, baseText, lastModified = 100)
+
+            val storeA = SafSyncFileStore(syncPreferences(), provider)
+            val storeB = SafSyncFileStore(syncPreferences(), provider)
+
+            // Both devices read the same starting file before either writes:
+            // the interleaving two near-simultaneous sync passes produce.
+            storeA.read() shouldBe SyncFileStore.ReadResult.Content(baseText)
+            storeB.read() shouldBe SyncFileStore.ReadResult.Content(baseText)
+
+            // Each side merges the base with its own new chapter state and
+            // writes a complete file. B's write lands second, so at the file
+            // level it clobbers A's — the store layer cannot prevent that,
+            // and this test does not pretend otherwise.
+            val stateA = SyncFileData(
+                chapters = base.chapters + SyncChapterEntry(
+                    mangaId = 1,
+                    url = "from-a",
+                    read = true,
+                    lastPageRead = 8,
+                    readAt = T_A,
+                ),
+            )
+            val stateB = SyncFileData(
+                chapters = base.chapters + SyncChapterEntry(
+                    mangaId = 1,
+                    url = "from-b",
+                    read = false,
+                    lastPageRead = 5,
+                    readAt = T_B,
+                    bookmark = true,
+                ),
+            )
+            storeA.write(SyncFileCodec.encode(stateA)) shouldBe true
+            storeB.write(SyncFileCodec.encode(stateB)) shouldBe true
+
+            val clobbered = decode((storeA.read() as SyncFileStore.ReadResult.Content).text)
+            clobbered.chapters.map { it.url } shouldBe listOf("shared", "from-b")
+
+            // The loser (A) re-runs a full sync cycle — read, merge its own
+            // state with what the file now holds, write the merged result —
+            // and the union of both writes lands in the file. Nothing was
+            // lost permanently; convergence cost one extra pass.
+            val current = decode((storeA.read() as SyncFileStore.ReadResult.Content).text)
+            val union = SyncMerger.merge(stateA.chapters, current.chapters)
+            storeA.write(SyncFileCodec.encode(SyncFileData(chapters = union))) shouldBe true
+
+            val final = decode((storeB.read() as SyncFileStore.ReadResult.Content).text)
+            final.chapters shouldBe listOf(
+                SyncChapterEntry(1, "from-a", read = true, lastPageRead = 8, readAt = T_A),
+                SyncChapterEntry(1, "from-b", read = false, lastPageRead = 5, readAt = T_B, bookmark = true),
+                SyncChapterEntry(1, "shared", read = true, lastPageRead = 3, readAt = T_OLD),
+            )
+            // The whole race played out in the one file: no duplicates minted.
+            provider.allItems.size shouldBe 1
+        }
+
+    @Test
     fun `empty listing falls back to a still-valid remembered URI - the post-create lag case`() =
         runTest {
             val provider = FakeDriveProvider()
@@ -214,6 +281,12 @@ class SafSyncFileStoreTest {
         SyncPreferences(InMemoryPreferenceStore()).also {
             it.syncFolderUri.set(TREE_URI)
         }
+
+    private fun decode(text: String): SyncFileData {
+        val result = SyncFileCodec.decode(text)
+        check(result is SyncFileCodec.ParseResult.Ok) { "Expected a parseable sync file, got $result" }
+        return result.data
+    }
 
     private class FakeDriveProvider : SyncDocumentProvider {
 
@@ -326,5 +399,8 @@ class SafSyncFileStoreTest {
 
     private companion object {
         const val TREE_URI = "tree://picked-folder"
+        const val T_OLD = "2026-11-30T10:00:00Z"
+        const val T_A = "2026-12-01T10:00:00Z"
+        const val T_B = "2026-12-01T11:00:00Z"
     }
 }

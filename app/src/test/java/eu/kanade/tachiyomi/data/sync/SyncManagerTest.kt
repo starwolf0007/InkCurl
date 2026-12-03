@@ -114,6 +114,60 @@ class SyncManagerTest {
     }
 
     @Test
+    fun `bookmarks publish, apply on the other device, and never clear`() = runTest {
+        val store = FakeSyncFileStore()
+
+        // Device A: c1 read and bookmarked; c2 read, not bookmarked.
+        val deviceA = FakeDevice(
+            store = store,
+            manga = listOf(manga(1)),
+            chapters = listOf(
+                chapter(id = 11, mangaId = 1, url = "c1", read = true, page = 12, bookmark = true),
+                chapter(id = 12, mangaId = 1, url = "c2", read = true, page = 4),
+            ),
+            histories = listOf(history(chapterId = 11, at = T2), history(chapterId = 12, at = T2)),
+        )
+        deviceA.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+
+        // Publish carries the local bookmarks — including on c2, as false.
+        val afterA = decodeEntries(store.content)
+        afterA.first { it.url == "c1" }.bookmark shouldBe true
+        afterA.first { it.url == "c2" }.bookmark shouldBe false
+
+        // Device B: c1 untouched and unbookmarked; c2 bookmarked locally but
+        // otherwise untouched (no read, no page, no history) — its bookmark
+        // alone is syncable state, so B publishes it too.
+        val deviceB = FakeDevice(
+            store = store,
+            manga = listOf(manga(1)),
+            chapters = listOf(
+                chapter(id = 21, mangaId = 1, url = "c1"),
+                chapter(id = 22, mangaId = 1, url = "c2", bookmark = true),
+            ),
+            histories = emptyList(),
+        )
+        deviceB.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+
+        // Apply set A's bookmark on B's c1...
+        deviceB.chapter(21).bookmark shouldBe true
+        // ...and B's own bookmark on c2 survived a merge whose other side
+        // (A's published entry) said bookmark = false: applying an OR-merged
+        // entry can set a bookmark, never clear one.
+        deviceB.chapter(22).bookmark shouldBe true
+
+        // The write-back keeps both bookmarks: c2's merged entry is A's
+        // read state OR'd with B's bookmark.
+        val afterB = decodeEntries(store.content)
+        afterB.first { it.url == "c1" }.bookmark shouldBe true
+        afterB.first { it.url == "c2" } shouldBe
+            SyncChapterEntry(1, "c2", read = true, lastPageRead = 4, readAt = T2_ISO, bookmark = true)
+
+        // A syncs again and picks up the c2 bookmark B added.
+        deviceA.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+        deviceA.chapter(12).bookmark shouldBe true
+    }
+
+    @Test
     fun `manga id divergence still syncs by url`() = runTest {
         val store = FakeSyncFileStore()
         val deviceA = FakeDevice(
@@ -368,12 +422,14 @@ class SyncManagerTest {
         url: String,
         read: Boolean = false,
         page: Long = 0,
+        bookmark: Boolean = false,
     ): Chapter = Chapter.create().copy(
         id = id,
         mangaId = mangaId,
         url = url,
         read = read,
         lastPageRead = page,
+        bookmark = bookmark,
     )
 
     private fun history(chapterId: Long, at: Instant): History =

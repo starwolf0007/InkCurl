@@ -19,7 +19,15 @@ class SyncMergerTest {
         read: Boolean = false,
         page: Long = 0,
         readAt: String? = null,
-    ) = SyncChapterEntry(mangaId = mangaId, url = url, read = read, lastPageRead = page, readAt = readAt)
+        bookmark: Boolean = false,
+    ) = SyncChapterEntry(
+        mangaId = mangaId,
+        url = url,
+        read = read,
+        lastPageRead = page,
+        readAt = readAt,
+        bookmark = bookmark,
+    )
 
     @Test
     fun `newer remote read wins`() {
@@ -102,6 +110,37 @@ class SyncMergerTest {
 
         merged.read shouldBe true
         merged.lastPageRead shouldBe 10
+    }
+
+    @Test
+    fun `bookmark merges by OR - either side bookmarked wins`() {
+        SyncMerger.mergeEntry(
+            entry(bookmark = true, readAt = T1),
+            entry(bookmark = false, readAt = T1),
+        ).bookmark shouldBe true
+        SyncMerger.mergeEntry(
+            entry(bookmark = false, readAt = T1),
+            entry(bookmark = true, readAt = T1),
+        ).bookmark shouldBe true
+        SyncMerger.mergeEntry(
+            entry(bookmark = false, readAt = T1),
+            entry(bookmark = false, readAt = T1),
+        ).bookmark shouldBe false
+    }
+
+    @Test
+    fun `bookmark never regresses when the winner is unbookmarked`() {
+        // The newer read wins the entry, but the loser's bookmark survives:
+        // un-bookmarking does not propagate (the documented trade-off).
+        val winner = entry(read = true, page = 9, readAt = T2, bookmark = false)
+        val loser = entry(read = false, page = 2, readAt = T1, bookmark = true)
+
+        val merged = SyncMerger.mergeEntry(winner, loser)
+
+        merged.bookmark shouldBe true
+        merged.read shouldBe true
+        merged.lastPageRead shouldBe 9
+        merged.readAt shouldBe T2
     }
 
     @Test
