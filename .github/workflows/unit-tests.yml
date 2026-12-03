@@ -42,11 +42,15 @@ jobs:
           ./gradlew testDebugUnitTest :domain:test :core-metadata:test :source-api:test \
             -Dorg.gradle.isolated-projects=false --console=plain --max-workers=2
 
+      - name: Compute artifact name suffix
+        if: always()
+        run: echo "ARTIFACT_SUFFIX=$(echo "$GITHUB_REF_NAME" | tr '/' '-')" >> "$GITHUB_ENV"
+
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-reports-${{ github.ref_name }}
+          name: unit-test-reports-${{ env.ARTIFACT_SUFFIX }}
           path: |
             **/build/reports/tests/**
             **/build/test-results/**
