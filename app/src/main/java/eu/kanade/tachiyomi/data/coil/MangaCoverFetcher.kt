@@ -33,6 +33,7 @@ import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.source.service.SourceManager
 import java.io.File
 import java.io.IOException
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * A [Fetcher] that fetches cover image for [Manga] object.
@@ -171,7 +172,22 @@ class MangaCoverFetcher(
     private suspend fun executeNetworkRequest(): Response {
         val source = getSource()
         val client = source?.client ?: callFactoryLazy.value
-        val response = client.newCall(newRequest(source)).await()
+        try {
+            return executeRequest(client, newRequest(source))
+        } catch (e: Exception) {
+            if (e is CancellationException || source != null) throw e
+            // The source is a stub or missing on this device, so the first
+            // attempt went out with no source headers and the default
+            // User-Agent — some image hosts reject exactly that. Retry once
+            // through the default call factory with a generic desktop
+            // browser User-Agent before giving up on the cover.
+            logcat(LogPriority.WARN, e) { "Cover fetch without source failed, retrying with browser UA" }
+            return executeRequest(callFactoryLazy.value, newRequest(source, BROWSER_USER_AGENT))
+        }
+    }
+
+    private suspend fun executeRequest(client: Call.Factory, request: Request): Response {
+        val response = client.newCall(request).await()
         if (!response.isSuccessful && response.code != HTTP_NOT_MODIFIED) {
             response.close()
             throw IOException(response.message)
@@ -179,13 +195,16 @@ class MangaCoverFetcher(
         return response
     }
 
-    private fun newRequest(source: HttpSource?): Request {
+    private fun newRequest(source: HttpSource?, userAgent: String? = null): Request {
         val request = Request.Builder().apply {
             url(url!!)
 
             val sourceHeaders = source?.headers
             if (sourceHeaders != null) {
                 headers(sourceHeaders)
+            }
+            if (userAgent != null) {
+                header("User-Agent", userAgent)
             }
         }
 
@@ -346,5 +365,10 @@ class MangaCoverFetcher(
         private val CACHE_CONTROL_NO_NETWORK_NO_CACHE = CacheControl.Builder().noCache().onlyIfCached().build()
 
         private const val HTTP_NOT_MODIFIED = 304
+
+        /** Generic desktop-browser User-Agent for the stub-source cover retry. */
+        private const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
 }
