@@ -232,14 +232,23 @@ object SyncMerger {
                     remote == null -> local
                     else -> mergeLibraryEntry(local, remote)
                 } ?: return@mapNotNull null
+                var resolved = candidate
                 val tombstone = mangaTombstones[key]
                 if (tombstone != null) {
                     val deletedAt = tombstone.deletedAt.toInstantOrNull()
-                    val favoriteAt = candidate.favoriteAt
-                    // The entry survives only if the book was (re-)added
-                    // strictly after the deletion.
-                    var survives = favoriteAt != null && deletedAt != null &&
-                        favoriteAt > deletedAt.toEpochMilli()
+                    // Only (re-)adds strictly after the deletion count. Values
+                    // from before it are stale copies of the removed
+                    // membership: they must neither veto a re-add nor be
+                    // stored back, or the next pass finds only the old clock
+                    // and deletes the book again.
+                    val reAddedAt = if (deletedAt == null) {
+                        null
+                    } else {
+                        listOfNotNull(local?.favoriteAt, remote?.favoriteAt)
+                            .filter { it > deletedAt.toEpochMilli() }
+                            .minOrNull()
+                    }
+                    var survives = reAddedAt != null
                     if (!survives &&
                         isSuperseded(tombstone, presentLocally = local != null)
                     ) {
@@ -250,9 +259,10 @@ object SyncMerger {
                         survives = true
                     }
                     if (!survives) return@mapNotNull null
+                    if (reAddedAt != null) resolved = candidate.copy(favoriteAt = reAddedAt)
                 }
-                candidate.copy(
-                    categories = candidate.categories
+                resolved.copy(
+                    categories = resolved.categories
                         .filter { it in survivingCategoryNames }
                         .distinct()
                         .sorted(),
