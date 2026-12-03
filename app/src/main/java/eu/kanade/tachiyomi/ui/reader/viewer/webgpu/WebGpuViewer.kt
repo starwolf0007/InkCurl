@@ -2263,7 +2263,17 @@ open class WebGpuViewer(
             // streaming preview is created at source size (its partial frames land
             // in place by dirty rect) and is brought inside the cap when its whole
             // frame lands - the recap branch where the final image is chosen below.
-            val (capWidth, capHeight) = displayCap()
+            //
+            // BISECT DIAGNOSTIC (Build B, Dec 3 2026) — NOT A FIX, DO NOT MERGE AS-IS:
+            // the Train 1 decode cap is DISABLED for this build (0 = no cap on either
+            // axis, so [displayCap] is bypassed and every page is stored at source
+            // size). The bubble crop then samples tiles that have NOT been through
+            // the cap resize in Image.finishImage/recap. Suspect H1: the native
+            // resize writes into a zero-filled buffer and may leave alpha = 0 on the
+            // stored texels, which page_at's alpha gate turns into an empty bubble.
+            // If the bubble gains content with the cap off, H1 is convicted and the
+            // permanent fix belongs in the resize step, not here.
+            val (capWidth, capHeight) = 0 to 0
 
             // The preview's textures become the image, or frame 0; one since replaced or freed
             // (a settings reset) leaves a fresh image to install instead.

@@ -1337,7 +1337,14 @@ fn page_at(uv: vec2<f32>) -> vec4<f32> {
     let px = (at_rest(uv) - u.rect.xy) * u.size.xy * u.params.w;
     let st = px / u.size.z;
     let d = 1.0 / u.size.z;
-    let c = textureSampleLevel(source, samp, st, 0.0);
+    // BISECT DIAGNOSTIC (Build B, DT-2 probe) - NOT A FIX, DO NOT MERGE AS-IS:
+    // the sampled alpha is ignored and every texel is treated as opaque, so the
+    // alpha gate and premultiply below see a = 1.0 throughout. Paired with the
+    // decode cap disabled, this discriminates suspect H1 (cap resize leaving
+    // alpha = 0 in the stored tiles): content appearing points at the tiles'
+    // alpha byte; a still-empty bubble exonerates alpha entirely.
+    let raw = textureSampleLevel(source, samp, st, 0.0);
+    let c = vec4<f32>(raw.rgb, 1.0);
     let around = (textureSampleLevel(source, samp, st + vec2<f32>(d, 0.0), 0.0) +
         textureSampleLevel(source, samp, st - vec2<f32>(d, 0.0), 0.0) +
         textureSampleLevel(source, samp, st + vec2<f32>(0.0, d), 0.0) +
