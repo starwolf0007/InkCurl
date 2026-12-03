@@ -9,6 +9,9 @@ import kotlinx.serialization.Serializable
  * which differs between devices. [readAt] is the merge clock: the chapter's
  * `History.readAt`, stored as an ISO-8601 instant string, or null when the
  * chapter has no history row on the device that wrote the entry.
+ *
+ * [bookmark] rides along additively (defaulted, so files written before it
+ * existed decode with `false`); it merges by OR in [SyncMerger], like `read`.
  */
 @Serializable
 data class SyncChapterEntry(
@@ -17,6 +20,7 @@ data class SyncChapterEntry(
     val read: Boolean,
     val lastPageRead: Long,
     val readAt: String?,
+    val bookmark: Boolean = false,
 )
 
 /** The identity of a sync entry: a chapter within a manga, stable across devices. */

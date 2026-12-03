@@ -13,6 +13,11 @@ import java.time.Instant
  * - On a tie (equal `readAt`, or both missing): the higher `lastPageRead` wins.
  * - Read state never regresses: if either side says read, the merged chapter
  *   is read — with the winner's page.
+ * - Bookmarks merge by OR, exactly like read: if either side has the chapter
+ *   bookmarked, the merged chapter is bookmarked. The stated trade-off:
+ *   un-bookmarking on one device does NOT propagate — bookmarks are additive
+ *   markers in this slice, mirroring the read-never-regresses rule, and no
+ *   removal clock is invented for them.
  * - A chapter present on only one side is carried as-is.
  */
 object SyncMerger {
@@ -33,7 +38,10 @@ object SyncMerger {
         }
         val winner = pickWinner(local, remote)
         val loser = if (winner === local) remote else local
-        return winner.copy(read = winner.read || loser.read)
+        return winner.copy(
+            read = winner.read || loser.read,
+            bookmark = winner.bookmark || loser.bookmark,
+        )
     }
 
     private fun pickWinner(local: SyncChapterEntry, remote: SyncChapterEntry): SyncChapterEntry {
