@@ -80,7 +80,12 @@ android {
         create("foss") {
             initWith(release)
 
-            applicationIdSuffix = ".foss"
+            // InkCurl's shipped identity is app.foldchiyomi.foss.dev (the package every
+            // installed copy and the in-app updater use). Baking the suffix in here —
+            // instead of a local init script — makes a plain assembleFoss build, local
+            // or GitHub Actions, produce that same package so CI releases install over
+            // existing copies.
+            applicationIdSuffix = ".foss.dev"
 
             matchingFallbacks.addAll(commonMatchingFallbacks)
         }
