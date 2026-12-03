@@ -639,7 +639,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         byteBuffer.putFloat(res.x)
         byteBuffer.putFloat(res.y)
         byteBuffer.putFloat(res.scale)
-        byteBuffer.putFloat(res.scaleY)
+        // Build C bisect diagnostic (suspect #3, Dec 3, 2026): tile uniform scaleY pinned to
+        // scale - the draw receives an isotropic scale regardless of the page's stretch
+        // factor. Do not merge; this build exists only to convict or clear the stretch
+        // slice's vec2 tile-uniform layout.
+        byteBuffer.putFloat(res.scale)
         byteBuffer.putFloat(res.mipmap.tilesize.toFloat())
         byteBuffer.putFloat(res.mipmap.tilesCols.toFloat())
         byteBuffer.putFloat(res.mipmap.tilesRows.toFloat())
@@ -678,7 +682,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         byteBuffer.putFloat(tile.x)
         byteBuffer.putFloat(tile.y)
         byteBuffer.putFloat(tile.scale)
-        byteBuffer.putFloat(tile.scaleY)
+        // Build C bisect diagnostic (suspect #3, Dec 3, 2026): tile uniform scaleY pinned
+        // to scale - see the matching pin in [draw]. Do not merge.
+        byteBuffer.putFloat(tile.scale)
         byteBuffer.putFloat(dst.width.toFloat())
         byteBuffer.putFloat(dst.height.toFloat())
         byteBuffer.flip()
