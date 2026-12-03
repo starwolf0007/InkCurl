@@ -305,4 +305,45 @@ class BubbleZoomFixTest {
     }
 
     // endregion
+
+    @Test
+    fun `source ROI maps to the crop and back`() {
+        val x = requireNotNull(BubbleZoomMath.sourceCropAxis(0.25f, 0.75f, 1600, 600f, 0))
+        assertEquals(0f, x.destination(400f), 0.001f)
+        assertEquals(600f, x.destination(1200f), 0.001f)
+        assertEquals(800f, x.source(300f), 0.001f)
+    }
+
+    @Test
+    fun `source crop supports different axes and a halo`() {
+        val x = requireNotNull(BubbleZoomMath.sourceCropAxis(0.2f, 0.6f, 2000, 400f, 8))
+        val y = requireNotNull(BubbleZoomMath.sourceCropAxis(0.5f, 0.75f, 3000, 600f, 8))
+        assertEquals(8f, x.destination(400f), 0.001f)
+        assertEquals(408f, x.destination(1200f), 0.001f)
+        assertEquals(8f, y.destination(1500f), 0.001f)
+        assertEquals(608f, y.destination(2250f), 0.001f)
+    }
+
+    @Test
+    fun `tile shader coordinates meet at the source tile seam`() {
+        val axis = requireNotNull(BubbleZoomMath.sourceCropAxis(0.45f, 0.60f, 4096, 600f, 0))
+        val seam = axis.destination(2048f)
+        assertTrue(seam > 0f && seam < 600f)
+        assertEquals(2048f, axis.source(seam), 0.001f)
+        // Same vertex equation as RenderPage.TILE_VS_MAIN.
+        val leftEnd = axis.pixelsPerSourcePixel * (axis.tileOffset(0, 600) * 600 + 2048)
+        val rightStart = axis.pixelsPerSourcePixel * axis.tileOffset(2048, 600) * 600
+        assertEquals(seam, leftEnd, 0.001f)
+        assertEquals(seam, rightStart, 0.001f)
+        assertEquals(listOf(0, 1), Mipmap.tilesInRectIndices(4096, 1000, 2048, 2, 1,
+            axis.source(0f), 0f, axis.source(600f), 1000f))
+    }
+
+    @Test
+    fun `invalid source crops cannot issue a draw`() {
+        assertEquals(null, BubbleZoomMath.sourceCropAxis(0.5f, 0.5f, 1000, 300f, 0))
+        assertEquals(null, BubbleZoomMath.sourceCropAxis(-0.1f, 0.5f, 1000, 300f, 0))
+        assertEquals(null, BubbleZoomMath.sourceCropAxis(0.1f, 0.5f, 1000, 0f, 0))
+    }
+
 }
