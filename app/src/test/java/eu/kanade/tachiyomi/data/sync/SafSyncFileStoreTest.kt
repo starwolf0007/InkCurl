@@ -117,6 +117,68 @@ class SafSyncFileStoreTest {
         }
 
     @Test
+    fun `remembered URI pointing at the older duplicate loses to the newer file in the listing`() =
+        runTest {
+            val provider = FakeDriveProvider()
+            val older = provider.seedFile(SyncFileStore.FILE_NAME, "old", lastModified = 100)
+            val newer = provider.seedFile(SyncFileStore.FILE_NAME, "newer", lastModified = 200)
+            val preferences = syncPreferences()
+            // The device remembers the OLDER duplicate — e.g. it created
+            // that file before the other device's file existed. Remembered-
+            // first resolution would keep it on the old file forever.
+            preferences.syncFileUri.set(older.uri)
+            val store = SafSyncFileStore(preferences, provider)
+
+            store.read() shouldBe SyncFileStore.ReadResult.Content("newer")
+            preferences.syncFileUri.get() shouldBe newer.uri
+        }
+
+    @Test
+    fun `two devices with different remembered files converge on the same file`() = runTest {
+        val provider = FakeDriveProvider()
+        val fileA = provider.seedFile(SyncFileStore.FILE_NAME, "a", lastModified = 100)
+        val fileB = provider.seedFile(SyncFileStore.FILE_NAME, "b", lastModified = 200)
+        // Two devices (separate preference stores) sharing one folder,
+        // each remembering the file it created — the live split-brain.
+        val preferencesA = syncPreferences().also { it.syncFileUri.set(fileA.uri) }
+        val preferencesB = syncPreferences().also { it.syncFileUri.set(fileB.uri) }
+        val storeA = SafSyncFileStore(preferencesA, provider)
+        val storeB = SafSyncFileStore(preferencesB, provider)
+
+        // A read+write cycle each: both must land on fileB (the newer),
+        // and no third file may be minted along the way.
+        storeA.read() shouldBe SyncFileStore.ReadResult.Content("b")
+        storeA.write("from A") shouldBe true
+        storeB.read() shouldBe SyncFileStore.ReadResult.Content("from A")
+        storeB.write("from B") shouldBe true
+
+        preferencesA.syncFileUri.get() shouldBe fileB.uri
+        preferencesB.syncFileUri.get() shouldBe fileB.uri
+        provider.allItems.size shouldBe 2
+        fileB.bytes.decodeToString() shouldBe "from B"
+        fileA.bytes.decodeToString() shouldBe "a"
+    }
+
+    @Test
+    fun `empty listing falls back to a still-valid remembered URI - the post-create lag case`() =
+        runTest {
+            val provider = FakeDriveProvider()
+            // A file the provider has created but whose listing has not
+            // caught up: queryDocument sees it, listChildren does not.
+            val createdUri = provider.createDocument(
+                TREE_URI,
+                "application/json",
+                SyncFileStore.FILE_NAME,
+            )!!
+            provider.openOutputStream(createdUri)!!.use { it.write("lagged".encodeToByteArray()) }
+            val preferences = syncPreferences().also { it.syncFileUri.set(createdUri) }
+            val store = SafSyncFileStore(preferences, provider)
+
+            store.read() shouldBe SyncFileStore.ReadResult.Content("lagged")
+            provider.allItems.size shouldBe 1
+        }
+
+    @Test
     fun `a write the provider corrupts is reported as failure, not success`() = runTest {
         val provider = FakeDriveProvider()
         provider.corruptWrites = true

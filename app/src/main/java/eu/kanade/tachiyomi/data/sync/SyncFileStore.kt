@@ -105,32 +105,50 @@ class SafSyncFileStore(
      * Finds the sync file inside the picked folder, creating it when
      * [create] is set. Returns the file's document URI, or null.
      *
-     * Resolution order: the remembered URI from [SyncPreferences] (checked
-     * directly — child listings can lag behind a create), then a listing of
-     * the folder's children matched by exact name, files only. With
-     * [create], a missing file is created with its full display name and
-     * verified; if the provider minted the wrong thing (a directory, a
-     * different name), that one item is deleted again and resolution fails
-     * rather than writing into it or minting a second one.
+     * Resolution order: a listing of the folder's children matched by
+     * exact name, files only — the listing is authoritative. When matches
+     * exist, the most recently modified wins and its URI replaces the
+     * remembered one in [SyncPreferences]. Only when the listing is empty
+     * does the remembered URI get a say: child listings can lag behind a
+     * create, so a just-created file may be invisible to the listing while
+     * still being perfectly usable. With [create], a missing file is
+     * created with its full display name and verified; if the provider
+     * minted the wrong thing (a directory, a different name), that one
+     * item is deleted again and resolution fails rather than writing into
+     * it or minting a second one.
+     *
+     * Why the listing beats the remembered URI: convergence. When two
+     * devices each created a file before either had seen the other's
+     * (Drive happily holds duplicate display names), a remembered-first
+     * check locks each device onto its own file forever and the two
+     * libraries never meet — this exact split-brain happened live. With
+     * the listing first, every device adopts the current winner; a device
+     * whose file loses the race re-publishes its local state into the
+     * winner on its next merge (merges are union, newer-readAt-wins), so
+     * no data is lost by switching. The stale duplicate is left untouched
+     * — deleting the user's files is not this fix's business.
      */
     private fun resolveFileUri(treeUri: String, create: Boolean): String? {
+        val matches = provider.listChildren(treeUri)
+            .filter { it.displayName == SyncFileStore.FILE_NAME && !it.isDirectory }
+        // Duplicates can exist (other tools, older bugs, two devices that
+        // each created the file before seeing the other's): the most
+        // recently modified wins, deterministically.
+        val chosen = matches.maxWithOrNull(compareBy({ it.lastModified }, { it.uri }))
+        if (chosen != null) {
+            preferences.syncFileUri.set(chosen.uri)
+            return chosen.uri
+        }
+
+        // The listing holds no sync file — either there genuinely is none
+        // yet, or the provider's listing lags behind a recent create. A
+        // remembered URI that still validates covers the lag case.
         val remembered = preferences.syncFileUri.get()
         if (remembered.isNotBlank()) {
             val doc = provider.queryDocument(remembered)
             if (doc != null && doc.displayName == SyncFileStore.FILE_NAME && !doc.isDirectory) {
                 return remembered
             }
-        }
-
-        val matches = provider.listChildren(treeUri)
-            .filter { it.displayName == SyncFileStore.FILE_NAME && !it.isDirectory }
-        // Duplicates can exist (other tools, older bugs): the most recently
-        // modified wins, deterministically. The rest are left untouched —
-        // deleting the user's files is not this fix's business.
-        val chosen = matches.maxWithOrNull(compareBy({ it.lastModified }, { it.uri }))
-        if (chosen != null) {
-            preferences.syncFileUri.set(chosen.uri)
-            return chosen.uri
         }
 
         if (!create) return null
