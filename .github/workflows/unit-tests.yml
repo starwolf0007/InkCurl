@@ -3,20 +3,24 @@ name: Unit Tests
 # Automated unit-test runs on GitHub's machines.
 # Added Dec 3, 2026 at Bryan's direction: the local Gradle daemon handshake
 # fails in most of Remy's cells (Java-to-Java loopback is broken there), so
-# the suite runs here instead. Push-triggered on personal-main so no manual
-# dispatch is needed; workflow_dispatch kept for on-demand reruns.
+# the suite runs here instead. Push-triggered so no manual dispatch is
+# needed; workflow_dispatch kept for on-demand reruns.
+# Dec 3 fix: the android-actions/setup-android step failed on the first run
+# (run 47204075123, zero tests executed). Replaced with the runner's
+# preinstalled SDK + explicit sdkmanager installs.
 
 on:
   workflow_dispatch:
   push:
     branches:
       - personal-main
+      - remy/bubble-stretch
 
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out personal-main
+      - name: Check out the branch
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
@@ -25,8 +29,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android SDK components
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-37.2" "platforms;android-36" "build-tools;36.0.0"
+          ls "$ANDROID_HOME/platforms"
 
       - name: Run unit test suite
         run: |
@@ -38,7 +46,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-reports
+          name: unit-test-reports-${{ github.ref_name }}
           path: |
             **/build/reports/tests/**
             **/build/test-results/**
