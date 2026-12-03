@@ -226,6 +226,28 @@ class Image private constructor(
             return maxOf(1, (width * scale).roundToInt()) to maxOf(1, (height * scale).roundToInt())
         }
 
+        /**
+         * The maths of [Image.placement] with every input explicit, so it can be unit-tested
+         * off the GPU: where an image of [imageWidth] x [imageHeight], itself offset by
+         * ([imageX], [imageY]) within its page, lands in a [dstWidth] x [dstHeight] target
+         * drawn at ([x], [y]) and [scale]/[scaleY], under a global ([offsetX], [offsetY]).
+         * Normalised (x1, y1, x2, y2) target coordinates.
+         */
+        fun placementRect(
+            dstWidth: Int, dstHeight: Int,
+            imageX: Float, imageY: Float, imageWidth: Int, imageHeight: Int,
+            x: Float, y: Float, scale: Float, scaleY: Float,
+            offsetX: Float, offsetY: Float,
+        ): FloatArray {
+            val adjustedX = x + imageX / dstWidth + offsetX
+            val adjustedY = y + imageY / dstHeight + offsetY
+            val x1 = 0.5f + scale * (adjustedX - 0.5f * imageWidth / dstWidth)
+            val y1 = 0.5f + scaleY * (adjustedY - 0.5f * imageHeight / dstHeight)
+            return floatArrayOf(
+                x1, y1, x1 + scale * imageWidth / dstWidth, y1 + scaleY * imageHeight / dstHeight
+            )
+        }
+
         /** [trim], measured in [srcWidth] x [srcHeight] pixels, in [dstWidth] x [dstHeight] ones. */
         private fun scaleTrim(trim: Rect?, srcWidth: Int, srcHeight: Int, dstWidth: Int, dstHeight: Int): Rect? =
             trim?.let {
@@ -618,15 +640,10 @@ class Image private constructor(
     /** As [placement], for a surface of [dstWidth] x [dstHeight] - for callers off the GPU thread. */
     fun placement(
         dstWidth: Int, dstHeight: Int, x: Float, y: Float, scale: Float, scaleY: Float = scale
-    ): FloatArray {
-        val adjustedX = x + this.x / dstWidth + WebGpuRenderer.offsetX
-        val adjustedY = y + this.y / dstHeight + WebGpuRenderer.offsetY
-        val x1 = 0.5f + scale * (adjustedX - 0.5f * width / dstWidth)
-        val y1 = 0.5f + scaleY * (adjustedY - 0.5f * height / dstHeight)
-        return floatArrayOf(
-            x1, y1, x1 + scale * width / dstWidth, y1 + scaleY * height / dstHeight
-        )
-    }
+    ): FloatArray = placementRect(
+        dstWidth, dstHeight, this.x, this.y, width, height,
+        x, y, scale, scaleY, WebGpuRenderer.offsetX, WebGpuRenderer.offsetY
+    )
 
     class MipMapForDraw(
         val mipmap: Mipmap,

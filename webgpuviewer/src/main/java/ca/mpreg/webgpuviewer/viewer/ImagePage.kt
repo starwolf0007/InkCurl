@@ -673,6 +673,10 @@ open class ImagePage {
          * from the pair rather than its own parameter: masked+linear skips it (that caller already
          * drew it via [renderBackground]), masked-only folds it into the masked draw, unmasked
          * always draws a plain one alongside.
+         *
+         * Returns how many tiles it drew. Zero means the target holds the page background only -
+         * the crop's tiles weren't ready, or its rect missed the page - which
+         * [ca.mpreg.webgpuviewer.viewer.BubbleZoom] must not mistake for content.
          */
         fun renderPage(
             pass: GPURenderPassEncoder,
@@ -682,16 +686,19 @@ open class ImagePage {
             scale: Float,
             linear: Boolean = true,
             masked: Boolean = true
-        ) {
+        ): Int {
             val variant = RenderPage.variantFor(linear, masked)
             if (!linear || !masked) {
                 drawPageBackground(pass, dst, scale, maskedBackground = masked)
             }
+            var tiles = 0
             forEachPlacedImage(dst, x, y, scale) { image, _, placeX, placeY, placeScale, placeScaleY ->
                 for (tile in image.prepareTilesForRender(dst, placeX, placeY, placeScale, placeScaleY)) {
                     RenderPage.drawTile(pass, dst, tile, variant)
+                    tiles++
                 }
             }
+            return tiles
         }
 
         /**
