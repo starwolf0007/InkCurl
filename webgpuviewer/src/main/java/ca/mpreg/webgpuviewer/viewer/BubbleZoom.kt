@@ -119,9 +119,10 @@ internal class BubbleOverlay(
     }
 
     /**
-     * The bubble's part of the page, enlarged once and kept while it is open - see
+     * The bubble's part of the page, enlarged and kept while it is open - see
      * [BubbleZoom.enlarge]. [sourceScale] is its pixels per screen pixel at rest, from the
-     * bubble's top-left corner.
+     * bubble's top-left corner. Only an enlargement that drew real tiles is ever kept here:
+     * a background-only attempt leaves this null, so a later frame retries the enlargement.
      */
     var source: GPUTexture? = null
     var sourceView: GPUTextureView? = null
@@ -144,6 +145,43 @@ internal class BubbleOverlay(
         sourceView = null
         source = null
     }
+}
+
+/**
+ * The pure maths of [BubbleZoom]'s crop draw, split out so it can be unit-tested off the GPU -
+ * the same pattern as [Image.cappedSize].
+ */
+object BubbleZoomMath {
+
+    /**
+     * The offset one axis of the crop draw needs so the bubble's corner lands at the target's
+     * inset: renderPage places the page at `page.x + x` in units of the target's own size, so
+     * the offset is solved for that size. [restPx] is the bubble's corner in screen pixels
+     * along this axis, [screen] the screen's size along it, [pagePos] the page's position
+     * along it and [globalOffset] the renderer's global offset along it, [pageScale] the
+     * page's scale at rest, [scale] the draw's scale, [side] the target's side, and [inset]
+     * where in the target the corner belongs.
+     */
+    fun cropOffset(
+        restPx: Float,
+        screen: Int,
+        pagePos: Float,
+        globalOffset: Float,
+        pageScale: Float,
+        scale: Float,
+        side: Int,
+        inset: Int,
+    ): Float =
+        (inset - scale * restPx - 0.5f * side + 0.5f * scale * screen +
+                pageScale * scale * (pagePos + globalOffset) * (screen - side)) / (pageScale * scale * side)
+
+    /**
+     * Whether an enlargement that drew [tilesDrawn] tiles may be kept as the bubble's source.
+     * Zero tiles means the crop drew the page background only - the blank-bubble defect - so
+     * it must never be kept: the draw is retried on a later frame, once the crop region's
+     * tiles have arrived.
+     */
+    fun keepEnlargement(tilesDrawn: Int): Boolean = tilesDrawn > 0
 }
 
 internal object BubbleZoom {
@@ -938,6 +976,7 @@ internal object BubbleZoom {
      * Draws [page] into [dst] ([side] square) at [scale] times its size at rest, with the
      * bubble's top-left corner at pixel ([inset], [inset]). renderPage places the page at
      * `page.x + x` in units of the target's own size, so the offset is solved for that size.
+     * Returns how many tiles the draw landed - zero means [dst] holds background only.
      */
     private fun drawCrop(
         pass: GPURenderPassEncoder,
@@ -949,14 +988,15 @@ internal object BubbleZoom {
         screenHeight: Int,
         scale: Float,
         inset: Int,
-    ) {
+    ): Int {
         val s0 = page.scale
-        fun offset(restPx: Float, screen: Int, pagePos: Float, globalOffset: Float): Float =
-            (inset - scale * restPx - 0.5f * side + 0.5f * scale * screen +
-                    s0 * scale * (pagePos + globalOffset) * (screen - side)) / (s0 * scale * side)
-        val dx = offset(bubble.rect[0] * screenWidth, screenWidth, page.x, WebGpuRenderer.offsetX)
-        val dy = offset(bubble.rect[1] * screenHeight, screenHeight, page.y, WebGpuRenderer.offsetY)
-        page.renderPage(pass, dst, dx, dy, scale, linear = true, masked = false)
+        val dx = BubbleZoomMath.cropOffset(
+            bubble.rect[0] * screenWidth, screenWidth, page.x, WebGpuRenderer.offsetX, s0, scale, side, inset
+        )
+        val dy = BubbleZoomMath.cropOffset(
+            bubble.rect[1] * screenHeight, screenHeight, page.y, WebGpuRenderer.offsetY, s0, scale, side, inset
+        )
+        return page.renderPage(pass, dst, dx, dy, scale, linear = true, masked = false)
     }
 
     /**
@@ -964,6 +1004,12 @@ internal object BubbleZoom {
      * own resolution where the zoom asks for more than that, then doubled by ArtCNN - the network
      * the reader already uses to sharpen zoomed line art - so lettering gains real edges rather
      * than blur. Where ArtCNN can't run, the page is simply drawn at the full zoom.
+     *
+     * An attempt that draws zero tiles is never kept: it holds the page background only, and
+     * keeping it was the blank-bubble defect - the crop drawn before its tiles arrived stayed
+     * white for the bubble's whole life. Instead the attempt is dropped (and logged, see
+     * [logZeroTiles]) and null returned, so [draw]'s next frame enlarges again once the crop
+     * region's tiles have landed. Only a draw with real tiles in it is cached as the source.
      */
     private fun enlarge(
         encoder: GPUCommandEncoder, w: Int, h: Int, format: Int, bubble: BubbleOverlay
@@ -990,19 +1036,27 @@ internal object BubbleZoom {
             val input = art.input(side, format)
             val inputView = art.inputView
             if (input != null && inputView != null) {
+                var tiles = 0
                 clearedPass(encoder, inputView) { pass ->
-                    drawCrop(pass, input, side, page, bubble, w, h, scale, halo)
+                    tiles = drawCrop(pass, input, side, page, bubble, w, h, scale, halo)
                 }
-                art.encode(encoder, side)
-                if (art.supported) {
-                    val outSide = (side - 2 * halo) * art.factor
-                    val out = texture(outSide, format)
-                    val outView = out.createView()
-                    clearedPass(encoder, outView) { pass -> art.resolve(pass, format) }
-                    bubble.source = out
-                    bubble.sourceView = outView
-                    bubble.sourceScale = scale * art.factor
-                    return outView
+                if (!BubbleZoomMath.keepEnlargement(tiles)) {
+                    // Background only: don't feed the network a blank, and don't resolve one
+                    // into the source either. Fall through to the direct draw, which asks at
+                    // its own scale; if that misses too, a later frame retries.
+                    logZeroTiles(bubble, artCnn = true, scale = scale)
+                } else {
+                    art.encode(encoder, side)
+                    if (art.supported) {
+                        val outSide = (side - 2 * halo) * art.factor
+                        val out = texture(outSide, format)
+                        val outView = out.createView()
+                        clearedPass(encoder, outView) { pass -> art.resolve(pass, format) }
+                        bubble.source = out
+                        bubble.sourceView = outView
+                        bubble.sourceScale = scale * art.factor
+                        return outView
+                    }
                 }
             }
         }
@@ -1011,11 +1065,37 @@ internal object BubbleZoom {
         val side = (bubbleSide * scale).toInt().coerceAtLeast(1)
         val out = texture(side, format)
         val outView = out.createView()
-        clearedPass(encoder, outView) { pass -> drawCrop(pass, out, side, page, bubble, w, h, scale, 0) }
+        var tiles = 0
+        clearedPass(encoder, outView) { pass ->
+            tiles = drawCrop(pass, out, side, page, bubble, w, h, scale, 0)
+        }
+        if (!BubbleZoomMath.keepEnlargement(tiles)) {
+            logZeroTiles(bubble, artCnn = false, scale = scale)
+            outView.close()
+            out.destroyAndRelease()
+            return null
+        }
         bubble.source = out
         bubble.sourceView = outView
         bubble.sourceScale = scale
         return outView
+    }
+
+    /**
+     * Records a background-only enlargement attempt with the state that explains it, so a
+     * device log can tell the two ways a crop draws nothing apart: the page's mipmaps not
+     * there at all yet (its tiles hadn't arrived when the bubble was enlarged) versus
+     * mipmaps present but the crop's rect missing every tile (the offset solve). Either
+     * way [BubbleZoomMath.keepEnlargement] has already ruled the attempt is not kept.
+     */
+    private fun logZeroTiles(bubble: BubbleOverlay, artCnn: Boolean, scale: Float) {
+        val image = bubble.page.image
+        Log.w(
+            "BubbleZoom",
+            "enlarge drew 0 tiles (artCnn=$artCnn, scale=$scale, " +
+                    "mipmapsEmpty=${image?.mipmaps?.isEmpty()}, mipmaps=${image?.mipmaps?.size}); " +
+                    "not caching a blank enlargement"
+        )
     }
 
     /**

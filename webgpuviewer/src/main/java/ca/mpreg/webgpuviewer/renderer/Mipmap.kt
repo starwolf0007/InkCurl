@@ -80,6 +80,38 @@ class Mipmap(
             }
             return mipmap
         }
+
+        /**
+         * The grid maths of [tilesInRect] with no textures involved, so it can be
+         * unit-tested off the GPU: the row-major indices of the tiles of a
+         * [width] x [height] level, cut into [tilesCols] x [tilesRows] tiles of
+         * [tilesize] pixels, that overlap [left]..[right] by [top]..[bottom] (level
+         * pixels, clamped to the level first). Empty where the rect misses the level
+         * or is degenerate - the signature of a crop drawn off its page.
+         */
+        fun tilesInRectIndices(
+            width: Int, height: Int, tilesize: Int, tilesCols: Int, tilesRows: Int,
+            left: Float, top: Float, right: Float, bottom: Float,
+        ): List<Int> {
+            val l = left.coerceIn(0f, width.toFloat())
+            val t = top.coerceIn(0f, height.toFloat())
+            val r = right.coerceIn(0f, width.toFloat())
+            val b = bottom.coerceIn(0f, height.toFloat())
+            if (l >= r || t >= b) return emptyList()
+
+            val c0 = (l / tilesize).toInt().coerceIn(0, tilesCols - 1)
+            val c1 = ((r - 1f) / tilesize).toInt().coerceIn(0, tilesCols - 1)
+            val row0 = (t / tilesize).toInt().coerceIn(0, tilesRows - 1)
+            val row1 = ((b - 1f) / tilesize).toInt().coerceIn(0, tilesRows - 1)
+
+            val result = ArrayList<Int>((c1 - c0 + 1) * (row1 - row0 + 1))
+            for (row in row0..row1) {
+                for (col in c0..c1) {
+                    result.add(row * tilesCols + col)
+                }
+            }
+            return result
+        }
     }
 
     /** Allocate the tile textures and copy [pixels] into them a chunk at a time. */
@@ -296,35 +328,17 @@ class Mipmap(
      * which always hands back exactly 2x2, letting a caller draw each tile separately instead of
      * needing everything to fit one window. See [Image.prepareTilesForRender].
      */
-    fun tilesInRect(left: Float, top: Float, right: Float, bottom: Float): List<TileRect> {
-        val l = left.coerceIn(0f, width.toFloat())
-        val t = top.coerceIn(0f, height.toFloat())
-        val r = right.coerceIn(0f, width.toFloat())
-        val b = bottom.coerceIn(0f, height.toFloat())
-        if (l >= r || t >= b) return emptyList()
-
-        val c0 = (l / tilesize).toInt().coerceIn(0, tilesCols - 1)
-        val c1 = ((r - 1f) / tilesize).toInt().coerceIn(0, tilesCols - 1)
-        val row0 = (t / tilesize).toInt().coerceIn(0, tilesRows - 1)
-        val row1 = ((b - 1f) / tilesize).toInt().coerceIn(0, tilesRows - 1)
-
-        val result = ArrayList<TileRect>((c1 - c0 + 1) * (row1 - row0 + 1))
-        for (row in row0..row1) {
-            for (col in c0..c1) {
-                val idx = row * tilesCols + col
-                result.add(
-                    TileRect(
-                        textures[idx],
-                        textureViews[idx],
-                        col * tilesize,
-                        row * tilesize,
-                        tileUniformFor(idx)
-                    )
+    fun tilesInRect(left: Float, top: Float, right: Float, bottom: Float): List<TileRect> =
+        tilesInRectIndices(width, height, tilesize, tilesCols, tilesRows, left, top, right, bottom)
+            .map { idx ->
+                TileRect(
+                    textures[idx],
+                    textureViews[idx],
+                    (idx % tilesCols) * tilesize,
+                    (idx / tilesCols) * tilesize,
+                    tileUniformFor(idx)
                 )
             }
-        }
-        return result
-    }
 
     // Cache the last computed quad to avoid allocations when panning within the same tile region
     private var lastQuadTX = -1
