@@ -15,18 +15,26 @@ import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.category.model.NewCategory
+import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.history.repository.HistoryRepository
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.domain.source.repository.StubSourceRepository
+import tachiyomi.domain.source.service.SourceManager
 
 /**
- * Drive sync, slice 1: reading position + read state, through a single JSON
- * file in a user-picked folder (SAF — no sign-in, no Drive API).
+ * Drive sync through a single JSON file in a user-picked folder (SAF — no
+ * sign-in, no Drive API). Slice 1: reading position + read state. Slice 2:
+ * library membership, categories and the reader's locked metadata, riding
+ * in the same file (format version 2; the S1 chapter data is untouched).
  *
  * One sync pass:
- * 1. Snapshot this device's progress from the database.
+ * 1. Snapshot this device's progress and library from the database.
  * 2. Read the sync file and merge it with the snapshot ([SyncMerger] rules).
  * 3. Apply any differences to the local database.
  * 4. Write the merged state back, so the other device picks it up next open.
@@ -40,6 +48,10 @@ class SyncManager(
     private val chapterRepository: ChapterRepository,
     private val historyRepository: HistoryRepository,
     private val mangaRepository: MangaRepository,
+    private val categoryRepository: CategoryRepository,
+    private val sourceManager: SourceManager,
+    private val stubSourceRepository: StubSourceRepository,
+    private val publishedStore: SyncPublishedStore,
     private val fileStore: SyncFileStore,
     private val preferences: SyncPreferences,
     @AppCoroutineScope private val appScope: CoroutineScope,
@@ -150,6 +162,45 @@ class SyncManager(
         degradedNoticeReady = false
         degradedNotified = false
         lastSyncFinishedAt = 0L
+        // The published record describes the OLD folder's file. Against a
+        // new folder the next pass must be a first sync — additive, minting
+        // no tombstones from a record that belongs to another file.
+        appScope.launch { publishedStore.clear() }
+    }
+
+    /**
+     * Post-restore reseed, called by the backup restorer after a successful
+     * restore: the restored library is authoritative on this device.
+     *
+     * Re-baselines the published record onto the restored library and stamps
+     * it with the reseed instant ([SyncPublishedState.authoritativeAt]). On
+     * the next pass, a deletion recorded before the restore — a tombstone in
+     * the sync file, minted by the other device — is treated as superseded
+     * wherever the restored library contradicts it, instead of silently
+     * re-deleting what the restore just brought back; the merger drops
+     * those tombstones from the file, so the restored state republishes
+     * cleanly. Deliberately a re-baseline, not a record-by-record
+     * reconciliation — and the restore's own removals are not propagated
+     * as deletions either (nothing is tombstoned from the old record,
+     * because the record is replaced, not diffed).
+     */
+    suspend fun reseedAfterRestore() {
+        mutex.withLock {
+            val nowIso = Instant.ofEpochMilli(nowMillis()).toString()
+            val library = loadLocalLibrarySnapshot()
+            publishedStore.save(
+                SyncPublishedState(
+                    mangaKeys = library.entries.map { it.key() }.toSet(),
+                    categories = library.categoryEntries.associate { entry ->
+                        entry.name to entry.copy(updatedAt = nowIso)
+                    },
+                    authoritativeAt = nowIso,
+                ),
+            )
+            // A restored device should sync promptly on next open, not sit
+            // out a failure backoff earned by the pre-restore state.
+            backoffUntilMillis = 0L
+        }
     }
 
     /** True at most once per degraded incident; the caller shows the quiet toast. */
@@ -185,30 +236,61 @@ class SyncManager(
 
     private suspend fun doSync(): Outcome {
         val local = loadLocalSnapshot()
-        val merged: List<SyncChapterEntry>
+        val localLibrary = loadLocalLibrarySnapshot()
+        val published = publishedStore.load()
+
+        val remote: SyncFileData
         when (val read = fileStore.read()) {
             SyncFileStore.ReadResult.NoFolder -> return Outcome.NOT_CONFIGURED
             SyncFileStore.ReadResult.Unavailable -> return Outcome.FOLDER_UNAVAILABLE
             SyncFileStore.ReadResult.NotFound -> {
-                merged = SyncMerger.merge(local.entries, emptyList())
+                remote = SyncFileData()
             }
             is SyncFileStore.ReadResult.Content -> {
                 when (val parse = SyncFileCodec.decode(read.text)) {
                     SyncFileCodec.ParseResult.Corrupt -> return Outcome.FILE_CORRUPT
                     SyncFileCodec.ParseResult.Empty -> {
-                        merged = SyncMerger.merge(local.entries, emptyList())
+                        remote = SyncFileData()
                     }
                     is SyncFileCodec.ParseResult.Ok -> {
-                        merged = mergeWithLocalKeys(local, parse.data.chapters)
+                        remote = parse.data
                     }
                 }
             }
         }
 
-        applyMerged(local, merged)
+        val mergedChapters = mergeWithLocalKeys(local, remote.chapters)
+        val mergedLibrary = SyncMerger.mergeLibrary(
+            localManga = localLibrary.entries,
+            localCategories = localLibrary.categoryEntries,
+            remoteManga = remote.manga,
+            remoteCategories = remote.categories,
+            remoteTombstones = remote.tombstones,
+            published = published,
+            now = Instant.ofEpochMilli(nowMillis()),
+        )
+        val mergedData = SyncFileData(
+            chapters = mergedChapters,
+            manga = mergedLibrary.manga,
+            categories = mergedLibrary.categories,
+            tombstones = mergedLibrary.tombstones,
+        )
 
-        val written = fileStore.write(SyncFileCodec.encode(SyncFileData(chapters = merged)))
-        return if (written) Outcome.SUCCESS else Outcome.FAILED
+        applyMerged(local, mergedChapters)
+        applyLibrary(localLibrary, mergedLibrary)
+
+        val written = fileStore.write(SyncFileCodec.encode(mergedData))
+        if (!written) return Outcome.FAILED
+        // The published record advances only on a successful write: it is
+        // the authority for minting tombstones on the next pass, and a pass
+        // whose file never landed must not authorize deletions against it.
+        publishedStore.save(
+            SyncPublishedState(
+                mangaKeys = mergedLibrary.manga.map { it.key() }.toSet(),
+                categories = mergedLibrary.categories.associateBy { it.name },
+            ),
+        )
+        return Outcome.SUCCESS
     }
 
     /**
@@ -312,6 +394,206 @@ class SyncManager(
         val chapterByKey: Map<SyncKey, Chapter>,
         val chaptersByUrl: Map<String, List<Chapter>>,
     )
+
+    // region S2 library pass
+
+    /**
+     * This device's library, in file terms: one entry per in-library book
+     * (keyed by source + url, categories by name, the locked metadata layer
+     * whole) and one entry per category (its `updatedAt` is stamped later,
+     * by the merger, against the published record).
+     */
+    private suspend fun loadLocalLibrarySnapshot(): LocalLibrarySnapshot {
+        val library = mangaRepository.getLibraryManga()
+        val allCategories = categoryRepository.getAll()
+        val categoryNameById = allCategories.associate { it.id to it.name }
+
+        // Source names/langs, resolved once per distinct source. An
+        // installed source reports its real name; a source this device has
+        // never seen resolves to a stub with a blank name — and the merge
+        // prefers a non-blank name, so a name learned from the file is
+        // never overwritten by a stub.
+        val sourceInfo = mutableMapOf<Long, Pair<String, String>>()
+        for (libraryManga in library) {
+            val sourceId = libraryManga.manga.source
+            if (sourceId !in sourceInfo) {
+                val source = sourceManager.getOrStub(sourceId)
+                sourceInfo[sourceId] = source.name to source.lang
+            }
+        }
+
+        val entries = library.mapNotNull { libraryManga ->
+            val manga = libraryManga.manga
+            // getLibraryManga returns favourites; the guard keeps a row
+            // without a membership clock out of the file regardless.
+            val favoriteAt = manga.favoriteAt ?: return@mapNotNull null
+            val (sourceName, sourceLang) = sourceInfo[manga.source] ?: ("" to "")
+            SyncLibraryEntry(
+                sourceId = manga.source,
+                sourceName = sourceName,
+                sourceLang = sourceLang,
+                url = manga.url,
+                title = manga.title,
+                thumbnailUrl = manga.thumbnailUrl,
+                favoriteAt = favoriteAt,
+                categories = libraryManga.categories.mapNotNull { categoryNameById[it] }.sorted(),
+                userEdits = manga.userEdits,
+            )
+        }
+
+        return LocalLibrarySnapshot(
+            entries = entries,
+            categoryEntries = allCategories.map { SyncCategoryEntry(it.name, it.order, it.flags) },
+            libraryManga = library.map { it.manga },
+        )
+    }
+
+    /** Applies the merged library state to the local database. */
+    private suspend fun applyLibrary(
+        localLibrary: LocalLibrarySnapshot,
+        merged: SyncMerger.LibraryMergeResult,
+    ) {
+        applyCategories(merged)
+
+        // Local rows by identity: exact (source, url), plus url groups for
+        // the unique-url fallback — S1's re-keying rule, applied to books.
+        val localByKey = localLibrary.libraryManga.associateBy { SyncMangaKey(it.source, it.url) }
+        val localByUrl = localLibrary.libraryManga.groupBy { it.url }
+        fun resolveRow(key: SyncMangaKey): Manga? {
+            localByKey[key]?.let { return it }
+            return localByUrl[key.url].orEmpty().singleOrNull()
+        }
+
+        // Removals: a winning manga tombstone takes the book out of the
+        // local library. The row itself stays — leaving the library is
+        // favoriteAt null, exactly as the app's own remove does.
+        val survivingKeys = merged.manga.map { it.key() }.toSet()
+        merged.tombstones.filter { it.kind == SyncTombstone.Kind.MANGA }.forEach { tombstone ->
+            val key = SyncMangaKey(tombstone.sourceId, tombstone.url)
+            if (key in survivingKeys) return@forEach
+            val row = resolveRow(key) ?: return@forEach
+            if (row.favoriteAt != null) {
+                mangaRepository.update(MangaUpdate(row.id) { favoriteAt = null })
+            }
+        }
+
+        val categoryIdByName = categoryRepository.getAll().associate { it.name to it.id }
+        val sourceInstalled = mutableMapOf<Long, Boolean>()
+
+        merged.manga.forEach { entry ->
+            val row = resolveRow(entry.key()) ?: insertFromEntry(entry) ?: return@forEach
+
+            if (entry.favoriteAt != null && row.favoriteAt != entry.favoriteAt) {
+                mangaRepository.update(MangaUpdate(row.id) { favoriteAt = entry.favoriteAt })
+            }
+            // The reader's layer merges per field, this device first — the
+            // restore precedent, applied at the row so a book matched by
+            // unique url (whose snapshot entry carries a different key)
+            // still unions correctly.
+            val mergedEdits = row.userEdits.mergedWith(entry.userEdits)
+            if (mergedEdits != row.userEdits) {
+                mangaRepository.updateUserMetadata(row.id, mergedEdits)
+            }
+            val desiredCategoryIds = entry.categories.mapNotNull { categoryIdByName[it] }
+            val currentCategoryIds = categoryRepository.getCategoriesByMangaId(row.id).map { it.id }
+            if (currentCategoryIds.toSet() != desiredCategoryIds.toSet()) {
+                mangaRepository.setMangaCategories(row.id, desiredCategoryIds)
+            }
+
+            // Name the source for a device that doesn't have the extension,
+            // so the book can say which source it needs (the app's existing
+            // missing-source state shows the stub's name).
+            val installed = sourceInstalled.getOrPut(entry.sourceId) {
+                sourceManager.get(entry.sourceId) != null
+            }
+            if (!installed && entry.sourceName.isNotBlank()) {
+                val stub = stubSourceRepository.getStubSource(entry.sourceId)
+                if (stub?.name != entry.sourceName) {
+                    stubSourceRepository.upsertStubSource(
+                        id = entry.sourceId,
+                        lang = entry.sourceLang.ifBlank { stub?.lang ?: "" },
+                        name = entry.sourceName,
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun applyCategories(merged: SyncMerger.LibraryMergeResult) {
+        val mergedByName = merged.categories.associateBy { it.name }
+        var localByName = categoryRepository.getAll().associateBy { it.name }
+
+        val missing = merged.categories.filter { it.name !in localByName }
+        if (missing.isNotEmpty()) {
+            categoryRepository.insertAll(missing.map { NewCategory(it.name, it.flags) })
+            localByName = categoryRepository.getAll().associateBy { it.name }
+        }
+
+        // Flags (including the hidden bit) follow the winning entry.
+        merged.categories.forEach { entry ->
+            val local = localByName[entry.name] ?: return@forEach
+            if (local.flags != entry.flags) {
+                categoryRepository.updateFlags(local.id, entry.flags)
+            }
+        }
+
+        // Deletions: a local category the merge dropped carries a winning
+        // tombstone by construction; require it explicitly anyway.
+        val categoryTombstoneNames = merged.tombstones
+            .filter { it.kind == SyncTombstone.Kind.CATEGORY }
+            .map { it.name }
+            .toSet()
+        localByName.values.forEach { local ->
+            if (local.name !in mergedByName && local.name in categoryTombstoneNames) {
+                categoryRepository.delete(local.id)
+            }
+        }
+
+        // Order: the merged list is sorted by (order, name); make the local
+        // order match it in one call.
+        val desiredIds = merged.categories.mapNotNull { localByName[it.name]?.id }
+        val currentIds = categoryRepository.getAll()
+            .sortedBy { it.order }
+            .map { it.id }
+        if (currentIds != desiredIds) {
+            categoryRepository.updateAllOrders(desiredIds)
+        }
+    }
+
+    /**
+     * Creates a row for a book this device has never seen, from its file
+     * entry — the backup restore's insert shape. The row is created even
+     * when the source is not installed here: the book must be present, with
+     * its source named, so the reader can see what to install. The next
+     * library update fills in the rest from the source, as after a restore.
+     */
+    private suspend fun insertFromEntry(entry: SyncLibraryEntry): Manga? {
+        val edits = entry.userEdits
+        val manga = Manga.create().copy(
+            source = entry.sourceId,
+            url = entry.url,
+            title = edits.title ?: entry.title,
+            remoteTitle = entry.title,
+            artist = edits.artist,
+            author = edits.author,
+            description = edits.description,
+            genre = edits.genre,
+            status = edits.status ?: 0L,
+            thumbnailUrl = entry.thumbnailUrl,
+            favoriteAt = entry.favoriteAt,
+            initialized = false,
+            userEdits = edits,
+        )
+        return mangaRepository.insertNetworkManga(listOf(manga)).firstOrNull()
+    }
+
+    private class LocalLibrarySnapshot(
+        val entries: List<SyncLibraryEntry>,
+        val categoryEntries: List<SyncCategoryEntry>,
+        val libraryManga: List<Manga>,
+    )
+
+    // endregion
 
     companion object {
         private const val MIN_OPEN_INTERVAL_MS = 30_000L
