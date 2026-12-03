@@ -20,9 +20,10 @@ import kotlin.math.min
  * The fix passes the stretch through the same placement the draw uses
  * ([Image.placementRect] with scaleY = scale * stretch) at BubbleZoom's two rect solves.
  * These tests chain that placement with detect's tap mapping, overlay()'s rect solve and
- * drawCrop's per-axis [BubbleZoomMath.sourceCropAxis] the way production does, on the
- * folded Razr geometry of the Dandadan repro - and hold the old scalar solve up as the
- * control, so the assertions can tell the two apart.
+ * the crop chain - drawCrop's [BubbleZoomMath.cropOffset] solve feeding renderPage's
+ * stretched placement - the way production chains them, on the folded Razr geometry of
+ * the Dandadan repro - and hold the old scalar solve up as the control, so the
+ * assertions can tell the two apart.
  */
 class BubbleZoomStretchTest {
 
@@ -129,8 +130,13 @@ class BubbleZoomStretchTest {
 
     @Test
     fun `the crop chain draws the bubble's tiles on a stretched page`() {
-        // drawCrop's solve, per axis, from the overlay's sourceRect and the stretched
-        // rect's extents - the production functions, chained as production chains them.
+        // The restored crop chain, chained as production chains it: drawCrop solves the
+        // offset from the bubble's screen rect - itself solved from the stretched rest
+        // placement - via cropOffset, then renderPage's forEachPlacedImage places the
+        // image at that offset with the stretch riding in its Y scale. Relative to the
+        // stretched rest placement, the crop placement is therefore that same placement
+        // scaled by the draw scale on both axes alike, which is all the scalar offset
+        // solve ever assumed.
         val u0 = 0.10f
         val v0 = 0.30f
         val u1 = 0.55f
@@ -144,26 +150,36 @@ class BubbleZoomStretchTest {
         val scale = min(zoom, 2048f / bubbleSide)
         val side = ceil(bubbleSide * scale).toInt()
 
-        val x = requireNotNull(
-            BubbleZoomMath.sourceCropAxis(u0, u1, imgW, bubbleW * scale, 0)
-        )
-        val y = requireNotNull(
-            BubbleZoomMath.sourceCropAxis(v0, v1, imgH, bubbleH * scale, 0)
-        )
+        // drawCrop's solve: page at the origin, no renderer offsets, no inset - and the
+        // Y offset solved against the Y axis's own rest scale, fitScale * stretch.
+        val dx = BubbleZoomMath.cropOffset(rect[0] * screenW, screenW, 0f, 0f, fitScale, scale, side, 0)
+        val dy = BubbleZoomMath.cropOffset(rect[1] * screenH, screenH, 0f, 0f, fitScale * stretch, scale, side, 0)
 
-        // The ROI's corners land on the crop's origin and extents, on each axis alike -
-        // the Y axis at its own, stretched pixels-per-source-pixel, not the X axis's.
-        assertEquals(0f, x.destination(u0 * imgW), 1e-2f)
-        assertEquals(bubbleW * scale, x.destination(u1 * imgW), 1e-2f)
-        assertEquals(0f, y.destination(v0 * imgH), 1e-2f)
-        assertEquals(bubbleH * scale, y.destination(v1 * imgH), 1e-2f)
-        assertTrue(y.pixelsPerSourcePixel > x.pixelsPerSourcePixel)
+        // forEachPlacedImage for a single image (imgScale 1, no spread offset): the crop
+        // target gets the page at the solved offset, stretched on Y like the rest draw.
+        val placeScale = fitScale * scale
+        val crop = Image.placementRect(
+            side, side, 0f, 0f, imgW, imgH, dx, dy, placeScale, placeScale * stretch, 0f, 0f
+        )
+        val rest = imageRect(stretched = true)
+
+        // The bubble's top-left corner lands at the target's origin on both axes.
+        val iu = (rect[0] - rest[0]) / (rest[2] - rest[0])
+        val iv = (rect[1] - rest[1]) / (rest[3] - rest[1])
+        val cornerX = (crop[0] + iu * (crop[2] - crop[0])) * side
+        val cornerY = (crop[1] + iv * (crop[3] - crop[1])) * side
+        assertEquals(0f, cornerX, 2f)
+        assertEquals(0f, cornerY, 2f)
 
         // And the part of the scan the crop target shows is the bubble's own tiles.
+        val cu0 = ((0f - crop[0]) / (crop[2] - crop[0])).coerceIn(0f, 1f)
+        val cu1 = ((1f - crop[0]) / (crop[2] - crop[0])).coerceIn(0f, 1f)
+        val cv0 = ((0f - crop[1]) / (crop[3] - crop[1])).coerceIn(0f, 1f)
+        val cv1 = ((1f - crop[1]) / (crop[3] - crop[1])).coerceIn(0f, 1f)
         val tiles = Mipmap.tilesInRectIndices(
             imgW, imgH, tileSize,
             ceil(imgW.toFloat() / tileSize).toInt(), ceil(imgH.toFloat() / tileSize).toInt(),
-            x.source(0f), y.source(0f), x.source(side.toFloat()), y.source(side.toFloat()),
+            cu0 * imgW, cv0 * imgH, cu1 * imgW, cv1 * imgH,
         )
         assertTrue(tiles.isNotEmpty())
         val centreTile = ((v0 + v1) / 2 * imgH).toInt() / tileSize *

@@ -41,7 +41,6 @@ import ca.mpreg.webgpuviewer.renderer.FormatKeyed
 import ca.mpreg.webgpuviewer.renderer.Hdr
 import ca.mpreg.webgpuviewer.renderer.Image
 import ca.mpreg.webgpuviewer.renderer.InkMap
-import ca.mpreg.webgpuviewer.renderer.RenderPage
 import ca.mpreg.webgpuviewer.renderer.UpscalerArtCnn
 import ca.mpreg.webgpuviewer.renderer.WebGpuRenderer
 import ca.mpreg.webgpuviewer.renderer.destroyAndRelease
@@ -182,34 +181,10 @@ object BubbleZoomMath {
 
     /**
      * Whether an enlargement that drew [tilesDrawn] tiles may be kept as the bubble's source.
-     * Zero tiles means the crop drew the page background only - the blank-bubble defect - so
-     * it must never be kept: the draw is retried on a later frame, once the crop region's
-     * tiles have arrived.
+     * Zero tiles means the crop drew nothing - the blank-bubble defect - so it must never be
+     * kept: the draw is retried on a later frame, once the crop region's tiles have arrived.
      */
     fun keepEnlargement(tilesDrawn: Int): Boolean = tilesDrawn > 0
-
-    /** Maps source-image pixels directly to crop pixels, without page/view transforms. */
-    data class CropAxis(val origin: Float, val pixelsPerSourcePixel: Float) {
-        fun destination(sourcePixel: Float): Float = origin + sourcePixel * pixelsPerSourcePixel
-        fun source(destinationPixel: Float): Float = (destinationPixel - origin) / pixelsPerSourcePixel
-        fun tileOffset(tileStart: Int, targetSide: Int): Float =
-            (origin / pixelsPerSourcePixel + tileStart) / targetSide
-    }
-
-    fun sourceCropAxis(
-        start: Float,
-        end: Float,
-        sourceSize: Int,
-        extent: Float,
-        inset: Int,
-    ): CropAxis? {
-        if (sourceSize <= 0 || !start.isFinite() || !end.isFinite() ||
-            start < 0f || end > 1f || end <= start || !extent.isFinite() || extent <= 0f || inset < 0
-        ) return null
-        val scale = extent / ((end - start) * sourceSize)
-        if (!scale.isFinite() || scale <= 0f) return null
-        return CropAxis(inset - start * sourceSize * scale, scale)
-    }
 }
 
 internal object BubbleZoom {
@@ -1019,7 +994,16 @@ internal object BubbleZoom {
      * Draws [page] into [dst] ([side] square) at [scale] times its size at rest, with the
      * bubble's top-left corner at pixel ([inset], [inset]). renderPage places the page at
      * `page.x + x` in units of the target's own size, so the offset is solved for that size.
-     * Returns how many tiles the draw landed - zero means [dst] holds background only.
+     * Returns how many tiles the feed drew - zero means [dst] holds nothing.
+     *
+     * The feed is upstream's: the solved offset handed to [ImagePage.ImageSingle.renderPage],
+     * whose prepareTilesForRender/drawTile chain draws with the mipmaps' own uniform buffers,
+     * and whose count is what [BubbleZoomMath.keepEnlargement] keeps by. Two guards ride on
+     * it, both kept from the source-crop rewrite it replaces: only the scan that supplied the
+     * mask is drawn (never a spread's other leaf, and nothing once that scan has left the
+     * page), and the reader background is never painted into the crop - suppressed via
+     * renderPage's background flag, since this pass has no stencil attachment for the masked
+     * pipeline that would otherwise skip the paint.
      */
     private fun drawCrop(
         pass: GPURenderPassEncoder,
@@ -1032,53 +1016,28 @@ internal object BubbleZoom {
         scale: Float,
         inset: Int,
     ): Int {
-        // Only the scan that supplied the mask, never the page background or other spread leaf.
-        // Solve directly in source pixels, bypassing the screen/page/global offset chain.
         if (page.destroyed || side <= 0 || screenWidth <= 0 || screenHeight <= 0) return 0
         val image = bubble.sourceImage
         var stillPresent = false
         page.forEachImage { candidate, _, _ -> if (candidate === image) stillPresent = true }
         if (!stillPresent) return 0
-        val mip = image.mipmaps.firstOrNull() ?: return 0
-        val roi = bubble.sourceRect
-        val x = BubbleZoomMath.sourceCropAxis(
-            roi[0], roi[2], mip.width, (bubble.rect[2] - bubble.rect[0]) * screenWidth * scale, inset,
-        ) ?: return 0
-        val y = BubbleZoomMath.sourceCropAxis(
-            roi[1], roi[3], mip.height, (bubble.rect[3] - bubble.rect[1]) * screenHeight * scale, inset,
-        ) ?: return 0
-        val tiles = mip.tilesInRect(x.source(0f), y.source(0f), x.source(side.toFloat()), y.source(side.toFloat()))
-        val variant = RenderPage.variantFor(linear = true, masked = false)
-        val device = WebGpuRenderer.device
-        var drawn = 0
-        for (tile in tiles) {
-            val left = x.destination(tile.x.toFloat())
-            val top = y.destination(tile.y.toFloat())
-            val right = x.destination(tile.x.toFloat() + tile.texture.width)
-            val bottom = y.destination(tile.y.toFloat() + tile.texture.height)
-            if (right <= 0f || bottom <= 0f || left >= side || top >= side) continue
-            // Existing tile shader, but a unique transform buffer per draw. A second
-            // queue.writeBuffer to a reused tile buffer could alter an already encoded pass.
-            val uniform = device.createBuffer(
-                GPUBufferDescriptor(size = 32L, usage = BufferUsage.Uniform or BufferUsage.CopyDst)
-            )
-            try {
-                RenderPage.drawTile(
-                    pass, dst,
-                    Image.TileForDraw(
-                        tile.texture, tile.view, uniform,
-                        x.tileOffset(tile.x, side), y.tileOffset(tile.y, side),
-                        x.pixelsPerSourcePixel, y.pixelsPerSourcePixel,
-                    ),
-                    variant,
-                )
-                drawn++
-            } finally {
-                // The encoded bind group retains the buffer; close the client handle, not destroy.
-                uniform.close()
-            }
-        }
-        return drawn
+        val s0 = page.scale
+        val dx = BubbleZoomMath.cropOffset(
+            bubble.rect[0] * screenWidth, screenWidth, page.x, WebGpuRenderer.offsetX,
+            s0, scale, side, inset,
+        )
+        // The Y offset is solved against that axis's own rest scale: renderPage's placement
+        // stretches Y by homeStretchY, so the solve must too, or the crop lands a stretch
+        // error below the bubble on Smart-fit pages. Unstretched, the factor is 1 and this
+        // is upstream's solve verbatim.
+        val dy = BubbleZoomMath.cropOffset(
+            bubble.rect[1] * screenHeight, screenHeight, page.y, WebGpuRenderer.offsetY,
+            s0 * page.homeStretchY, scale, side, inset,
+        )
+        return page.renderPage(
+            pass, dst, dx, dy, scale,
+            linear = true, masked = false, background = false, onlyImage = image,
+        )
     }
 
     /**
@@ -1090,9 +1049,10 @@ internal object BubbleZoom {
      * A/B diagnostic (Dec 3, 2026): ArtCNN is currently bypassed in this path - see
      * [artCnnInBubblePath] - so every bubble takes the direct draw.
      *
-     * An attempt that draws zero tiles is never kept: it holds the page background only, and
-     * keeping it was the blank-bubble defect - the crop drawn before its tiles arrived stayed
-     * white for the bubble's whole life. Instead the attempt is dropped (and logged, see
+     * An attempt that draws zero tiles is never kept: it holds nothing (the crop's background
+     * paint is suppressed), and keeping a content-free attempt was the blank-bubble defect -
+     * the crop drawn before its tiles arrived stayed blank for the bubble's whole life.
+     * Instead the attempt is dropped (and logged, see
      * [logZeroTiles]) and null returned, so [draw]'s next frame enlarges again once the crop
      * region's tiles have landed. Only a draw with real tiles in it is cached as the source.
      */

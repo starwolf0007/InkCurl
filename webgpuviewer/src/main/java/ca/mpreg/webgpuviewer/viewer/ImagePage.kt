@@ -672,7 +672,12 @@ open class ImagePage {
          * 4 pipelines as the image-level [RenderPage.renderFast]. Background handling is derived
          * from the pair rather than its own parameter: masked+linear skips it (that caller already
          * drew it via [renderBackground]), masked-only folds it into the masked draw, unmasked
-         * always draws a plain one alongside.
+         * always draws a plain one alongside. [background] = false opts out of that derivation -
+         * BubbleZoom's crop pass, whose target must hold tiles or nothing: it cannot take the
+         * masked+linear pair instead, because the masked pipeline carries a stencil state its
+         * stencil-free pass cannot attach. [onlyImage] restricts the draw to one placed image -
+         * the crop again: only the scan that supplied the bubble's mask, never a spread's other
+         * leaf.
          *
          * Returns how many tiles it drew. Zero means the target holds the page background only -
          * the crop's tiles weren't ready, or its rect missed the page - which
@@ -685,17 +690,21 @@ open class ImagePage {
             y: Float,
             scale: Float,
             linear: Boolean = true,
-            masked: Boolean = true
+            masked: Boolean = true,
+            background: Boolean = true,
+            onlyImage: Image? = null
         ): Int {
             val variant = RenderPage.variantFor(linear, masked)
-            if (!linear || !masked) {
+            if (background && (!linear || !masked)) {
                 drawPageBackground(pass, dst, scale, maskedBackground = masked)
             }
             var tiles = 0
             forEachPlacedImage(dst, x, y, scale) { image, _, placeX, placeY, placeScale, placeScaleY ->
-                for (tile in image.prepareTilesForRender(dst, placeX, placeY, placeScale, placeScaleY)) {
-                    RenderPage.drawTile(pass, dst, tile, variant)
-                    tiles++
+                if (onlyImage == null || image === onlyImage) {
+                    for (tile in image.prepareTilesForRender(dst, placeX, placeY, placeScale, placeScaleY)) {
+                        RenderPage.drawTile(pass, dst, tile, variant)
+                        tiles++
+                    }
                 }
             }
             return tiles
