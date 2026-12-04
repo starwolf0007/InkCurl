@@ -98,6 +98,15 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
     /** Top padding clearing the display cutout, in pixels. Set by ImageViewer while [avoidCutout]. */
     var cutoutTopPx: Float = 0f
 
+    /**
+     * The reader chrome's height in surface pixels, above and below - the status bar and
+     * the navigation bar as the window reports them, zero while a bar is hidden. Set by
+     * ImageViewer from the real insets. A bubble opens inside what they leave - see
+     * [BubbleZoomMath.clampedBubbleTransform] - so it never slides under a bar.
+     */
+    var bubbleChromeTopPx: Float = 0f
+    var bubbleChromeBottomPx: Float = 0f
+
     val viewportHeight: Float
         get() = height - if (avoidCutout) cutoutTopPx else 0f
 
@@ -287,7 +296,7 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
         val h = height
         if (w <= 0 || h <= 0) return false
         val found = withContext(Dispatchers.Default) {
-            runCatching { BubbleZoom.detect(page, w, h, tap.x, tap.y) }
+            runCatching { BubbleZoom.detect(page, w, h, tap.x, tap.y, bubbleChromeTopPx, bubbleChromeBottomPx) }
                 .onFailure { Log.w("ImageViewerState", "Bubble detection failed", it) }
                 .getOrNull()
         } ?: return false
@@ -326,7 +335,7 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
         val h = height
         val found = if (w > 0 && h > 0) {
             withContext(Dispatchers.Default) {
-                runCatching { BubbleZoom.detect(page, w, h, tap.x, tap.y) }
+                runCatching { BubbleZoom.detect(page, w, h, tap.x, tap.y, bubbleChromeTopPx, bubbleChromeBottomPx) }
                     .onFailure { Log.w("ImageViewerState", "Bubble detection failed", it) }
                     .getOrNull()
             }
@@ -353,7 +362,12 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
         val h = height
         val found = if (w > 0 && h > 0) {
             withContext(Dispatchers.Default) {
-                runCatching { BubbleZoom.detectAll(page, w, h, isReversed, include = current) }
+                runCatching {
+                    BubbleZoom.detectAll(
+                        page, w, h, isReversed, include = current,
+                        chromeTopPx = bubbleChromeTopPx, chromeBottomPx = bubbleChromeBottomPx,
+                    )
+                }
                     .onFailure { Log.w("ImageViewerState", "Bubble sequence failed", it) }
                     .getOrDefault(emptyList())
             }

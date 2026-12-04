@@ -346,4 +346,100 @@ class BubbleZoomFixTest {
         assertEquals(null, BubbleZoomMath.sourceCropAxis(0.1f, 0.5f, 1000, 0f, 0))
     }
 
+    // region clampedBubbleTransform: the opening stays inside the safe rect
+
+    @Test
+    fun `a bubble already inside the safe rect keeps its scale and centre`() {
+        // The wiring's no-chrome insets on a cover screen: 3% sides, 2% top and bottom.
+        val t = BubbleZoomMath.clampedBubbleTransform(
+            viewportWidth = 1080f, viewportHeight = 2520f,
+            insetLeft = 32.4f, insetTop = 50.4f, insetRight = 32.4f, insetBottom = 50.4f,
+            bubbleLeft = 390f, bubbleTop = 1100f, bubbleWidth = 300f, bubbleHeight = 220f,
+            targetScale = 2f,
+        )
+        assertEquals(2f, t.scale, 0.001f)
+        assertEquals(540f, t.centerX, 0.001f)
+        assertEquals(1210f, t.centerY, 0.001f)
+    }
+
+    @Test
+    fun `a tall bubble is capped and settled above the bottom chrome`() {
+        // The Dandadan shape: a tall balloon on a screen whose bottom chrome - navigation
+        // bar plus the room past it - claims the bottom 400px. The fit scale is set by the
+        // safe height, and the popup's bottom edge lands exactly on the safe rect's bottom.
+        val t = BubbleZoomMath.clampedBubbleTransform(
+            viewportWidth = 1000f, viewportHeight = 2000f,
+            insetLeft = 30f, insetTop = 100f, insetRight = 30f, insetBottom = 400f,
+            bubbleLeft = 400f, bubbleTop = 100f, bubbleWidth = 200f, bubbleHeight = 1000f,
+            targetScale = 3f,
+        )
+        assertEquals(1.5f, t.scale, 0.001f)
+        assertEquals(500f, t.centerX, 0.001f)
+        assertEquals(850f, t.centerY, 0.001f)
+        assertEquals(1600f, t.centerY + 1000f * t.scale * 0.5f, 0.001f)
+    }
+
+    @Test
+    fun `a bubble larger than the safe rect is centred at the fit scale, not an exception`() {
+        // Wider and taller than the safe rect: the clamp intervals degenerate, which is
+        // where a bare coerceIn would throw. The popup must still land fully inside.
+        val t = BubbleZoomMath.clampedBubbleTransform(
+            viewportWidth = 1000f, viewportHeight = 2000f,
+            insetLeft = 30f, insetTop = 100f, insetRight = 30f, insetBottom = 400f,
+            bubbleLeft = -100f, bubbleTop = 100f, bubbleWidth = 1200f, bubbleHeight = 1800f,
+            targetScale = 2f,
+        )
+        assertEquals(940f / 1200f, t.scale, 0.001f)
+        val halfW = 1200f * t.scale * 0.5f
+        val halfH = 1800f * t.scale * 0.5f
+        assertTrue(t.centerX - halfW >= 30f - 0.01f)
+        assertTrue(t.centerX + halfW <= 970f + 0.01f)
+        assertTrue(t.centerY - halfH >= 100f - 0.01f)
+        assertTrue(t.centerY + halfH <= 1600f + 0.01f)
+        // Filled exactly across: the centre is the safe rect's own centre on that axis.
+        assertEquals(500f, t.centerX, 0.001f)
+    }
+
+    @Test
+    fun `an empty safe rect falls back to the viewport centre at the fit scale`() {
+        // Chrome claiming the whole height: nothing to clamp into, so the popup centres on
+        // the viewport at the smaller of the requested scale and the viewport fit.
+        val t = BubbleZoomMath.clampedBubbleTransform(
+            viewportWidth = 1000f, viewportHeight = 2000f,
+            insetLeft = 30f, insetTop = 1200f, insetRight = 30f, insetBottom = 900f,
+            bubbleLeft = 100f, bubbleTop = 100f, bubbleWidth = 200f, bubbleHeight = 500f,
+            targetScale = 3f,
+        )
+        assertEquals(3f, t.scale, 0.001f)
+        assertEquals(500f, t.centerX, 0.001f)
+        assertEquals(1000f, t.centerY, 0.001f)
+
+        // And a viewport without a size opens the bubble where it sits, unthrown.
+        val dead = BubbleZoomMath.clampedBubbleTransform(
+            viewportWidth = 0f, viewportHeight = 0f,
+            insetLeft = 0f, insetTop = 0f, insetRight = 0f, insetBottom = 0f,
+            bubbleLeft = 100f, bubbleTop = 100f, bubbleWidth = 200f, bubbleHeight = 500f,
+            targetScale = 3f,
+        )
+        assertEquals(3f, dead.scale, 0.001f)
+        assertEquals(200f, dead.centerX, 0.001f)
+        assertEquals(350f, dead.centerY, 0.001f)
+    }
+
+    @Test
+    fun `non-finite and negative insets count as none`() {
+        // A NaN top inset must not poison the safe rect: the top falls back to the screen
+        // edge, and the fit is set by the remaining safe height alone.
+        val t = BubbleZoomMath.clampedBubbleTransform(
+            viewportWidth = 1000f, viewportHeight = 2000f,
+            insetLeft = -30f, insetTop = Float.NaN, insetRight = 30f, insetBottom = 400f,
+            bubbleLeft = 400f, bubbleTop = 100f, bubbleWidth = 200f, bubbleHeight = 1000f,
+            targetScale = 3f,
+        )
+        assertEquals(1.6f, t.scale, 0.001f)
+        assertTrue(t.centerY - 1000f * t.scale * 0.5f >= -0.01f)
+    }
+
+    // endregion
+
 }

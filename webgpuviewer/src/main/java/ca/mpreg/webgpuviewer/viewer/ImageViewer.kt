@@ -13,6 +13,8 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -39,6 +41,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.pow
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -78,6 +81,18 @@ fun ImageViewer(
 
     LaunchedEffect(state.avoidCutout, cutoutPx) {
         state.cutoutTopPx = if (state.avoidCutout) cutoutPx else 0f
+    }
+
+    // The chrome a bubble opens clear of, in surface pixels: the status bar above - the
+    // cutout's measure stands in where the window reports no status inset - and the
+    // navigation bar below. Both read as zero while the bar is hidden, so hidden chrome
+    // leaves the bubble the whole surface.
+    val statusTopPx = WindowInsets.statusBars.getTop(density)
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+
+    LaunchedEffect(statusTopPx, navBottomPx, cutoutPx) {
+        state.bubbleChromeTopPx = max(cutoutPx, statusTopPx.toFloat())
+        state.bubbleChromeBottomPx = navBottomPx.toFloat()
     }
 
     RequestMaxRefreshRate()

@@ -210,6 +210,75 @@ object BubbleZoomMath {
         if (!scale.isFinite() || scale <= 0f) return null
         return CropAxis(inset - start * sourceSize * scale, scale)
     }
+
+    /** Where an enlarged bubble opens: how much larger it gets, and where its centre lands. */
+    data class ClampedTransform(val scale: Float, val centerX: Float, val centerY: Float)
+
+    /**
+     * A bubble's opening, clamped to the viewport's safe rect: the viewport minus the chrome
+     * insets around it - the status bar and cutout above, the navigation bar below, whatever
+     * the caller measured, all in the viewport's own pixels. The scale is capped so the
+     * enlarged bubble fits the safe rect, and its centre is settled so no part of it leaves
+     * the safe rect: settled against the full screen instead, a tall bubble slid under the
+     * bottom bar. The bubble's bounds are its rest bounds in viewport pixels, and
+     * [targetScale] the zoom it would open at unclamped.
+     *
+     * Nothing here throws, whatever it is handed. A non-finite or negative inset counts as
+     * none; a viewport or bubble without a real size opens the bubble where it sits, at the
+     * requested scale; an empty safe rect - chrome claiming the whole viewport - falls back
+     * to the viewport's own centre at the scale that fits the viewport, or the requested
+     * scale where that is smaller; and on an axis the enlarged bubble fills exactly, where
+     * the clamp interval would invert and [Float.coerceIn] throw, the centre is the safe
+     * rect's centre.
+     */
+    fun clampedBubbleTransform(
+        viewportWidth: Float,
+        viewportHeight: Float,
+        insetLeft: Float,
+        insetTop: Float,
+        insetRight: Float,
+        insetBottom: Float,
+        bubbleLeft: Float,
+        bubbleTop: Float,
+        bubbleWidth: Float,
+        bubbleHeight: Float,
+        targetScale: Float,
+    ): ClampedTransform {
+        val scale0 = if (targetScale.isFinite() && targetScale > 0f) targetScale else 1f
+        val left = if (bubbleLeft.isFinite()) bubbleLeft else 0f
+        val top = if (bubbleTop.isFinite()) bubbleTop else 0f
+        val centerX = left + bubbleWidth * 0.5f
+        val centerY = top + bubbleHeight * 0.5f
+        if (!viewportWidth.isFinite() || !viewportHeight.isFinite() ||
+            viewportWidth <= 0f || viewportHeight <= 0f ||
+            !bubbleWidth.isFinite() || !bubbleHeight.isFinite() || bubbleWidth <= 0f || bubbleHeight <= 0f
+        ) {
+            return ClampedTransform(scale0, centerX, centerY)
+        }
+        fun inset(value: Float): Float = if (value.isFinite() && value > 0f) value else 0f
+        val safeLeft = inset(insetLeft)
+        val safeTop = inset(insetTop)
+        val safeRight = viewportWidth - inset(insetRight)
+        val safeBottom = viewportHeight - inset(insetBottom)
+        if (safeRight <= safeLeft || safeBottom <= safeTop) {
+            val fit = min(viewportWidth / bubbleWidth, viewportHeight / bubbleHeight)
+            return ClampedTransform(min(scale0, fit), viewportWidth * 0.5f, viewportHeight * 0.5f)
+        }
+        val scale = min(
+            scale0,
+            min((safeRight - safeLeft) / bubbleWidth, (safeBottom - safeTop) / bubbleHeight),
+        )
+        fun settle(center: Float, half: Float, from: Float, to: Float): Float {
+            val lo = from + half
+            val hi = to - half
+            return if (lo > hi) (from + to) * 0.5f else center.coerceIn(lo, hi)
+        }
+        return ClampedTransform(
+            scale,
+            settle(centerX, bubbleWidth * scale * 0.5f, safeLeft, safeRight),
+            settle(centerY, bubbleHeight * scale * 0.5f, safeTop, safeBottom),
+        )
+    }
 }
 
 internal object BubbleZoom {
@@ -279,6 +348,9 @@ internal object BubbleZoom {
         screenHeight: Int,
         tapX: Float,
         tapY: Float,
+        /** The reader chrome's height in screen pixels, above and below - see [overlay]. */
+        chromeTopPx: Float = 0f,
+        chromeBottomPx: Float = 0f,
     ): BubbleOverlay? {
         val hit = imageAt(page, screenWidth, screenHeight, tapX, tapY) ?: return null
         val image = hit.image
@@ -301,7 +373,7 @@ internal object BubbleZoom {
             openEdge,
         ) ?: return null
 
-        return overlay(page, screenWidth, screenHeight, image, map, imageRect, found)
+        return overlay(page, screenWidth, screenHeight, image, map, imageRect, found, chromeTopPx, chromeBottomPx)
     }
 
     /**
@@ -316,6 +388,9 @@ internal object BubbleZoom {
         rightToLeft: Boolean,
         /** A bubble to place in the order as well - the open one, found by a tap. */
         include: BubbleOverlay? = null,
+        /** The reader chrome's height in screen pixels, above and below - see [overlay]. */
+        chromeTopPx: Float = 0f,
+        chromeBottomPx: Float = 0f,
     ): List<BubbleOverlay> {
         class Placed(val overlay: BubbleOverlay, val panel: Int, val top: Int, val bottom: Int, val centerX: Int)
 
@@ -340,7 +415,9 @@ internal object BubbleZoom {
             val panels = PanelZoom.panelOrder(map, rightToLeft)
             val placed = ArrayList<Placed>()
             for (found in findAll(map, openEdge)) {
-                val overlay = overlay(page, screenWidth, screenHeight, image, map, imageRect, found) ?: continue
+                val overlay = overlay(
+                    page, screenWidth, screenHeight, image, map, imageRect, found, chromeTopPx, chromeBottomPx
+                ) ?: continue
                 val cx = found.x0 + found.width / 2
                 val cy = found.y0 + found.height / 2
                 val panel = panels.indexOfFirst { cx >= it[0] && cx < it[2] && cy >= it[1] && cy < it[3] }
@@ -384,7 +461,13 @@ internal object BubbleZoom {
         return pages.flatten().map { it.overlay }
     }
 
-    /** As [detect]'s tail: the bubble [found] on [image], placed at [imageRect], as an overlay. */
+    /**
+     * As [detect]'s tail: the bubble [found] on [image], placed at [imageRect], as an overlay.
+     * [chromeTopPx] and [chromeBottomPx] are the reader chrome's height in screen pixels -
+     * the status bar above, the navigation bar below, as the window reports them - and the
+     * bubble opens inside what they leave: settled against the full screen instead, a tall
+     * bubble slid under the bottom bar.
+     */
     private fun overlay(
         page: ImagePage.ImageSingle,
         screenWidth: Int,
@@ -393,6 +476,8 @@ internal object BubbleZoom {
         map: InkMap,
         imageRect: FloatArray,
         found: Found,
+        chromeTopPx: Float,
+        chromeBottomPx: Float,
     ): BubbleOverlay? {
         // Map pixels to screen.
         val sx = (imageRect[2] - imageRect[0]) / map.width
@@ -411,9 +496,26 @@ internal object BubbleZoom {
         )
         if (zoom < MIN_ZOOM) return null
 
-        // Opens where it is, pushed back on screen - centred when it takes most of the width.
-        fun settle(center: Float, halfSize: Float, margin: Float): Float =
-            if (halfSize + margin >= 0.5f) 0.5f else center.coerceIn(halfSize + margin, 1f - halfSize - margin)
+        // Opens where it is, pushed back inside the safe rect the chrome leaves - centred
+        // when it takes most of the width. The side insets are the margins the settle here
+        // always kept; the top and bottom add the measured chrome, plus a little room past
+        // it for the shadow the draw drops below the bubble. Where the chrome shrinks the
+        // safe rect enough, the clamp's scale lands under MIN_ZOOM: the bubble still opens,
+        // fully on screen, rather than not at all.
+        val clamped = BubbleZoomMath.clampedBubbleTransform(
+            viewportWidth = screenWidth.toFloat(),
+            viewportHeight = screenHeight.toFloat(),
+            insetLeft = 0.03f * screenWidth,
+            insetTop = chromeTopPx + 0.02f * screenHeight,
+            insetRight = 0.03f * screenWidth,
+            insetBottom = chromeBottomPx + 0.02f * screenHeight,
+            bubbleLeft = rect[0] * screenWidth,
+            bubbleTop = rect[1] * screenHeight,
+            bubbleWidth = bubbleWidth,
+            bubbleHeight = bubbleHeight,
+            targetScale = zoom,
+        )
+        if (!clamped.scale.isFinite() || clamped.scale <= 0f) return null
 
         return BubbleOverlay(
             screenPerImagePixel = (imageRect[2] - imageRect[0]) * screenWidth / image.width,
@@ -429,9 +531,9 @@ internal object BubbleZoom {
             maskWidth = found.width,
             maskHeight = found.height,
             rect = rect,
-            targetX = settle((rect[0] + rect[2]) * 0.5f, zoom * (rect[2] - rect[0]) * 0.5f, 0.03f),
-            targetY = settle((rect[1] + rect[3]) * 0.5f, zoom * (rect[3] - rect[1]) * 0.5f, 0.05f),
-            zoom = zoom,
+            targetX = clamped.centerX / screenWidth,
+            targetY = clamped.centerY / screenHeight,
+            zoom = clamped.scale,
         )
     }
 
