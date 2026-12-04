@@ -16,6 +16,7 @@ on:
       - personal-main
       - remy/bubble-stretch
       - remy/sync-hardening-2ab
+      - remy/bubble-instruments
 
 jobs:
   unit-tests:
