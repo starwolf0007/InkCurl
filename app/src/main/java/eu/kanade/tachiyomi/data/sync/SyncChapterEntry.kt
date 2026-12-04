@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.data.sync
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import kotlinx.serialization.json.JsonElement
 
 /**
  * One chapter's syncable state, as stored in `inkcurl-sync.json`.
@@ -30,6 +32,9 @@ data class SyncChapterEntry(
      * to the old OR rule. Defaulted, so older files decode unchanged.
      */
     val bookmarkUpdatedAt: String? = null,
+    /** Unknown keys carried through a decode→encode round trip (H1). */
+    @Transient
+    val unknownFields: Map<String, JsonElement> = emptyMap(),
 )
 
 /** The identity of a sync entry: a chapter within a manga, stable across devices. */
@@ -50,6 +55,9 @@ data class SyncFileData(
     val manga: List<SyncLibraryEntry> = emptyList(),
     val categories: List<SyncCategoryEntry> = emptyList(),
     val tombstones: List<SyncTombstone> = emptyList(),
+    /** Unknown top-level keys carried through a decode→encode round trip (H1). */
+    @Transient
+    val unknownFields: Map<String, JsonElement> = emptyMap(),
 ) {
     companion object {
         const val CURRENT_VERSION = 2

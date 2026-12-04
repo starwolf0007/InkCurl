@@ -2,6 +2,8 @@ package eu.kanade.tachiyomi.data.sync
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import kotlinx.serialization.json.JsonElement
 import tachiyomi.domain.manga.model.MangaUserEdits
 
 /**
@@ -55,6 +57,9 @@ data class SyncLibraryEntry(
      * before the clock existed): the merge then keeps the old union rule.
      */
     val categoriesUpdatedAt: String? = null,
+    /** Unknown keys carried through a decode→encode round trip (H1). */
+    @Transient
+    val unknownFields: Map<String, JsonElement> = emptyMap(),
 )
 
 fun SyncLibraryEntry.key(): SyncMangaKey = SyncMangaKey(sourceId, url)
@@ -72,6 +77,9 @@ data class SyncCategoryEntry(
     val order: Long,
     val flags: Long,
     val updatedAt: String = "",
+    /** Unknown keys carried through a decode→encode round trip (H1). */
+    @Transient
+    val unknownFields: Map<String, JsonElement> = emptyMap(),
 )
 
 /**
@@ -94,6 +102,9 @@ data class SyncTombstone(
     val url: String = "",
     val name: String = "",
     val deletedAt: String,
+    /** Unknown keys carried through a decode→encode round trip (H1). */
+    @Transient
+    val unknownFields: Map<String, JsonElement> = emptyMap(),
 ) {
     @Serializable
     enum class Kind {
