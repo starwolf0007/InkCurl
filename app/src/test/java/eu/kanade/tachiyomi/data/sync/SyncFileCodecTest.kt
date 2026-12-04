@@ -105,9 +105,24 @@ class SyncFileCodecTest {
 
     @Test
     fun `unknown fields are tolerated for forward compatibility`() {
+        // H1 (sync hardening 2c): unknown fields are no longer dropped on
+        // decode — they are carried in unknownFields and re-emitted on
+        // encode, so a field written by a newer build survives this
+        // build's decode-encode pass. Updated from the pre-H1 expectation
+        // (whole-object equality with the field dropped) by the OT loop,
+        // Dec 4, 2026; the H1 design test is SyncHardeningStoreTest H1.
         val raw = """{"version": 1, "futureField": true, "chapters": []}"""
 
-        SyncFileCodec.decode(raw) shouldBe SyncFileCodec.ParseResult.Ok(SyncFileData(chapters = emptyList()))
+        val result = SyncFileCodec.decode(raw)
+        result shouldBe SyncFileCodec.ParseResult.Ok(
+            SyncFileData(
+                chapters = emptyList(),
+                unknownFields = mapOf("futureField" to kotlinx.serialization.json.JsonPrimitive(true)),
+            ),
+        )
+        val encoded = SyncFileCodec.encode((result as SyncFileCodec.ParseResult.Ok).data)
+        encoded.contains("futureField") shouldBe true
+        SyncFileCodec.decode(encoded) shouldBe result
     }
 
     @Test
