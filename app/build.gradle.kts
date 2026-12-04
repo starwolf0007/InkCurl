@@ -87,6 +87,12 @@ android {
             // existing copies.
             applicationIdSuffix = ".foss.dev"
 
+            // The shipped FOSS build always carries the in-app updater. The
+            // defaultConfig value derives from -Pdist (LOCAL compiles it out),
+            // which silently removed "Check for updates" from the v1.8.16 local
+            // build; pinning it here makes every foss build include it.
+            buildConfigField("boolean", "UPDATER_ENABLED", "true")
+
             matchingFallbacks.addAll(commonMatchingFallbacks)
         }
         create("nightly") {
