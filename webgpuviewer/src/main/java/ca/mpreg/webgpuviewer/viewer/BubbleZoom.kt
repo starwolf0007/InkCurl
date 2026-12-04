@@ -1,5 +1,11 @@
 package ca.mpreg.webgpuviewer.viewer
 
+import android.content.ContentValues
+import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Half
 import android.util.Log
 import androidx.webgpu.BlendFactor
 import androidx.webgpu.BlendOperation
@@ -20,10 +26,12 @@ import androidx.webgpu.GPUPrimitiveState
 import androidx.webgpu.GPURenderPassColorAttachment
 import androidx.webgpu.GPURenderPassDescriptor
 import androidx.webgpu.GPURenderPassEncoder
+import androidx.webgpu.GPURequestCallback
 import androidx.webgpu.GPURenderPipelineDescriptor
 import androidx.webgpu.GPUSamplerDescriptor
 import androidx.webgpu.GPUShaderModuleDescriptor
 import androidx.webgpu.GPUShaderSourceWGSL
+import androidx.webgpu.GPUTexelCopyBufferInfo
 import androidx.webgpu.GPUTexelCopyBufferLayout
 import androidx.webgpu.GPUTexelCopyTextureInfo
 import androidx.webgpu.GPUTexture
@@ -31,6 +39,7 @@ import androidx.webgpu.GPUTextureDescriptor
 import androidx.webgpu.GPUTextureView
 import androidx.webgpu.GPUVertexState
 import androidx.webgpu.LoadOp
+import androidx.webgpu.MapMode
 import androidx.webgpu.PrimitiveTopology.Companion.TriangleList
 import androidx.webgpu.StoreOp
 import androidx.webgpu.TextureFormat
@@ -49,8 +58,12 @@ import ca.mpreg.webgpuviewer.renderer.endAndRelease
 import ca.mpreg.webgpuviewer.renderer.groupLayout
 import ca.mpreg.webgpuviewer.renderer.setTransientBindGroup
 import ca.mpreg.webgpuviewer.renderer.submitAndRelease
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -133,6 +146,12 @@ internal class BubbleOverlay(
     var sourceView: GPUTextureView? = null
     var sourceScale: Float = 1f
 
+    /**
+     * DT-3 INSTRUMENT (throwaway diagnostic build, do not merge): this bubble's source
+     * readback has been taken - one report file per engagement, never two.
+     */
+    var dt3ReadbackTaken = false
+
     /** A copy ready to be shown again - a released overlay can't be, so a sequence hands out these. */
     fun fresh(): BubbleOverlay = BubbleOverlay(
         page, sourceImage, sourceRect, mask, maskWidth, maskHeight, rect, targetX, targetY, zoom, screenPerImagePixel
@@ -213,6 +232,14 @@ object BubbleZoomMath {
 }
 
 internal object BubbleZoom {
+    /**
+     * DT-3 INSTRUMENT (throwaway diagnostic build, do not merge): application context
+     * stashed by ImageView so the readback report can be written to Downloads. Null until
+     * a reader view attaches; the readback still goes to logcat without it.
+     */
+    @Volatile
+    var dtAppContext: Context? = null
+
     /** A bubble is at least this bright where it was tapped, out of 255. */
     private const val MIN_SEED_LUMA = 165
 
@@ -942,6 +969,11 @@ internal object BubbleZoom {
         val encoder = device.createCommandEncoder()
         enlarge(encoder, screenWidth, screenHeight, format, bubble)
         device.queue.submitAndRelease(encoder)
+        // DT-3 INSTRUMENT (throwaway diagnostic build, do not merge): read the kept
+        // enlargement back and write the texel report. Runs after [enlarge] only - the
+        // prepared source is copied exactly as [enlarge] left it; nothing here feeds
+        // back into prepare or draw.
+        dt3Readback(bubble, format)
         bubble.maskView()
         pipelines[format]
     }
@@ -988,7 +1020,10 @@ internal object BubbleZoom {
             GPUTextureDescriptor(
                 size = GPUExtent3D(side, side),
                 format = format,
-                usage = TextureUsage.RenderAttachment or TextureUsage.TextureBinding,
+                // CopySrc added for the DT-3 INSTRUMENT (throwaway diagnostic build, do
+                // not merge): the readback copies the kept enlargement out of this texture.
+                usage = TextureUsage.RenderAttachment or TextureUsage.TextureBinding or
+                        TextureUsage.CopySrc,
             )
         )
 
@@ -1149,6 +1184,8 @@ internal object BubbleZoom {
                         bubble.source = out
                         bubble.sourceView = outView
                         bubble.sourceScale = scale * art.factor
+                        // DT-4 INSTRUMENT (throwaway diagnostic build): success-path log.
+                        logEnlargeSuccess(bubble, tiles, scale, w, h, format, out)
                         return outView
                     }
                 }
@@ -1172,6 +1209,8 @@ internal object BubbleZoom {
         bubble.source = out
         bubble.sourceView = outView
         bubble.sourceScale = scale
+        // DT-4 INSTRUMENT (throwaway diagnostic build): success-path log.
+        logEnlargeSuccess(bubble, tiles, scale, w, h, format, out)
         return outView
     }
 
@@ -1195,6 +1234,222 @@ internal object BubbleZoom {
                     "images=[${states.joinToString(" | ")}]); " +
                     "not caching a blank enlargement"
         )
+    }
+
+    /**
+     * DT-4 INSTRUMENT (throwaway diagnostic build, do not merge): the success-path
+     * counterpart to [logZeroTiles] - one logcat line per kept enlargement carrying the
+     * state a single device repro needs: tiles counted, the destination's side, the draw
+     * scale and the kept [BubbleOverlay.sourceScale], the source and screen rects, the
+     * source scan's first mip size, its trim, the state (surface) size against the
+     * destination size, and the frame format.
+     */
+    private fun logEnlargeSuccess(
+        bubble: BubbleOverlay, tiles: Int, scale: Float,
+        stateW: Int, stateH: Int, format: Int, dst: GPUTexture,
+    ) {
+        val image = bubble.sourceImage
+        val mip = image.mipmaps.firstOrNull()
+        Log.i(
+            "BubbleZoom",
+            "DT4 enlarge kept: tiles=$tiles, side=${dst.width}, scale=$scale, " +
+                    "sourceScale=${bubble.sourceScale}, " +
+                    "sourceRect=${bubble.sourceRect.joinToString(", ", "[", "]")}, " +
+                    "rect=${bubble.rect.joinToString(", ", "[", "]")}, " +
+                    "mip=${mip?.width}x${mip?.height}, trim=${image.trim}, " +
+                    "state=${stateW}x$stateH, dst=${dst.width}x${dst.height}, " +
+                    "format=${dtFormatName(format)}"
+        )
+    }
+
+    /** DT INSTRUMENTS (throwaway diagnostic build, do not merge): frame format names. */
+    private fun dtFormatName(format: Int): String = when (format) {
+        TextureFormat.RGBA8Unorm -> "RGBA8Unorm"
+        TextureFormat.BGRA8Unorm -> "BGRA8Unorm"
+        TextureFormat.RGBA16Float -> "RGBA16Float"
+        else -> "format#$format"
+    }
+
+    /**
+     * DT-3 INSTRUMENT (throwaway diagnostic build, do not merge): after [prepare] has
+     * kept an enlargement for [bubble], copy its source texture into a staging buffer,
+     * read it back, and surface an 8x8 grid of (rgb, a) texels plus the texel under the
+     * bubble centre - to logcat (tag BubbleZoomDT3) and to a text file Bryan can send
+     * (see [dt3WriteReport]). One readback per bubble engagement:
+     * [BubbleOverlay.dt3ReadbackTaken] is set before the copy is even encoded, so
+     * repeated prepares of the same overlay never produce a second file. The copy reads
+     * [BubbleOverlay.source] exactly as [enlarge] left it; nothing here writes back
+     * into the prepare/draw path.
+     */
+    private fun dt3Readback(bubble: BubbleOverlay, format: Int) {
+        if (bubble.dt3ReadbackTaken) return
+        val source = bubble.source ?: return
+        bubble.dt3ReadbackTaken = true
+        val side = source.width
+        if (side <= 0 || source.height != side) {
+            Log.w("BubbleZoomDT3", "source not square (${source.width}x${source.height}); skipped")
+            return
+        }
+        val device = WebGpuRenderer.device
+        val bytesPerTexel = if (format == TextureFormat.RGBA16Float) 8 else 4
+        val bytesPerRow = (side * bytesPerTexel + 255) / 256 * 256
+        val size = bytesPerRow.toLong() * side
+        val staging = device.createBuffer(
+            GPUBufferDescriptor(size = size, usage = BufferUsage.CopyDst or BufferUsage.MapRead)
+        )
+        val encoder = device.createCommandEncoder()
+        encoder.copyTextureToBuffer(
+            GPUTexelCopyTextureInfo(texture = source),
+            GPUTexelCopyBufferInfo(
+                staging,
+                GPUTexelCopyBufferLayout(
+                    offset = 0L, bytesPerRow = bytesPerRow, rowsPerImage = side
+                ),
+            ),
+            GPUExtent3D(side, side),
+        )
+        device.queue.submitAndRelease(encoder)
+        staging.mapAsync(
+            MapMode.Read, 0L, size, { it.run() },
+            object : GPURequestCallback<Unit> {
+                override fun onResult(result: Unit) {
+                    try {
+                        val data = staging.getConstMappedRange()
+                        data.order(ByteOrder.nativeOrder())
+                        val report = dt3Report(bubble, format, side, bytesPerRow, bytesPerTexel, data)
+                        staging.unmap()
+                        for (line in report.split('\n')) Log.i("BubbleZoomDT3", line)
+                        Thread { dt3WriteReport(report) }.start()
+                    } catch (e: Exception) {
+                        Log.e("BubbleZoomDT3", "readback failed", e)
+                    } finally {
+                        staging.destroyAndRelease()
+                    }
+                }
+
+                override fun onError(exception: Exception) {
+                    Log.e("BubbleZoomDT3", "mapAsync failed", exception)
+                    staging.destroyAndRelease()
+                }
+            },
+        )
+    }
+
+    /** DT-3 INSTRUMENT: builds the texel report from the mapped readback [data]. */
+    private fun dt3Report(
+        bubble: BubbleOverlay, format: Int, side: Int,
+        bytesPerRow: Int, bytesPerTexel: Int, data: ByteBuffer,
+    ): String {
+        fun texel(x: Int, y: Int): FloatArray {
+            val off = y * bytesPerRow + x * bytesPerTexel
+            return when (format) {
+                TextureFormat.RGBA16Float -> floatArrayOf(
+                    Half.toFloat(data.getShort(off)),
+                    Half.toFloat(data.getShort(off + 2)),
+                    Half.toFloat(data.getShort(off + 4)),
+                    Half.toFloat(data.getShort(off + 6)),
+                )
+                TextureFormat.BGRA8Unorm -> floatArrayOf(
+                    (data.get(off + 2).toInt() and 0xFF) / 255f,
+                    (data.get(off + 1).toInt() and 0xFF) / 255f,
+                    (data.get(off).toInt() and 0xFF) / 255f,
+                    (data.get(off + 3).toInt() and 0xFF) / 255f,
+                )
+                else -> floatArrayOf(
+                    (data.get(off).toInt() and 0xFF) / 255f,
+                    (data.get(off + 1).toInt() and 0xFF) / 255f,
+                    (data.get(off + 2).toInt() and 0xFF) / 255f,
+                    (data.get(off + 3).toInt() and 0xFF) / 255f,
+                )
+            }
+        }
+
+        fun fmt(t: FloatArray): String =
+            "(%.3f, %.3f, %.3f, %.3f)".format(Locale.US, t[0], t[1], t[2], t[3])
+
+        val sb = StringBuilder()
+        sb.appendLine("InkCurl bubble DT-3 readback (throwaway diagnostic build, do not merge)")
+        sb.appendLine(
+            "time: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+        )
+        sb.appendLine(
+            "texture: ${side}x$side, format=${dtFormatName(format)} ($format), " +
+                    "bytesPerRow=$bytesPerRow"
+        )
+        sb.appendLine(
+            "sourceScale=${bubble.sourceScale}, " +
+                    "rect=${bubble.rect.joinToString(", ", "[", "]")}, " +
+                    "sourceRect=${bubble.sourceRect.joinToString(", ", "[", "]")}"
+        )
+        sb.appendLine("centre texel (${side / 2}, ${side / 2}): ${fmt(texel(side / 2, side / 2))}")
+        sb.appendLine("grid 8x8, cells are (r, g, b, a), rows top to bottom:")
+        var transparent = 0
+        var black = 0
+        for (gy in 0 until 8) {
+            val y = (((gy + 0.5f) * side) / 8f).toInt().coerceIn(0, side - 1)
+            val cells = StringBuilder()
+            for (gx in 0 until 8) {
+                val x = (((gx + 0.5f) * side) / 8f).toInt().coerceIn(0, side - 1)
+                val t = texel(x, y)
+                if (t[3] <= 0f) transparent++
+                if (t[0] == 0f && t[1] == 0f && t[2] == 0f) black++
+                if (gx > 0) cells.append(' ')
+                cells.append(fmt(t))
+            }
+            sb.appendLine("row $gy (y=$y): $cells")
+        }
+        sb.appendLine("grid summary: $transparent/64 texels alpha=0, $black/64 texels rgb=(0,0,0)")
+        return sb.toString()
+    }
+
+    /**
+     * DT-3 INSTRUMENT: writes [report] where Bryan can get at it. Preferred: the public
+     * Downloads folder through MediaStore (Android 10+; our own insert needs no storage
+     * permission) - the file shows in the Files app under Downloads as
+     * InkCurl-bubble-dt3-<timestamp>.txt and can be shared from there. Fallback: the
+     * app's external files directory, /sdcard/Android/data/app.foldchiyomi.foss.dev/files/.
+     * Either way the exact destination is logged under tag BubbleZoomDT3.
+     */
+    private fun dt3WriteReport(report: String) {
+        val name = "InkCurl-bubble-dt3-" +
+                SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".txt"
+        val ctx = dtAppContext
+        if (ctx == null) {
+            Log.w("BubbleZoomDT3", "no app context stashed; the logcat copy above is all there is")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = ctx.contentResolver
+                    .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    ctx.contentResolver.openOutputStream(uri)?.use {
+                        it.write(report.toByteArray())
+                    }
+                    Log.i("BubbleZoomDT3", "report written to Downloads as $name ($uri)")
+                    return
+                }
+            } catch (e: Exception) {
+                Log.e("BubbleZoomDT3", "Downloads write failed; falling back", e)
+            }
+        }
+        try {
+            val dir = ctx.getExternalFilesDir(null)
+            if (dir != null) {
+                val file = File(dir, name)
+                file.writeText(report)
+                Log.i("BubbleZoomDT3", "report written to ${file.absolutePath}")
+                return
+            }
+        } catch (e: Exception) {
+            Log.e("BubbleZoomDT3", "external-files write failed", e)
+        }
+        Log.w("BubbleZoomDT3", "no file written; the logcat copy above is all there is")
     }
 
     /**
@@ -1355,6 +1610,13 @@ fn page_at(uv: vec2<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    // DT-1 INSTRUMENT (throwaway diagnostic build, do not merge): show the raw source
+    // texture itself, sampled at the screen uv, instead of the composited bubble - if
+    // the crop's content is visible here, the texture is fine and the fault sits in
+    // page_at / the uniform mapping; if it is black/transparent everywhere, the texture
+    // itself is empty. Everything below is the production composite, unreachable while
+    // this line stands.
+    return textureSampleLevel(source, samp, in.uv, 0.0);
     let open = u.params.y;
     let cover = coverage(in.uv);
 
