@@ -62,9 +62,18 @@ object RenderPage {
     private val device get() = WebGpuRenderer.device
 
     // Thread-local ByteBuffer to avoid per-frame allocation. 64 bytes: the full-page
-    // Uniforms write is 36 (vec2 scale since stretch slice 1), the tile write 24.
+    // Uniforms write is 36 (vec2 scale since stretch slice 1), into a 96-byte buffer.
     private val byteBufferLocal = ThreadLocal.withInitial {
         ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder())
+    }
+
+    // Tile draws stage through their own 32-byte buffer, matching the tile uniform
+    // allocation exactly (six floats + 8 bytes of zero padding). writeBuffer sends the
+    // staging buffer's whole capacity, so staging tile uniforms through the 64-byte
+    // scratch above wrote 64 bytes into a 32-byte buffer: validation rejected the
+    // write, the submission was voided, and the draw never ran - the blank bubble crop.
+    private val tileByteBufferLocal = ThreadLocal.withInitial {
+        ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder())
     }
 
     /**
@@ -673,7 +682,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     internal fun drawTile(
         pass: GPURenderPassEncoder, dst: GPUTexture, tile: Image.TileForDraw, variant: Variant
     ) {
-        val byteBuffer = byteBufferLocal.get()
+        val byteBuffer = tileByteBufferLocal.get()
         byteBuffer.clear()
         byteBuffer.putFloat(tile.x)
         byteBuffer.putFloat(tile.y)
@@ -681,6 +690,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         byteBuffer.putFloat(tile.scaleY)
         byteBuffer.putFloat(dst.width.toFloat())
         byteBuffer.putFloat(dst.height.toFloat())
+        // The uniform is 32 bytes; the last 8 are struct padding, kept at zero so a
+        // reused staging buffer never leaks a previous tile's bytes into them.
+        byteBuffer.putFloat(0f)
+        byteBuffer.putFloat(0f)
         byteBuffer.flip()
 
         device.queue.writeBuffer(tile.uniform, 0, byteBuffer)

@@ -319,7 +319,10 @@ class Mipmap(
     private fun tileUniformFor(index: Int): GPUBuffer {
         val arr = tileUniforms ?: arrayOfNulls<GPUBuffer>(textures.size).also { tileUniforms = it }
         return arr[index] ?: device.createBuffer(
-            GPUBufferDescriptor(size = 32, usage = BufferUsage.Uniform or BufferUsage.CopyDst)
+            GPUBufferDescriptor(
+                label = "tile-uniform", size = 32,
+                usage = BufferUsage.Uniform or BufferUsage.CopyDst
+            )
         ).also { arr[index] = it }
     }
 
