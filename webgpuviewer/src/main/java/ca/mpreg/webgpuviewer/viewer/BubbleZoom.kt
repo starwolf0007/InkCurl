@@ -1060,7 +1060,8 @@ internal object BubbleZoom {
             // Existing tile shader, but a unique transform buffer per draw. A second
             // queue.writeBuffer to a reused tile buffer could alter an already encoded pass.
             val uniform = device.createBuffer(
-                GPUBufferDescriptor(size = 32L, usage = BufferUsage.Uniform or BufferUsage.CopyDst)
+                // 64 bytes: RenderPage.drawTile writes a full 64-byte buffer (byteBufferLocal), so this buffer must be at least 64 bytes.
+                GPUBufferDescriptor(size = 64L, usage = BufferUsage.Uniform or BufferUsage.CopyDst)
             )
             try {
                 RenderPage.drawTile(

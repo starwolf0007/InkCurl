@@ -319,7 +319,8 @@ class Mipmap(
     private fun tileUniformFor(index: Int): GPUBuffer {
         val arr = tileUniforms ?: arrayOfNulls<GPUBuffer>(textures.size).also { tileUniforms = it }
         return arr[index] ?: device.createBuffer(
-            GPUBufferDescriptor(size = 32, usage = BufferUsage.Uniform or BufferUsage.CopyDst)
+            // 64 bytes: RenderPage.drawTile writes a full 64-byte buffer (byteBufferLocal), so this buffer must be at least 64 bytes.
+            GPUBufferDescriptor(size = 64, usage = BufferUsage.Uniform or BufferUsage.CopyDst)
         ).also { arr[index] = it }
     }
 
