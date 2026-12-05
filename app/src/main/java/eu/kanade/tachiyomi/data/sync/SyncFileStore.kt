@@ -19,6 +19,34 @@ interface SyncFileStore {
     /** Writes [text] as the new file contents, creating the file if needed. Returns success. */
     suspend fun write(text: String): Boolean
 
+    /**
+     * Writes [text] only if the file still reads as [expected] — the result
+     * of the [read] this pass merged from — at the moment the write lands.
+     * A file that changed under the pass ([WriteResult.Conflict]) is left
+     * untouched, so a stale pass can never overwrite another device's
+     * newer write with a merge of data that predates it.
+     *
+     * The default has no precondition and defers to [write]: stores that
+     * can compare (see [SafSyncFileStore]) override it. A check followed by
+     * a write is not atomic on a document provider, so this narrows the
+     * window from a whole pass (a read, a merge and database work) to the
+     * gap between two provider calls; it does not close it.
+     */
+    suspend fun writeIfUnchanged(text: String, expected: ReadResult): WriteResult =
+        if (write(text)) WriteResult.Written else WriteResult.Failed
+
+    /** Outcome of [writeIfUnchanged]. */
+    enum class WriteResult {
+        /** The write landed and, where the store verifies writes, was read back. */
+        Written,
+
+        /** The file no longer reads as the pass expected; nothing was written. */
+        Conflict,
+
+        /** The folder, the file or the write itself failed. Not a conflict: do not retry. */
+        Failed,
+    }
+
     sealed interface ReadResult {
         /** No folder has been picked yet — sync is simply not set up. */
         data object NoFolder : ReadResult
@@ -99,6 +127,29 @@ class SafSyncFileStore(
             logcat(LogPriority.ERROR, e) { "Failed to write sync file" }
             false
         }
+    }
+
+    override suspend fun writeIfUnchanged(
+        text: String,
+        expected: SyncFileStore.ReadResult,
+    ): SyncFileStore.WriteResult {
+        // A fresh read through the same resolution as every other call, so
+        // the comparison sees what a write would be replacing. Content is a
+        // data class: equal text is an unchanged file.
+        val current = read()
+        if (current != expected) {
+            return when (current) {
+                is SyncFileStore.ReadResult.Content,
+                SyncFileStore.ReadResult.NotFound,
+                -> SyncFileStore.WriteResult.Conflict
+                // The folder went away or cannot be read: that is a failure,
+                // not a changed file, and retrying the merge cannot help.
+                SyncFileStore.ReadResult.NoFolder,
+                SyncFileStore.ReadResult.Unavailable,
+                -> SyncFileStore.WriteResult.Failed
+            }
+        }
+        return if (write(text)) SyncFileStore.WriteResult.Written else SyncFileStore.WriteResult.Failed
     }
 
     /**

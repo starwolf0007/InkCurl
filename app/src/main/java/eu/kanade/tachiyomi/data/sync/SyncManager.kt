@@ -240,7 +240,30 @@ class SyncManager(
         syncNow()
     }
 
+    /**
+     * One sync pass, retried when the file changes under it. The write is
+     * conditional on the file still reading as this pass read it; a
+     * [SyncFileStore.WriteResult.Conflict] means another device wrote in
+     * between, so the pass starts over — re-read, re-merge, write — rather
+     * than overwrite that write with a merge of older data (H3). Bounded:
+     * a file that keeps changing ends as FAILED, with the published record
+     * untouched, and the next pass tries again.
+     */
     private suspend fun doSync(): Outcome {
+        repeat(MAX_WRITE_ATTEMPTS) { attempt ->
+            val outcome = syncPass()
+            if (outcome != null) return outcome
+            logcat(LogPriority.WARN) { "Sync file changed during the pass (attempt ${attempt + 1}); retrying" }
+        }
+        logcat(LogPriority.WARN) { "Sync file kept changing; giving up for this pass" }
+        return Outcome.FAILED
+    }
+
+    /**
+     * Returns the pass's outcome, or null when the write found the file
+     * changed since the read and nothing was written (the caller retries).
+     */
+    private suspend fun syncPass(): Outcome? {
         val published = publishedStore.load()
         // One instant per pass: the clocks minted for bookmark and
         // category changes, and the library merge's own `now`, agree.
@@ -249,7 +272,8 @@ class SyncManager(
         val localLibrary = loadLocalLibrarySnapshot()
 
         val remote: SyncFileData
-        when (val read = fileStore.read()) {
+        val read = fileStore.read()
+        when (read) {
             SyncFileStore.ReadResult.NoFolder -> return Outcome.NOT_CONFIGURED
             SyncFileStore.ReadResult.Unavailable -> return Outcome.FOLDER_UNAVAILABLE
             SyncFileStore.ReadResult.NotFound -> {
@@ -288,8 +312,11 @@ class SyncManager(
         applyMerged(local, mergedChapters)
         applyLibrary(localLibrary, mergedLibrary)
 
-        val written = fileStore.write(SyncFileCodec.encode(mergedData))
-        if (!written) return Outcome.FAILED
+        when (fileStore.writeIfUnchanged(SyncFileCodec.encode(mergedData), read)) {
+            SyncFileStore.WriteResult.Written -> Unit
+            SyncFileStore.WriteResult.Conflict -> return null
+            SyncFileStore.WriteResult.Failed -> return Outcome.FAILED
+        }
         // The published record advances only on a successful write: it is
         // the authority for minting tombstones on the next pass, and a pass
         // whose file never landed must not authorize deletions against it.
@@ -641,6 +668,9 @@ class SyncManager(
         private const val MIN_OPEN_INTERVAL_MS = 30_000L
         private const val PROGRESS_DEBOUNCE_MS = 10_000L
         private const val FAILURE_BACKOFF_MS = 5 * 60_000L
+
+        /** Passes per sync when the file keeps changing under the write (H3). */
+        private const val MAX_WRITE_ATTEMPTS = 3
     }
 }
 
