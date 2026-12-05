@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -28,9 +29,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +63,7 @@ import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.ui.manga.ChapterList
 import eu.kanade.tachiyomi.ui.manga.MangaViewModel
+import eu.kanade.tachiyomi.ui.manga.ResumeAnchor
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.roundedfilled.PlayArrow
@@ -275,6 +279,16 @@ private fun MangaScreenSmallImpl(
             third = state.isAnySelected,
         )
     }
+
+    // Resume anchor: info box, action row, description and chapter header
+    // precede the chapter items, plus the broken-downloads notice when shown.
+    ResumeAnchorEffect(
+        listState = chapterListState,
+        chapterItems = listItem,
+        lastReadChapterId = state.lastReadChapter?.id,
+        leadingItemCount = 4 +
+            if (state.brokenDownloadedChapters.isNotEmpty() && onRedownloadBrokenClicked != null) 1 else 0,
+    )
 
     BackHandler(enabled = isAnySelected) {
         onAllChapterSelected(false)
@@ -526,6 +540,16 @@ fun MangaScreenLargeImpl(
 
     val chapterListState = rememberLazyListState()
 
+    // Resume anchor: only the chapter header precedes the chapter items in
+    // this layout, plus the broken-downloads notice when shown.
+    ResumeAnchorEffect(
+        listState = chapterListState,
+        chapterItems = listItem,
+        lastReadChapterId = state.lastReadChapter?.id,
+        leadingItemCount = 1 +
+            if (state.brokenDownloadedChapters.isNotEmpty() && onRedownloadBrokenClicked != null) 1 else 0,
+    )
+
     BackHandler(enabled = isAnySelected) {
         onAllChapterSelected(false)
     }
@@ -697,6 +721,29 @@ fun MangaScreenLargeImpl(
                 },
             )
         }
+    }
+}
+
+/**
+ * Resume anchor (QoL B): the first time the last-read chapter is known and
+ * present in the displayed list, position the list on it. Runs once per
+ * screen visit — later state updates (progress, downloads, returning from
+ * the reader) never yank the list away from where the user is browsing.
+ */
+@Composable
+private fun ResumeAnchorEffect(
+    listState: LazyListState,
+    chapterItems: List<ChapterList>,
+    lastReadChapterId: Long?,
+    leadingItemCount: Int,
+) {
+    var anchored by remember { mutableStateOf(false) }
+    LaunchedEffect(chapterItems, lastReadChapterId, leadingItemCount) {
+        if (anchored) return@LaunchedEffect
+        val index = ResumeAnchor.listIndex(chapterItems, lastReadChapterId, leadingItemCount)
+            ?: return@LaunchedEffect
+        anchored = true
+        listState.scrollToItem(index)
     }
 }
 
