@@ -424,16 +424,31 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
 
     if (resolved != ReadingMode.WEBTOON && resolved != ReadingMode.CONTINUOUS_VERTICAL) {
         val imageScaleType by viewModel.preferences.imageScaleType.collectAsState()
+        val selectedScaleType = ReaderPreferences.ImageScaleType.getOrNull(imageScaleType - 1)
         SettingsChipRow(MR.strings.pref_image_scale_type) {
             ReaderPreferences.ImageScaleTypeWebGpuViewer.forEach {
                 FilterChip(
-                    selected = ReaderPreferences.ImageScaleType[imageScaleType - 1] == it,
+                    selected = selectedScaleType == it,
                     onClick = {
                         viewModel.preferences.imageScaleType.set(ReaderPreferences.ImageScaleType.indexOf(it) + 1)
                     },
                     label = { Text(stringResource(it)) },
                 )
             }
+        }
+
+        if (selectedScaleType == MR.strings.scale_type_smart_fit) {
+            val fillPreference = viewModel.preferences.smartFitFillPercent
+            val fill by fillPreference.collectAsState()
+            val percentFormat = remember { NumberFormat.getPercentInstance() }
+            SliderItem(
+                value = fill,
+                valueRange = 50..100,
+                label = stringResource(MR.strings.pref_smart_fit_fill),
+                valueString = percentFormat.format(fill / 100f),
+                onChange = fillPreference::set,
+                pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
         }
 
         val zoomStart by viewModel.preferences.zoomStart.collectAsState()
