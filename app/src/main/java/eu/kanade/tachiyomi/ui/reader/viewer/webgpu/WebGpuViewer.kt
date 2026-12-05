@@ -65,6 +65,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation.NavigationRegion
 import eu.kanade.tachiyomi.util.system.createReaderThemeContext
 import eu.kanade.tachiyomi.util.system.readerBackgroundColor
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -162,6 +163,9 @@ open class WebGpuViewer(
 
     /** Loaded only while the setting is on - see [PageTurnSound]. */
     private var pageTurnSound: PageTurnSound? = null
+
+    /** The once-per-session gate for the stretched-page bubble-zoom notice - see [notifyBubbleZoomDeclined]. */
+    private val bubbleZoomDeclineNotice = BubbleZoomDeclineNotice()
 
     @Volatile
     private var cachedOnBackgroundColor: Int? = null
@@ -1688,7 +1692,10 @@ open class WebGpuViewer(
                     // A bubble under the finger opens, a panel frames; anything else is the
                     // menu as before.
                     this@WebGpuViewer.scope.launch {
-                        if (!pager.state.showBubble(offset) && !pager.state.zoomToPanel(offset)) pageMenu()
+                        if (!pager.state.showBubble(offset) && !pager.state.zoomToPanel(offset)) {
+                            notifyBubbleZoomDeclined()
+                            pageMenu()
+                        }
                     }
                 } else {
                     pageMenu()
@@ -1809,6 +1816,20 @@ open class WebGpuViewer(
             val showOnStart = config.navigationOverlayOnStart || config.forceNavigationOverlay
             activity.binding.navigationOverlay.setNavigation(config.navigator, showOnStart)
         }
+    }
+
+    /**
+     * A long press that Bubble Zoom declined on a Smart-fit-stretched page
+     * ([ImagePage.ImageSingle.homeStretchY] past 1) used to be silent: it fell through
+     * to the page menu, which does nothing while the menu is hidden and the long-tap
+     * menu is off, so the reader got no sign anything was even attempted. Say why, once
+     * per viewer session - a reader who keeps long-pressing isn't told on every press.
+     * Declines on unstretched pages keep the old silent fall-through.
+     */
+    private fun notifyBubbleZoomDeclined() {
+        val page = pager.state.getPage(0) as? ImagePage.ImageSingle ?: return
+        if (!bubbleZoomDeclineNotice.claim(stretched = page.homeStretchY > 1f)) return
+        activity.toast(MR.strings.bubble_zoom_unavailable_on_stretched_page)
     }
 
     override fun destroy() {
