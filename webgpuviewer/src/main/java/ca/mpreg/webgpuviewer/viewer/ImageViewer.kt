@@ -119,13 +119,24 @@ fun ImageViewer(
                         event.changes.fastForEach { it.consume() }
                         event.changes.firstOrNull { it.id == firstDown.id }?.let { last = it.position }
                     } while (event.changes.any { it.pressed })
-                    // A swipe down steps to the next bubble - reading runs down the page - and
-                    // up to the previous; a tap closes it or opens the one tapped - see
-                    // ImageViewerState.
+                    // Directional swipes move between bubbles - see BubbleNavigation: a
+                    // horizontal swipe steps along the reading direction, a vertical swipe
+                    // drops a line (down to the next line, up to the previous); a tap closes
+                    // it or opens the one tapped - see ImageViewerState.
                     val dx = last.x - firstDown.position.x
                     val dy = last.y - firstDown.position.y
                     if (abs(dy) > 3 * touchSlop && abs(dy) > abs(dx)) {
-                        scope.launch { state.stepBubble(if (dy > 0f) 1 else -1) }
+                        scope.launch {
+                            state.swipeBubble(
+                                if (dy > 0f) BubbleNavigation.Swipe.DOWN else BubbleNavigation.Swipe.UP
+                            )
+                        }
+                    } else if (abs(dx) > 3 * touchSlop && abs(dx) > abs(dy)) {
+                        scope.launch {
+                            state.swipeBubble(
+                                if (dx > 0f) BubbleNavigation.Swipe.RIGHT else BubbleNavigation.Swipe.LEFT
+                            )
+                        }
                     } else if (abs(dx) <= touchSlop && abs(dy) <= touchSlop) {
                         val tap = Offset(firstDown.position.x / state.width, firstDown.position.y / state.height)
                         scope.launch { state.tapOnBubble(tap) }

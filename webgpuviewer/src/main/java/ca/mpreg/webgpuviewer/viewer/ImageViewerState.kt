@@ -407,6 +407,38 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
         switchBubble(current, all[target].fresh())
     }
 
+    /**
+     * Opens the bubble a directional [swipe] picks from the open one - see
+     * [BubbleNavigation]: horizontal swipes step along the reading direction (reversed in a
+     * right-to-left book, as [sequenceFor]'s order already is), vertical swipes drop a line.
+     * Edges clamp: a swipe past either end, or past the first or last line, leaves the open
+     * bubble where it is rather than closing it, as the linear [stepBubble] does.
+     */
+    suspend fun swipeBubble(swipe: BubbleNavigation.Swipe) {
+        val current = bubble ?: return
+        if (current.progress < 1f) return
+        val page = current.page
+        val all = sequenceFor(page, current)
+        if (bubble !== current) return
+        if (all.isEmpty() || getPage(0) !== page || pageOffset != 0f) {
+            dismissBubble()
+            return
+        }
+        // The open bubble is in the order, itself or as the sequence's own find of it.
+        val at = all.indexOfFirst { it === current || it.rect.contentEquals(current.rect) }
+            .takeIf { it >= 0 } ?: all.indices.minByOrNull {
+            abs(all[it].centerX - current.centerX) + abs(all[it].centerY - current.centerY)
+        } ?: 0
+        val target = BubbleNavigation.navigate(
+            all.map { BubbleNavigation.BubbleBounds(it.rect[0], it.rect[1], it.rect[2], it.rect[3]) },
+            at,
+            isReversed,
+            swipe,
+        )
+        if (target !in all.indices || target == at) return
+        switchBubble(current, all[target].fresh())
+    }
+
     /** Closes [current] quickly and opens [next] in its place - the next in reading order, or a tapped one. */
     private suspend fun switchBubble(current: BubbleOverlay, next: BubbleOverlay) {
         val w = width
