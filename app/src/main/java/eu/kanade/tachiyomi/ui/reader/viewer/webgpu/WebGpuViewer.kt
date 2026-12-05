@@ -5,6 +5,7 @@ import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import android.view.Choreographer
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -2247,7 +2248,12 @@ open class WebGpuViewer(
         // Nothing to preview: the whole-file decode after the download does as well,
         // without holding the one streaming thread through it.
         if (streaming && !previewing) return
+        // Brief F Slice 1 (log-only, tag BriefFDiag): codec decode span for the first
+        // whole frame. For a streaming decode this also covers the preview uploads
+        // showPartial performs on partial frames.
+        val briefFDecodeStartMs = SystemClock.uptimeMillis()
         val firstFrame = nextWhole(onPartial = { showPartial(it) }) ?: return
+        val briefFDecodeMs = SystemClock.uptimeMillis() - briefFDecodeStartMs
         var secondFrame: ImageDecoder.Frame? = null
         // Whole frames hold native pixels until closed, on every exit.
         try {
@@ -2307,6 +2313,9 @@ open class WebGpuViewer(
             val (cappedFrameWidth, cappedFrameHeight) =
                 Image.cappedSize(firstFrame.width, firstFrame.height, capWidth, capHeight)
             val shownImage = shown?.image
+            // Brief F Slice 1 (log-only): start of the Image construction span below
+            // (CPU preparation + texture upload; Image logs that split under this tag).
+            val briefFImageStartMs = SystemClock.uptimeMillis()
             val firstImage = when {
                 // No preview to reuse: a fresh image, capped at construction.
                 shownImage == null -> Image(
@@ -2349,6 +2358,16 @@ open class WebGpuViewer(
                     )
                 }
             }
+            // Brief F Slice 1 (log-only): per page, codec decode vs Image construction,
+            // and the level-0 size stored vs the decoded source size.
+            Log.d(
+                "BriefFDiag",
+                "page decodeMs=$briefFDecodeMs " +
+                    "imageMs=${SystemClock.uptimeMillis() - briefFImageStartMs} " +
+                    "src=${firstFrame.width}x${firstFrame.height} " +
+                    "level0=${firstImage.width}x${firstImage.height} " +
+                    "streaming=$streaming animated=$animated",
+            )
             firstFrame.close()
 
             // The breathing guard: what this page measured is cached as measured, but

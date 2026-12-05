@@ -276,6 +276,11 @@ class Image private constructor(
             val tileFormat =
                 if (keepHdr) TextureFormat.RGBA16Float else TextureFormat.RGBA8Unorm
 
+            // Brief F Slice 1 (log-only, tag BriefFDiag): start of the CPU-side
+            // preparation span - everything in finishImage before the texture upload
+            // below. Strippable with the rest of the tag's call sites.
+            val briefFPrepStartNs = System.nanoTime()
+
             // Runs on a background dispatcher rather than as compute shaders - the GPU versions
             // would park on a buffer readback while holding the render thread, stalling every
             // queued frame (a stutter each time a page decodes).
@@ -323,6 +328,10 @@ class Image private constructor(
                         keepHdr
                     ) else emptyList()
 
+            // Brief F Slice 1 (log-only): preparation ends, texture upload begins.
+            val briefFPrepMs = (System.nanoTime() - briefFPrepStartNs) / 1_000_000.0
+            val briefFUploadStartNs = System.nanoTime()
+
             // No render mutex: Mipmap.create yields between upload chunks so queued frames get
             // the thread back. Safe since the image isn't reachable from any page yet.
             WebGpuRenderer.onDispatcher { _ ->
@@ -335,6 +344,18 @@ class Image private constructor(
                     throw e
                 }
             }
+
+            // Brief F Slice 1 (log-only): per page, the CPU preparation vs texture-upload
+            // split, and the level-0 size actually stored vs the source size - the
+            // decode-cap data. The codec decode itself happens before the pixels reach
+            // here and is timed by the caller under the same tag.
+            Log.d(
+                "BriefFDiag",
+                "image src=${width}x$height level0=${levelWidth}x$levelHeight " +
+                    "levels=${levels.size} prepMs=${(briefFPrepMs * 10).roundToInt() / 10.0} " +
+                    "uploadMs=${((System.nanoTime() - briefFUploadStartNs) / 100_000) / 10.0} " +
+                    "hdr=$keepHdr"
+            )
 
             if (keepHdr) Hdr.retainHdrImage(image, headroom)
 

@@ -90,6 +90,7 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -647,7 +648,15 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
         atlasBudgetTiles = budget
         val perSlab = (SLAB_SIZE / TILE_SIZE) * (SLAB_SIZE / TILE_SIZE)
         val slabs = (budget + perSlab - 1) / perSlab
-        return ceil(sqrt(slabs.toFloat())).toInt().coerceAtLeast(1) * SLAB_SIZE
+        val side = ceil(sqrt(slabs.toFloat())).toInt().coerceAtLeast(1) * SLAB_SIZE
+        // Brief F Slice 1 (log-only, tag BriefFDiag): the atlas budget this device and
+        // viewport actually got, recorded when the one fixed allocation is made.
+        Log.d(
+            "BriefFDiag",
+            "atlas viewport=${viewportWidth}x$viewportHeight cacheScreens=$cacheScreens " +
+                "budgetTiles=$budget side=$side"
+        )
+        return side
     }
 
     private fun newGrid(page: ImagePage.ImageSingle, pageScale: Float, pageScaleY: Float = pageScale) =
@@ -1484,7 +1493,15 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
             }
         }
 
-        if (st.pending.isNotEmpty()) schedule()
+        if (st.pending.isNotEmpty()) {
+            // Brief F Slice 1 (log-only, tag BriefFDiag): pending-queue depth at draw.
+            Log.d(
+                "BriefFDiag",
+                "draw page=${pageId(page)} pending=${st.pending.size} " +
+                    "cached=${st.tiles.size} tileSize=${st.tileSize}"
+            )
+            schedule()
+        }
         return covered
     }
 
@@ -1676,6 +1693,10 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
                     var generated = 0
                     var visible = false
                     val measurements = ArrayList<Job>(batchSize)
+                    // Brief F Slice 1 (log-only, tag BriefFDiag): per-page tile counts
+                    // for this batch, timed below once the batch's generation is done.
+                    val briefFBatchStartNs = System.nanoTime()
+                    val briefFBatchPages = HashMap<PageTiles, Int>()
                     while (generated < batchSize) {
                         val req = nextRequest() ?: break
                         try {
@@ -1687,6 +1708,8 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
                                 recordTileOverhead((System.nanoTime() - started).toDouble())
                             }
                             generated++
+                            briefFBatchPages[req.state] =
+                                (briefFBatchPages[req.state] ?: 0) + 1
                             // A turn blits prewarmed tiles, so its pages count. Only if it landed:
                             // a full atlas drops it, and a frame would requeue it.
                             if ((req.onScreen || req.state.page.isOnScreen) &&
@@ -1696,6 +1719,22 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
                             throw e
                         } catch (e: Exception) {
                             Log.e(TAG, "Tile render failed", e)
+                        }
+                    }
+                    // Brief F Slice 1 (log-only): per-page tile-generation time for the
+                    // batch - the worker's encode/submit span, before the pacing join or
+                    // delay below. The GPU pass time itself is already in tileCostNs.
+                    if (briefFBatchPages.isNotEmpty()) {
+                        val batchMs =
+                            (System.nanoTime() - briefFBatchStartNs) / 1_000_000.0
+                        for ((st, count) in briefFBatchPages) {
+                            Log.d(
+                                "BriefFDiag",
+                                "tilegen page=${pageId(st.page)} tiles=$count " +
+                                    "batchMs=${(batchMs * 10).roundToInt() / 10.0} " +
+                                    "pending=${st.pending.size} cached=${st.tiles.size} " +
+                                    "tileSize=${st.tileSize}"
+                            )
                         }
                     }
                     if (generated == 0) {
@@ -2228,6 +2267,13 @@ internal class TileRenderer(private val invalidate: () -> Unit) {
             atlasOrNull?.release(st.tileSize, t.atlasOrigin)
             total -= tileBytes(st)
             i++
+        }
+        // Brief F Slice 1 (log-only, tag BriefFDiag): tiles evicted by this call.
+        if (i > 0) {
+            Log.d(
+                "BriefFDiag",
+                "evict count=$i bytesAfter=$total budgetBytes=$maxTileBytes frame=$frame"
+            )
         }
     }
 
