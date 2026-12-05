@@ -51,7 +51,9 @@ import eu.kanade.presentation.reader.offersDownloadAction
 import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.ui.reader.loader.CachedPageMissingException
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
+import eu.kanade.tachiyomi.ui.reader.loader.userFacingPageError
 import eu.kanade.tachiyomi.ui.reader.model.DownloadStream
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -408,7 +410,8 @@ open class WebGpuViewer(
                         synchronized(lock) {
                             if (pageInCache(page) && !page.isDecoded && !page.imagePage.destroyed) {
                                 val oldImagePage = page.imagePage
-                                val errorMessage = e.message ?: "Failed to decode image"
+                                // Never the raw message: an IOException's text carries a cache path and errno.
+                                val errorMessage = userFacingPageError(e)
                                 page.imagePage = ErrorPage(errorMessage, page.spreadPosition)
                                 page.preview = null
                                 page.state = PageState.IDLE
@@ -2015,7 +2018,16 @@ open class WebGpuViewer(
             return
         }
 
-        val stream = page.page.stream?.invoke() ?: run {
+        val stream = try {
+            page.page.stream?.invoke()
+        } catch (e: CachedPageMissingException) {
+            // The cached file vanished after the page was marked Ready. The loader has dropped the stale entry and
+            // put the page back in Queue, so this takes the same path as any page that isn't Ready yet: download
+            // again, then decode. No error page, no user action.
+            logcat(LogPriority.WARN) { "Cached file for ${pageName(page)} was missing; reloading" }
+            startPageLoad(page)
+            return
+        } ?: run {
             synchronized(lock) { if (pageInCache(page)) page.state = PageState.IDLE }
             return
         }

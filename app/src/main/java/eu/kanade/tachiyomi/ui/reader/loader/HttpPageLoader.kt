@@ -34,6 +34,15 @@ internal class HttpPageLoader(
     private var chunkProcessJob: Job? = null
     private val downloadJobs = ConcurrentHashMap<Int, Job>()
 
+    /**
+     * Opens a page's cached file at read time. The file can vanish after the page was marked Ready (the cache's own
+     * trim, or the system purging cacheDir), so this is where that is caught and recovered from.
+     */
+    private val cachedImages = CachedImageOpener(
+        invalidate = { imageUrl -> chapterCache.invalidateImage(imageUrl) },
+        openFile = { imageUrl -> chapterCache.getImageFile(imageUrl).inputStream() },
+    )
+
     override var isLocal: Boolean = false
 
     /**
@@ -99,6 +108,8 @@ internal class HttpPageLoader(
         }
 
         val pageIndex = page.index
+        // A user retry starts the page's cache-miss allowance over.
+        cachedImages.reset(pageIndex)
         downloadJobs.remove(pageIndex)?.cancel()
         scope.launch { internalLoadPage(page, force = true) }.trackAsDownloadJob(pageIndex)
     }
@@ -244,7 +255,11 @@ internal class HttpPageLoader(
             }
 
             page.downloadStream = null
-            page.stream = { chapterCache.getImageFile(imageUrl).inputStream() }
+            page.stream = {
+                // A cached file that is gone by now goes back through Queue, which re-enters this method and
+                // downloads it again (see loadPage, which does the same when it finds a Ready page missing).
+                cachedImages.open(page.index, imageUrl) { page.status = Page.State.Queue }
+            }
             page.status = Page.State.Ready
         } catch (e: Throwable) {
             page.downloadStream = null

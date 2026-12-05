@@ -135,6 +135,22 @@ class ChapterCache(
     }
 
     /**
+     * Drops the cache entry for [imageUrl]: its journal record and its file.
+     *
+     * For an entry whose file went missing behind the cache's back (the cache
+     * trimming itself while later pages download, or the system purging
+     * cacheDir): the journal still lists it, so without this the stale record
+     * outlives the file and every reader of it fails the same way. Same
+     * removal as [clear], one entry at a time.
+     *
+     * @param imageUrl url of image.
+     * @return true if an entry was removed.
+     */
+    fun invalidateImage(imageUrl: String): Boolean {
+        return removeFileFromCache(getImageFile(imageUrl).name)
+    }
+
+    /**
      * Get image file from url.
      *
      * @param imageUrl url of image.
