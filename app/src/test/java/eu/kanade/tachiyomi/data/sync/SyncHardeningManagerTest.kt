@@ -404,6 +404,47 @@ class SyncHardeningManagerTest {
         final.manga.none { it.url == "x" } shouldBe true
     }
 
+    @Test
+    fun `H3 control - one transient conflict is absorbed by a re-read and the pass succeeds`() = runTest {
+        val store = FolderAwareFileStore()
+        val device = HardeningDevice(
+            store = store,
+            books = listOf(book(id = 1, url = "x", favoriteAt = FAV)),
+            appScope = backgroundScope,
+        )
+        device.manager.nowMillis = { NOW_MS }
+        store.forcedConflicts = 1
+
+        device.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+
+        // Read, conflicting write, read again, landing write.
+        store.ledger.map { it.second } shouldBe listOf("read", "conflict", "read", "write")
+        store.decoded("A").manga.map { it.url } shouldBe listOf("x")
+    }
+
+    @Test
+    fun `H3 - a file that keeps changing stops after the bounded retries and leaves the published record alone`() =
+        runTest {
+            val store = FolderAwareFileStore()
+            val published = GatedPublishedStore(SyncPublishedState())
+            val device = HardeningDevice(
+                store = store,
+                books = listOf(book(id = 1, url = "x", favoriteAt = FAV)),
+                publishedStore = published,
+                appScope = backgroundScope,
+            )
+            device.manager.nowMillis = { NOW_MS }
+            store.forcedConflicts = Int.MAX_VALUE
+
+            device.manager.syncNow() shouldBe SyncManager.Outcome.FAILED
+
+            // Three attempts, each a read and a refused write; nothing landed.
+            store.ledger.map { it.second } shouldBe
+                listOf("read", "conflict", "read", "conflict", "read", "conflict")
+            store.contents["A"] shouldBe null
+            published.state shouldBe SyncPublishedState()
+        }
+
     // endregion
 
     // region H5 — per-book category removal
@@ -561,6 +602,9 @@ class SyncHardeningManagerTest {
         var nextWriteGate: CompletableDeferred<Unit>? = null
         var nextWriteEntered: CompletableDeferred<Unit>? = null
 
+        /** Forces this many conditional writes to report a conflict, whatever the file holds. */
+        var forcedConflicts = 0
+
         fun seed(folder: String, data: SyncFileData) {
             contents[folder] = SyncFileCodec.encode(data)
         }
@@ -583,17 +627,49 @@ class SyncHardeningManagerTest {
         }
 
         override suspend fun write(text: String): Boolean {
+            awaitGate()
+            val folder = currentFolder
+            ledger += folder to "write"
+            if (folder in failWritesFor) return false
+            contents[folder] = text
+            return true
+        }
+
+        /**
+         * The precondition is checked when the write LANDS — after the gate,
+         * against the folder resolved then — mirroring [SafSyncFileStore],
+         * which re-reads the file right before it writes.
+         */
+        override suspend fun writeIfUnchanged(
+            text: String,
+            expected: SyncFileStore.ReadResult,
+        ): SyncFileStore.WriteResult {
+            awaitGate()
+            val folder = currentFolder
+            val current = contents[folder]?.let { SyncFileStore.ReadResult.Content(it) }
+                ?: SyncFileStore.ReadResult.NotFound
+            if (forcedConflicts > 0) {
+                forcedConflicts--
+                ledger += folder to "conflict"
+                return SyncFileStore.WriteResult.Conflict
+            }
+            if (current != expected) {
+                ledger += folder to "conflict"
+                return SyncFileStore.WriteResult.Conflict
+            }
+            ledger += folder to "write"
+            if (folder in failWritesFor) return SyncFileStore.WriteResult.Failed
+            contents[folder] = text
+            return SyncFileStore.WriteResult.Written
+        }
+
+        private suspend fun awaitGate() {
             val gate = nextWriteGate
             if (gate != null) {
                 nextWriteGate = null
                 nextWriteEntered?.complete(Unit)
                 gate.await()
             }
-            val folder = currentFolder
-            ledger += folder to "write"
-            if (folder in failWritesFor) return false
-            contents[folder] = text
-            return true
         }
     }
 
