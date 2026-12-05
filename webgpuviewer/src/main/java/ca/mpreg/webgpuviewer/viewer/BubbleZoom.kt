@@ -1345,6 +1345,8 @@ internal object BubbleZoom {
             )
         )
         device.queue.writeBuffer(uniforms, 0, byteBuffer)
+        ca.mpreg.webgpuviewer.diagnostics.WebGpuDiagnosticRingBuffer.shared
+            .recordWriteBufferLabel("bubble-tile-uniform")
 
         val dstView = dst.createView()
         val pass = encoder.beginRenderPass(

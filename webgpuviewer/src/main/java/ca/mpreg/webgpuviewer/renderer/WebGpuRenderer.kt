@@ -24,6 +24,7 @@ import androidx.webgpu.TextureUsage
 import androidx.webgpu.UncapturedErrorCallback
 import androidx.webgpu.helper.Util.windowFromSurface
 import androidx.webgpu.helper.initLibrary
+import ca.mpreg.webgpuviewer.diagnostics.WebGpuDiagnosticRingBuffer
 import ca.mpreg.webgpuviewer.filter.FilterChain
 import ca.mpreg.webgpuviewer.renderer.WebGpuRenderer.Companion.mutex
 import ca.mpreg.webgpuviewer.renderer.WebGpuRenderer.Companion.withContext
@@ -186,6 +187,11 @@ class WebGpuRenderer {
                                     "WebGpuRenderer",
                                     "WebGPU device lost reason=$reason: $message device=$lost"
                                 )
+                                WebGpuDiagnosticRingBuffer.shared.record(
+                                    WebGpuDiagnosticRingBuffer.Category.DEVICE_LOST,
+                                    "device-lost",
+                                    "reason=$reason: $message",
+                                )
                                 if (first) onDeviceLost?.invoke()
                             },
                             deviceLostCallbackExecutor = Executor(Runnable::run),
@@ -194,14 +200,37 @@ class WebGpuRenderer {
                                     "WebGpuRenderer",
                                     "Uncaptured WebGPU error type=$type: $message"
                                 )
+                                // Dawn reports shader compilation failures through this
+                                // callback too; classify them so the crash document can
+                                // tell a bad shader apart from a validation error.
+                                val category = if (message?.contains("shader", ignoreCase = true) == true) {
+                                    WebGpuDiagnosticRingBuffer.Category.SHADER_COMPILATION
+                                } else {
+                                    WebGpuDiagnosticRingBuffer.Category.UNC_CAPTURED_ERROR
+                                }
+                                WebGpuDiagnosticRingBuffer.shared.record(
+                                    category,
+                                    "uncaptured-error",
+                                    "type=$type: $message",
+                                )
                             },
                             uncapturedErrorCallbackExecutor = Executor(Runnable::run),
                             requiredFeatures = @SuppressLint("WrongConstant") requiredFeatures,
                         )
                     )
+                    WebGpuDiagnosticRingBuffer.shared.record(
+                        WebGpuDiagnosticRingBuffer.Category.INIT,
+                        "init",
+                        "WebGPU instance/adapter/device created",
+                    )
                 } catch (e: Throwable) {
                     // Fails soft via initError - a driver init failure shouldn't poison the whole class.
                     Log.e("WebGpuRenderer", "Failed to initialize WebGPU", e)
+                    WebGpuDiagnosticRingBuffer.shared.record(
+                        WebGpuDiagnosticRingBuffer.Category.INIT,
+                        "init",
+                        "Failed to initialize WebGPU: ${e.message}",
+                    )
                     initError = e
                 }
             }

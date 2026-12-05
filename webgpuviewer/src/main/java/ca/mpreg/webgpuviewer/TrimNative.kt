@@ -24,6 +24,11 @@ object TrimNative {
             android.util.Log.e("TrimNative", "Failed to load native resize library", e)
             false
         }
+        ca.mpreg.webgpuviewer.diagnostics.WebGpuDiagnosticRingBuffer.shared.record(
+            ca.mpreg.webgpuviewer.diagnostics.WebGpuDiagnosticRingBuffer.Category.NATIVE_LIB,
+            "libresize.so",
+            "TrimNative loadLibrary(resize) available=$isAvailable",
+        )
     }
 
     /**

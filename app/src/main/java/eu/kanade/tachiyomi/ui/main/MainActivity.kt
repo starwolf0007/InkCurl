@@ -75,7 +75,10 @@ import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.more.NewUpdateScreen
 import eu.kanade.tachiyomi.ui.more.OnboardingScreen
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
+import eu.kanade.tachiyomi.util.storage.getUriCompat
+import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import eu.kanade.tachiyomi.util.system.dpToPx
+import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.isBenchmarkBuildType
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.system.isNavigationBarNeedsScrim
@@ -250,6 +253,8 @@ class MainActivity : BaseActivity() {
                     if (isLaunch) CheckForUpdates()
                     ShowOnboarding()
                 }
+
+                if (isLaunch) CrashRecoveryGate()
             }
         }
 
@@ -358,6 +363,108 @@ class MainActivity : BaseActivity() {
                 logcat(LogPriority.ERROR, e)
             }
         }
+    }
+
+    /**
+     * Crash recovery (Anchor 1): on a cold start, if the previous reader
+     * session ended uncleanly within the last 10 minutes, offer the
+     * non-blocking recovery sheet. The offer is consumed (snapshot marked
+     * clean) on resume or dismiss so it never nags twice.
+     */
+    @Composable
+    private fun CrashRecoveryGate() {
+        val context = LocalContext.current
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        var snapshot by remember {
+            mutableStateOf<eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshot?>(null)
+        }
+
+        LaunchedEffect(Unit) {
+            val loaded = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore
+                    .fromContext(context).load()
+            }
+            if (eu.kanade.tachiyomi.crash.recovery.CrashRecoveryPolicy
+                    .shouldOfferRecovery(loaded, System.currentTimeMillis())
+            ) {
+                snapshot = loaded
+            }
+        }
+
+        val current = snapshot ?: return
+
+        fun consume() {
+            snapshot = null
+            scope.launch(Dispatchers.IO) {
+                eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore
+                    .fromContext(context)
+                    .update { it.copy(cleanExit = true) }
+            }
+        }
+
+        eu.kanade.presentation.crash.CrashRecoverySheet(
+            snapshot = current,
+            onResume = {
+                consume()
+                startActivity(
+                    eu.kanade.tachiyomi.ui.reader.ReaderActivity
+                        .newIntent(context, current.mangaId, current.chapterId),
+                )
+            },
+            onResumeSafeMode = {
+                eu.kanade.tachiyomi.crash.recovery.CrashRecoverySession.safeModeActive = true
+                consume()
+                startActivity(
+                    eu.kanade.tachiyomi.ui.reader.ReaderActivity
+                        .newIntent(context, current.mangaId, current.chapterId, safeMode = true),
+                )
+            },
+            onExport = {
+                scope.launch { exportCrashDocument(context, current) }
+            },
+            onDismiss = { consume() },
+        )
+    }
+
+    /** Builds the .md crash document, saves a copy under crash_reports/, and shares it. */
+    private suspend fun exportCrashDocument(
+        context: Context,
+        snapshot: eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshot,
+    ) {
+        val markdown = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val writer = eu.kanade.tachiyomi.crash.recovery.CrashReportWriter.fromContext(context)
+            val reportJson = writer.latestReport()?.readText()
+                ?: kotlinx.serialization.json.Json.encodeToString(
+                    kotlinx.serialization.json.JsonElement.serializer(),
+                    writer.buildReport(
+                        epochMs = snapshot.timestampUtc,
+                        threadName = "export",
+                        throwable = null,
+                        snapshot = snapshot,
+                        ringEntries = ca.mpreg.webgpuviewer.diagnostics.WebGpuDiagnosticRingBuffer.shared.snapshot(),
+                    ),
+                )
+            val rendered = eu.kanade.tachiyomi.crash.recovery.CrashReportWriter.renderMarkdown(
+                reportJson,
+                eu.kanade.tachiyomi.BuildConfig.VERSION_NAME,
+            )
+            // Save-to-documents copy kept with the crash reports.
+            try {
+                java.io.File(
+                    eu.kanade.tachiyomi.crash.recovery.CrashReportWriter.reportsDir(context),
+                    "crash_report_${snapshot.timestampUtc}.md",
+                ).apply {
+                    parentFile?.mkdirs()
+                    writeText(rendered)
+                }
+            } catch (_: Exception) {
+            }
+            rendered
+        }
+        val shareFile = context.createFileInCacheDir("inkcurl_crash_report.md")
+        shareFile.writeText(markdown)
+        val uri = shareFile.getUriCompat(context)
+        context.startActivity(uri.toShareIntent(context, "text/markdown"))
     }
 
     @Composable

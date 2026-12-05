@@ -24,6 +24,7 @@ import androidx.webgpu.GPUVertexState
 import androidx.webgpu.OptionalBool
 import androidx.webgpu.PrimitiveTopology.Companion.TriangleList
 import androidx.webgpu.TextureFormat
+import ca.mpreg.webgpuviewer.diagnostics.WebGpuDiagnosticRingBuffer
 import ca.mpreg.webgpuviewer.renderer.RenderPage.MAGNIFY_MAIN
 import ca.mpreg.webgpuviewer.renderer.RenderPage.TILE_SAMPLER_FS
 import ca.mpreg.webgpuviewer.renderer.RenderPage.draw
@@ -697,6 +698,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         byteBuffer.flip()
 
         device.queue.writeBuffer(tile.uniform, 0, byteBuffer)
+        WebGpuDiagnosticRingBuffer.shared.recordWriteBufferLabel("tile-uniform")
 
         val pipeline = variant.pipeline(dst.format)
         pass.setPipeline(pipeline)

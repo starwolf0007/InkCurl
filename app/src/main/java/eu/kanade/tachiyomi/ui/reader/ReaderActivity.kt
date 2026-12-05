@@ -85,6 +85,7 @@ import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -109,12 +110,66 @@ class ReaderActivity : BaseActivity() {
     private val graph: AppGraph by lazy { metroGraph() }
 
     companion object {
-        fun newIntent(context: Context, mangaId: Long?, chapterId: Long?): Intent {
+        const val EXTRA_SAFE_MODE = "crash_recovery_safe_mode"
+
+        fun newIntent(context: Context, mangaId: Long?, chapterId: Long?, safeMode: Boolean = false): Intent {
             return Intent(context, ReaderActivity::class.java).apply {
                 putExtra("manga", mangaId)
                 putExtra("chapter", chapterId)
+                if (safeMode) putExtra(EXTRA_SAFE_MODE, true)
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
+        }
+    }
+
+    // Crash recovery (Anchor 1): the session snapshot store, written on page
+    // turn / chapter switch / posture switch / onPause. Writes run on a
+    // single-threaded dispatcher so page-turn writes cannot overtake each other.
+    private val sessionSnapshotStore by lazy {
+        eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore.fromContext(applicationContext)
+    }
+    private val snapshotWriteScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO.limitedParallelism(1),
+    )
+
+    private fun persistReaderSnapshot(cleanExit: Boolean) {
+        val state = viewModel.state.value
+        val mangaId = viewModel.mangaId
+        val chapterId = state.currentChapter?.chapter?.id ?: -1L
+        if (mangaId <= 0L) return
+        val posture = eu.kanade.tachiyomi.crash.recovery.ReaderPostureBucket.fromWindowSize(
+            resources.configuration.screenWidthDp,
+            resources.configuration.screenHeightDp,
+        )
+        val viewerMode = ReadingMode.fromPreference(viewModel.getMangaReadingMode()).name +
+            if (state.viewer is WebGpuViewer ||
+                state.viewer is eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewerContinuous
+            ) {
+                "/WEBGPU"
+            } else {
+                "/CLASSIC"
+            }
+        val pageIndex = (state.currentPage - 1).coerceAtLeast(0)
+        snapshotWriteScope.launch {
+            val previous = sessionSnapshotStore.load()
+            sessionSnapshotStore.save(
+                eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshot(
+                    mangaId = mangaId,
+                    chapterId = chapterId,
+                    pageIndex = pageIndex,
+                    viewerMode = viewerMode,
+                    postureBucket = posture,
+                    cleanExit = cleanExit,
+                    consecutiveWebGpuCrashes = if (cleanExit) {
+                        0
+                    } else {
+                        previous?.consecutiveWebGpuCrashes ?: 0
+                    },
+                    timestampUtc = System.currentTimeMillis(),
+                    lastCrashInWebGpu = if (cleanExit) false else previous?.lastCrashInWebGpu ?: false,
+                    unknownFields = previous?.unknownFields ?: emptyMap(),
+                ),
+            )
         }
     }
 
@@ -186,6 +241,10 @@ class ReaderActivity : BaseActivity() {
             Notifications.ID_NEW_CHAPTERS,
         )
 
+        if (intent.getBooleanExtra(EXTRA_SAFE_MODE, false)) {
+            eu.kanade.tachiyomi.crash.recovery.CrashRecoverySession.safeModeActive = true
+        }
+
         config = ReaderConfig()
         setMenuVisibility(viewModel.state.value.menuVisible)
         coverScreenCover = CoverScreenCover(this, readerPreferences)
@@ -221,6 +280,28 @@ class ReaderActivity : BaseActivity() {
             .distinctUntilChanged()
             .filterNotNull()
             .onEach(::setChapters)
+            .launchIn(lifecycleScope)
+
+        // Crash recovery (Anchor 1): snapshot on page turn and chapter switch.
+        // A page turn in the WebGPU viewer is also the clean-render signal
+        // that resets the crash-loop guard.
+        viewModel.state
+            .map { Triple(it.currentPage, it.currentChapter?.chapter?.id, it.viewer?.javaClass?.name) }
+            .distinctUntilChanged()
+            .onEach { (currentPage, _, _) ->
+                persistReaderSnapshot(cleanExit = false)
+                val viewer = viewModel.state.value.viewer
+                if (currentPage >= 1 &&
+                    (viewer is WebGpuViewer ||
+                        viewer is eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewerContinuous)
+                ) {
+                    snapshotWriteScope.launch {
+                        sessionSnapshotStore.update {
+                            it.copy(consecutiveWebGpuCrashes = 0, lastCrashInWebGpu = false)
+                        }
+                    }
+                }
+            }
             .launchIn(lifecycleScope)
 
         viewModel.eventFlow
@@ -352,6 +433,7 @@ class ReaderActivity : BaseActivity() {
      * Called when the activity is destroyed. Cleans up the viewer, configuration and any view.
      */
     override fun onDestroy() {
+        snapshotWriteScope.cancel()
         super.onDestroy()
         viewModel.state.value.viewer?.destroy()
         config = null
@@ -361,6 +443,8 @@ class ReaderActivity : BaseActivity() {
 
     override fun onPause() {
         viewModel.saveHistory()
+        // Crash recovery (Anchor 1): snapshot on onPause, session still live.
+        persistReaderSnapshot(cleanExit = false)
         super.onPause()
     }
 
@@ -380,6 +464,8 @@ class ReaderActivity : BaseActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         (viewModel.state.value.viewer as? WebGpuViewer)?.onConfigurationChanged()
+        // Crash recovery (Anchor 1): snapshot on posture switch.
+        persistReaderSnapshot(cleanExit = false)
     }
 
     /**
@@ -413,6 +499,8 @@ class ReaderActivity : BaseActivity() {
      * delegated to the presenter.
      */
     override fun finish() {
+        // Crash recovery (Anchor 1): leaving the reader deliberately is a clean exit.
+        persistReaderSnapshot(cleanExit = true)
         viewModel.onActivityFinish()
         super.finish()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -580,7 +668,26 @@ class ReaderActivity : BaseActivity() {
      */
     private fun updateViewer() {
         val prevViewer = viewModel.state.value.viewer
-        val newViewer = ReadingMode.toViewer(viewModel.getMangaReadingMode(), this)
+        val newViewer = ReadingMode.toViewer(
+            viewModel.getMangaReadingMode(),
+            this,
+            forceClassic = eu.kanade.tachiyomi.crash.recovery.CrashRecoverySession.safeModeActive,
+        )
+
+        // Crash recovery (Anchor 1): route Dawn device-lost into the crash
+        // handler's counter. (The clean-render counter reset lives in the
+        // page-turn snapshot flow: a page turn proves frames actually rendered,
+        // while mere viewer creation must not reset the guard — a viewer that
+        // crashes on its first frame would otherwise reset-then-increment
+        // forever and never trip Safe 2D Mode.)
+        if (newViewer is WebGpuViewer ||
+            newViewer is eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewerContinuous
+        ) {
+            ca.mpreg.webgpuviewer.renderer.WebGpuRenderer.onDeviceLost = {
+                eu.kanade.tachiyomi.crash.recovery.InkCurlCrashHandler
+                    .notifyWebGpuDeviceLost(applicationContext)
+            }
+        }
 
         if (window.sharedElementEnterTransition is MaterialContainerTransform) {
             // Wait until transition is complete to avoid crash on API 26
