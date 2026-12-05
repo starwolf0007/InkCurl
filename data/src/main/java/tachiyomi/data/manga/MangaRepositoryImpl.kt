@@ -7,6 +7,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.TimeZone
@@ -20,6 +21,7 @@ import tachiyomi.data.subscribeToList
 import tachiyomi.data.subscribeToOne
 import tachiyomi.data.subscribeToOneOrNull
 import tachiyomi.domain.library.model.LibraryManga
+import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaRemoteUpdate
 import tachiyomi.domain.manga.model.MangaUpdate
@@ -33,6 +35,7 @@ import kotlin.time.Clock
 @ContributesBinding(AppScope::class)
 class MangaRepositoryImpl(
     private val database: Database,
+    private val libraryPreferences: LibraryPreferences,
 ) : MangaRepository {
 
     override suspend fun getMangaById(id: Long): Manga {
@@ -191,6 +194,7 @@ class MangaRepositoryImpl(
     }
 
     override suspend fun insertNetworkManga(manga: List<Manga>): List<Manga> {
+        val defaultFlags = libraryPreferences.defaultChapterFlags()
         return database.transactionWithResult {
             manga.map {
                 database.mangaQueries.insertNetworkManga(
@@ -209,7 +213,7 @@ class MangaRepositoryImpl(
                     stateChapterFetchInterval = it.fetchInterval.toLong(),
                     stateInitialized = it.initialized,
                     userReaderFlags = it.viewerFlags,
-                    userChapterFlags = it.chapterFlags,
+                    userChapterFlags = it.chapterFlags.takeIf { flags -> flags != 0L } ?: defaultFlags,
                     stateCoverLastModified = it.coverLastModified,
                     remoteUpdateStrategy = it.updateStrategy,
                     remoteMemo = it.memo,
@@ -227,6 +231,24 @@ class MangaRepositoryImpl(
                 )
                     .awaitAsOne()
             }
+        }
+    }
+
+    override suspend fun updateChapterFlags(ids: List<Long>, transform: (Long) -> Long): Boolean {
+        return try {
+            database.transactionWithResult {
+                val updates = ids.map { id ->
+                    val flags = transform(getMangaById(id).chapterFlags)
+                    MangaUpdate(id) { chapterFlags = flags }
+                }
+                partialUpdate(*updates.toTypedArray())
+                true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e)
+            false
         }
     }
 

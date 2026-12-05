@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +67,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Search
+import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.Settings
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.library.model.LibraryManga
@@ -117,6 +119,8 @@ fun LibraryHomeContent(
     totalTitles: Int,
     onChipChange: (HomeChip) -> Unit,
     onClickSettings: () -> Unit,
+    onClickLayoutSettings: () -> Unit,
+    hasActiveFilters: Boolean,
     onClickSearch: () -> Unit,
     selection: Set<Long>,
     contentPadding: PaddingValues,
@@ -348,6 +352,17 @@ fun LibraryHomeContent(
                         contentDescription = stringResource(MR.strings.action_search),
                     )
                 }
+                val filterIcon: @Composable () -> Unit = {
+                    Icon(
+                        imageVector = MaterialSymbols.Rounded.FilterList,
+                        contentDescription = stringResource(MR.strings.action_filter),
+                    )
+                }
+                if (hasActiveFilters) {
+                    FilledIconButton(onClick = onClickLayoutSettings, content = filterIcon)
+                } else {
+                    IconButton(onClick = onClickLayoutSettings, content = filterIcon)
+                }
                 IconButton(onClick = onClickSettings) {
                     Icon(
                         imageVector = MaterialSymbols.Rounded.Settings,
@@ -481,7 +496,7 @@ private fun HomeCover(
         modifier = modifier
             .aspectRatio(aspectRatio.coerceIn(0.2f, 5f))
             .clip(MaterialTheme.shapes.extraSmall),
-        contentScale = ContentScale.Crop,
+        contentScale = ContentScale.Fit,
         loading = { CoverFallbackCard(title = title) },
         error = { CoverFallbackCard(title = title) },
         success = { SubcomposeAsyncImageContent() },

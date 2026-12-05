@@ -338,6 +338,7 @@ fun MangaListItem(
     isSelected: Boolean = false,
     coverAlpha: Float = 1f,
     onClickContinueReading: (() -> Unit)? = null,
+    cover: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -350,12 +351,14 @@ fun MangaListItem(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MangaCover.Square(
-            modifier = Modifier
-                .fillMaxHeight()
-                .alpha(coverAlpha),
-            data = coverData,
-        )
+        if (cover != null) {
+            cover()
+        } else {
+            MangaCover.Square(
+                modifier = Modifier.fillMaxHeight().alpha(coverAlpha),
+                data = coverData,
+            )
+        }
         Text(
             text = title,
             modifier = Modifier

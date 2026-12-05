@@ -49,7 +49,6 @@ import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.SetMangaCategories
 import tachiyomi.domain.category.model.Category
-import tachiyomi.domain.chapter.interactor.SetMangaDefaultChapterFlags
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetDuplicateLibraryManga
 import tachiyomi.domain.manga.interactor.GetManga
@@ -75,7 +74,6 @@ class BrowseSourceViewModel(
     private val getDuplicateLibraryManga: GetDuplicateLibraryManga,
     private val getCategories: GetCategories,
     private val setMangaCategories: SetMangaCategories,
-    private val setMangaDefaultChapterFlags: SetMangaDefaultChapterFlags,
     private val getManga: GetManga,
     private val updateManga: UpdateManga,
     private val addTracks: AddTracks,
@@ -245,7 +243,6 @@ class BrowseSourceViewModel(
                     if (coverLastModified != manga.coverLastModified) this.coverLastModified = coverLastModified
                 }
             } else {
-                setMangaDefaultChapterFlags.await(manga)
                 addTracks.bindEnhancedTrackers(manga, sourceManager.getOrStub(manga.source))
                 MangaUpdate(manga.id) { favoriteAt = Clock.System.now().toEpochMilliseconds() }
             }

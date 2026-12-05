@@ -19,6 +19,7 @@ import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
 import eu.kanade.core.util.insertSeparators
+import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.GetAvailableScanlators
 import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
@@ -76,6 +77,7 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.SetMangaCategories
 import tachiyomi.domain.category.model.Category
+import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.chapter.interactor.SetMangaDefaultChapterFlags
 import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.Chapter
@@ -90,6 +92,8 @@ import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetDuplicateLibraryManga
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.GetMangaWithChapters
+import tachiyomi.domain.history.interactor.GetHistory
+import tachiyomi.domain.history.model.History
 import tachiyomi.domain.manga.interactor.SetMangaChapterFlags
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaWithChapterCount
@@ -111,6 +115,7 @@ class MangaViewModel(
     @AppCoroutineScope private val appScope: CoroutineScope,
     private val context: Context,
     private val libraryPreferences: LibraryPreferences,
+    private val basePreferences: BasePreferences,
     trackPreferences: TrackPreferences,
     readerPreferences: ReaderPreferences,
     private val trackerManager: TrackerManager,
@@ -119,6 +124,8 @@ class MangaViewModel(
     private val downloadCache: DownloadCache,
     private val downloadHealthStore: DownloadHealthStore,
     private val getMangaAndChapters: GetMangaWithChapters,
+    private val getHistory: GetHistory,
+    private val getChapter: GetChapter,
     private val getDuplicateLibraryManga: GetDuplicateLibraryManga,
     private val getAvailableScanlators: GetAvailableScanlators,
     private val getExcludedScanlators: GetExcludedScanlators,
@@ -203,13 +210,19 @@ class MangaViewModel(
                 getMangaAndChapters.subscribe(mangaId, applyScanlatorFilter = true).distinctUntilChanged(),
                 downloadCache.changes,
                 downloadManager.queueState,
-            ) { mangaAndChapters, _, _ -> mangaAndChapters }
-                .collectLatest { (manga, chapters) ->
+                getHistory.subscribe(mangaId).distinctUntilChanged(),
+                basePreferences.downloadedOnly.changes(),
+            ) { mangaAndChapters, _, _, history, downloadedOnly -> Triple(mangaAndChapters, history, downloadedOnly) }
+                .collectLatest { (mangaAndChapters, history, downloadedOnly) ->
+                    val (manga, chapters) = mangaAndChapters
+                    val anchor = resolveLastReadChapter(history, chapters)
                     val items = chapters.toChapterListItems(manga)
                     updateSuccessState {
                         it.copy(
                             manga = manga,
                             chapters = items,
+                            lastReadChapter = anchor,
+                            downloadedOnly = downloadedOnly,
                             brokenDownloadedChapters = items.brokenDownloads(),
                             keepBehavior = effectiveKeepBehavior(manga),
                         )
@@ -249,12 +262,10 @@ class MangaViewModel(
 
         viewModelScope.launch(Dispatchers.IO) {
             val manga = getMangaAndChapters.awaitManga(mangaId)
-            val chapters = getMangaAndChapters.awaitChapters(mangaId, applyScanlatorFilter = true)
-                .toChapterListItems(manga)
+            val storedChapters = getMangaAndChapters.awaitChapters(mangaId, applyScanlatorFilter = true)
+            val chapters = storedChapters.toChapterListItems(manga)
+            val anchor = resolveLastReadChapter(getHistory.await(mangaId), storedChapters)
 
-            if (!manga.favorite) {
-                setMangaDefaultChapterFlags.await(manga)
-            }
             val needRefreshInfo = !manga.initialized
             val needRefreshChapter = chapters.isEmpty()
 
@@ -265,6 +276,8 @@ class MangaViewModel(
                     source = sourceManager.getOrStub(manga.source),
                     isFromSource = isFromSource,
                     chapters = chapters,
+                    lastReadChapter = anchor,
+                    downloadedOnly = basePreferences.downloadedOnly.get(),
                     brokenDownloadedChapters = chapters.brokenDownloads(),
                     availableScanlators = getAvailableScanlators.await(mangaId),
                     excludedScanlators = getExcludedScanlators.await(mangaId),
@@ -706,12 +719,12 @@ class MangaViewModel(
         }
     }
 
-    /**
-     * Returns the next unread chapter or null if everything is read.
-     */
-    fun getNextUnreadChapter(): Chapter? {
-        val successState = successState ?: return null
-        return successState.chapters.getNextUnread(successState.manga)
+    private suspend fun resolveLastReadChapter(history: List<History>, chapters: List<Chapter>): Chapter? {
+        val entry = history.maxByOrNull { it.readAt?.time ?: 0L }
+            ?.takeIf { (it.readAt?.time ?: 0L) > 0 }
+            ?: return null
+        return chapters.find { it.id == entry.chapterId }
+            ?: getChapter.await(entry.chapterId)
     }
 
     /** Every chapter not yet downloaded, read or not: for keeping a whole series offline. */
@@ -1261,7 +1274,30 @@ class MangaViewModel(
             val hasPromptedToAddBefore: Boolean = false,
             val hideMissingChapters: Boolean = false,
             val keepBehavior: KeepBehavior? = null,
+            val lastReadChapter: Chapter? = null,
+            val downloadedOnly: Boolean = false,
         ) : State {
+            val resumeChapter: Chapter? by lazy {
+                val lastRead = lastReadChapter ?: return@lazy chapters.getNextUnread(manga)
+                val sort = getChapterSort(manga, sortDescending = false)
+                val readingOrder = chapters.asSequence()
+                    .filter { !downloadedOnly || it.isDownloaded || manga.isLocal() }
+                    .map { it.chapter }
+                    .sortedWith(sort)
+                    .toList()
+                val anchor = readingOrder.find { it.id == lastRead.id }
+                    ?: readingOrder.find { it.url == lastRead.url }
+
+                when {
+                    anchor == null -> readingOrder.firstOrNull { !it.read && sort(it, lastRead) >= 0 }
+                        ?: readingOrder.firstOrNull { !it.read }
+                    !anchor.read -> anchor
+                    else -> readingOrder.asSequence().dropWhile { it.id != anchor.id }.drop(1).firstOrNull { !it.read }
+                        ?: readingOrder.firstOrNull { !it.read }
+                        ?: anchor
+                }
+            }
+
             val processedChapters by lazy {
                 chapters.applyFilters(manga).toList()
             }

@@ -90,7 +90,7 @@ fun MangaCoverNatural(
                     Modifier
                 },
             ),
-        contentScale = ContentScale.Crop,
+        contentScale = ContentScale.Fit,
         onSuccess = { state ->
             if (onAspectLearned != null) {
                 val image = state.result.image

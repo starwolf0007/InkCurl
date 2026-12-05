@@ -3,9 +3,16 @@ package eu.kanade.presentation.library.components
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
+import eu.kanade.presentation.manga.components.MangaCoverNatural
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import tachiyomi.domain.library.model.LibraryManga
@@ -40,19 +47,21 @@ internal fun LibraryList(
 
         items(
             items = items,
+            key = { it.id },
             contentType = { "library_list_item" },
         ) { libraryItem ->
             val manga = libraryItem.libraryManga.manga
             MangaListItem(
                 isSelected = manga.id in selection,
                 title = manga.title,
-                coverData = MangaCover(
-                    mangaId = manga.id,
-                    sourceId = manga.source,
-                    isMangaFavorite = manga.favorite,
-                    url = manga.thumbnailUrl,
-                    lastModified = manga.coverLastModified,
-                ),
+                coverData = libraryItem.cover,
+                cover = {
+                    LibraryNaturalCover(
+                        cover = libraryItem.cover,
+                        title = manga.title,
+                        modifier = Modifier.height(40.dp),
+                    )
+                },
                 badge = {
                     DownloadsBadge(count = libraryItem.badges.downloadCount)
                     UnreadBadge(count = libraryItem.badges.unreadCount)
@@ -71,4 +80,28 @@ internal fun LibraryList(
             )
         }
     }
+}
+
+internal val LibraryItem.cover: MangaCover
+    get() {
+        val manga = libraryManga.manga
+        return MangaCover(
+            mangaId = manga.id,
+            sourceId = manga.source,
+            isMangaFavorite = manga.favorite,
+            url = manga.thumbnailUrl,
+            lastModified = manga.coverLastModified,
+        )
+    }
+
+@Composable
+internal fun LibraryNaturalCover(cover: MangaCover, title: String, modifier: Modifier = Modifier) {
+    var aspect by remember(cover) { mutableFloatStateOf(COVER_PLACEHOLDER_ASPECT) }
+    MangaCoverNatural(
+        data = cover,
+        aspectRatio = aspect,
+        modifier = modifier,
+        contentDescription = title,
+        onAspectLearned = { aspect = it },
+    )
 }

@@ -334,14 +334,10 @@ private fun MangaScreenSmallImpl(
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         floatingActionButton = {
-            val isFABVisible = remember(chapters) {
-                chapters.fastAny { !it.chapter.read } && !isAnySelected
-            }
+            val isFABVisible = state.resumeChapter != null && !isAnySelected
             SmallExtendedFloatingActionButton(
                 text = {
-                    val isReading = remember(state.chapters) {
-                        state.chapters.fastAny { it.chapter.read }
-                    }
+                    val isReading = state.lastReadChapter != null || state.chapters.fastAny { it.chapter.read }
                     Text(
                         text = stringResource(if (isReading) MR.strings.action_resume else MR.strings.action_start),
                     )
@@ -580,14 +576,10 @@ fun MangaScreenLargeImpl(
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         floatingActionButton = {
-            val isFABVisible = remember(chapters) {
-                chapters.fastAny { !it.chapter.read } && !isAnySelected
-            }
+            val isFABVisible = state.resumeChapter != null && !isAnySelected
             SmallExtendedFloatingActionButton(
                 text = {
-                    val isReading = remember(state.chapters) {
-                        state.chapters.fastAny { it.chapter.read }
-                    }
+                    val isReading = state.lastReadChapter != null || state.chapters.fastAny { it.chapter.read }
                     Text(
                         text = stringResource(
                             if (isReading) MR.strings.action_resume else MR.strings.action_start,

@@ -50,6 +50,14 @@ interface MangaRepository {
 
     suspend fun update(update: MangaUpdate): Boolean
 
+    suspend fun updateChapterFlags(ids: List<Long>, transform: (Long) -> Long): Boolean {
+        val updates = ids.map { id ->
+            val flags = transform(getMangaById(id).chapterFlags)
+            MangaUpdate(id) { chapterFlags = flags }
+        }
+        return updateAll(updates)
+    }
+
     suspend fun updateRemote(update: MangaRemoteUpdate): Boolean
 
     /**

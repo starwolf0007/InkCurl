@@ -15,7 +15,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
-import eu.kanade.core.preference.PreferenceMutableState
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -32,7 +31,7 @@ fun LibraryContent(
     selection: Set<Long>,
     contentPadding: PaddingValues,
     currentPage: Int,
-    hasActiveFilters: Boolean,
+    hasActiveFilters: (Category) -> Boolean,
     showPageTabs: Boolean,
     onChangeCurrentPage: (Int) -> Unit,
     onClickManga: (Long) -> Unit,
@@ -42,8 +41,8 @@ fun LibraryContent(
     onRefresh: suspend () -> Boolean,
     onGlobalSearchClicked: () -> Unit,
     getItemCountForCategory: (Category) -> Int?,
-    getDisplayMode: (Int) -> PreferenceMutableState<LibraryDisplayMode>,
-    getColumnsForOrientation: (Boolean) -> PreferenceMutableState<Int>,
+    displayMode: LibraryDisplayMode,
+    columns: Int,
     getItemsForCategory: (Category) -> List<LibraryItem>,
 ) {
     Column(
@@ -97,8 +96,8 @@ fun LibraryContent(
                 searchQuery = searchQuery,
                 onGlobalSearchClicked = onGlobalSearchClicked,
                 getCategoryForPage = { page -> categories[page] },
-                getDisplayMode = getDisplayMode,
-                getColumnsForOrientation = getColumnsForOrientation,
+                displayMode = displayMode,
+                columns = columns,
                 getItemsForCategory = getItemsForCategory,
                 onClickManga = { category, manga ->
                     if (selection.isNotEmpty()) {

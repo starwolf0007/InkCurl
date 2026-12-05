@@ -1,6 +1,5 @@
 package eu.kanade.presentation.library
 
-import android.content.res.Configuration
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
@@ -14,9 +13,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import eu.kanade.presentation.components.TabbedDialog
 import eu.kanade.presentation.components.TabbedDialogPaddings
+import eu.kanade.tachiyomi.data.library.CategoryLayoutPreferences
+import eu.kanade.tachiyomi.data.library.LibraryDisplayProfile
+import eu.kanade.tachiyomi.data.library.LibraryFilter
+import eu.kanade.tachiyomi.data.library.LibraryPosture
 import eu.kanade.tachiyomi.ui.library.LibrarySettingsViewModel
 import eu.kanade.tachiyomi.util.system.isReleaseBuildType
 import mihon.icons.materialsymbols.MaterialSymbols
@@ -25,7 +27,6 @@ import tachiyomi.core.common.preference.TriState
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.library.model.LibraryDisplayMode
 import tachiyomi.domain.library.model.LibrarySort
-import tachiyomi.domain.library.model.sort
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.BaseSortItem
@@ -43,7 +44,14 @@ fun LibrarySettingsDialog(
     onDismissRequest: () -> Unit,
     viewModel: LibrarySettingsViewModel,
     category: Category?,
+    posture: LibraryPosture,
+    isLandscape: Boolean,
+    home: Boolean,
+    display: LibraryDisplayProfile,
+    maxColumns: Int,
 ) {
+    val snapshot by viewModel.layoutPreferences.categoryChanges.collectAsState(initial = null)
+    val layout = viewModel.layoutPreferences.category(snapshot, category)
     TabbedDialog(
         onDismissRequest = onDismissRequest,
         tabTitles = listOf(
@@ -58,16 +66,9 @@ fun LibrarySettingsDialog(
                 .verticalScroll(rememberScrollState()),
         ) {
             when (page) {
-                0 -> FilterPage(
-                    viewModel = viewModel,
-                )
-                1 -> SortPage(
-                    category = category,
-                    viewModel = viewModel,
-                )
-                2 -> DisplayPage(
-                    viewModel = viewModel,
-                )
+                0 -> FilterPage(category, layout, viewModel)
+                1 -> SortPage(category, layout.sort, viewModel)
+                2 -> DisplayPage(viewModel, posture, isLandscape, home, display, maxColumns)
             }
         }
     }
@@ -75,9 +76,11 @@ fun LibrarySettingsDialog(
 
 @Composable
 private fun ColumnScope.FilterPage(
+    category: Category?,
+    layout: CategoryLayoutPreferences,
     viewModel: LibrarySettingsViewModel,
 ) {
-    val filterDownloaded by viewModel.libraryPreferences.filterDownloaded.collectAsState()
+    val filterDownloaded = layout.filters.getValue(LibraryFilter.Downloaded)
     val downloadedOnly by viewModel.preferences.downloadedOnly.collectAsState()
     val autoUpdateMangaRestrictions by viewModel.libraryPreferences.autoUpdateMangaRestrictions.collectAsState()
 
@@ -89,39 +92,39 @@ private fun ColumnScope.FilterPage(
             filterDownloaded
         },
         enabled = !downloadedOnly,
-        onClick = { viewModel.toggleFilter(LibraryPreferences::filterDownloaded) },
+        onClick = { viewModel.toggleFilter(category, LibraryFilter.Downloaded) },
     )
-    val filterUnread by viewModel.libraryPreferences.filterUnread.collectAsState()
+    val filterUnread = layout.filters.getValue(LibraryFilter.Unread)
     TriStateItem(
         label = stringResource(MR.strings.action_filter_unread),
         state = filterUnread,
-        onClick = { viewModel.toggleFilter(LibraryPreferences::filterUnread) },
+        onClick = { viewModel.toggleFilter(category, LibraryFilter.Unread) },
     )
-    val filterStarted by viewModel.libraryPreferences.filterStarted.collectAsState()
+    val filterStarted = layout.filters.getValue(LibraryFilter.Started)
     TriStateItem(
         label = stringResource(MR.strings.label_started),
         state = filterStarted,
-        onClick = { viewModel.toggleFilter(LibraryPreferences::filterStarted) },
+        onClick = { viewModel.toggleFilter(category, LibraryFilter.Started) },
     )
-    val filterBookmarked by viewModel.libraryPreferences.filterBookmarked.collectAsState()
+    val filterBookmarked = layout.filters.getValue(LibraryFilter.Bookmarked)
     TriStateItem(
         label = stringResource(MR.strings.action_filter_bookmarked),
         state = filterBookmarked,
-        onClick = { viewModel.toggleFilter(LibraryPreferences::filterBookmarked) },
+        onClick = { viewModel.toggleFilter(category, LibraryFilter.Bookmarked) },
     )
-    val filterCompleted by viewModel.libraryPreferences.filterCompleted.collectAsState()
+    val filterCompleted = layout.filters.getValue(LibraryFilter.Completed)
     TriStateItem(
         label = stringResource(MR.strings.completed),
         state = filterCompleted,
-        onClick = { viewModel.toggleFilter(LibraryPreferences::filterCompleted) },
+        onClick = { viewModel.toggleFilter(category, LibraryFilter.Completed) },
     )
     // TODO: re-enable when custom intervals are ready for stable
     if ((!isReleaseBuildType) && LibraryPreferences.MANGA_OUTSIDE_RELEASE_PERIOD in autoUpdateMangaRestrictions) {
-        val filterIntervalCustom by viewModel.libraryPreferences.filterIntervalCustom.collectAsState()
+        val filterIntervalCustom = layout.filters.getValue(LibraryFilter.CustomInterval)
         TriStateItem(
             label = stringResource(MR.strings.action_filter_interval_custom),
             state = filterIntervalCustom,
-            onClick = { viewModel.toggleFilter(LibraryPreferences::filterIntervalCustom) },
+            onClick = { viewModel.toggleFilter(category, LibraryFilter.CustomInterval) },
         )
     }
 
@@ -132,21 +135,21 @@ private fun ColumnScope.FilterPage(
         }
         1 -> {
             val service = trackers[0]
-            val filterTracker by viewModel.libraryPreferences.filterTracking(service.id.toInt()).collectAsState()
+            val filterTracker = layout.trackerFilters[service.id] ?: TriState.DISABLED
             TriStateItem(
                 label = stringResource(MR.strings.action_filter_tracked),
                 state = filterTracker,
-                onClick = { viewModel.toggleTracker(service.id.toInt()) },
+                onClick = { viewModel.toggleTracker(category, service.id) },
             )
         }
         else -> {
             HeadingItem(MR.strings.action_filter_tracked)
             trackers.map { service ->
-                val filterTracker by viewModel.libraryPreferences.filterTracking(service.id.toInt()).collectAsState()
+                val filterTracker = layout.trackerFilters[service.id] ?: TriState.DISABLED
                 TriStateItem(
                     label = service.name,
                     state = filterTracker,
-                    onClick = { viewModel.toggleTracker(service.id.toInt()) },
+                    onClick = { viewModel.toggleTracker(category, service.id) },
                 )
             }
         }
@@ -156,11 +159,12 @@ private fun ColumnScope.FilterPage(
 @Composable
 private fun ColumnScope.SortPage(
     category: Category?,
+    sort: LibrarySort,
     viewModel: LibrarySettingsViewModel,
 ) {
     val trackers by viewModel.trackersFlow.collectAsState()
-    val sortingMode = category.sort.type
-    val sortDescending = !category.sort.isAscending
+    val sortingMode = sort.type
+    val sortDescending = !sort.isAscending
 
     val options = remember(trackers.isEmpty()) {
         val trackerMeanPair = if (trackers.isNotEmpty()) {
@@ -229,39 +233,32 @@ private val displayModes = listOf(
 @Composable
 private fun ColumnScope.DisplayPage(
     viewModel: LibrarySettingsViewModel,
+    posture: LibraryPosture,
+    isLandscape: Boolean,
+    home: Boolean,
+    display: LibraryDisplayProfile,
+    maxColumns: Int,
 ) {
-    val displayMode by viewModel.libraryPreferences.displayMode.collectAsState()
-    SettingsChipRow(MR.strings.action_display_mode) {
-        displayModes.map { (titleRes, mode) ->
-            FilterChip(
-                selected = displayMode == mode,
-                onClick = { viewModel.setDisplayMode(mode) },
-                label = { Text(stringResource(titleRes)) },
-            )
+    if (!home) {
+        SettingsChipRow(MR.strings.action_display_mode) {
+            displayModes.forEach { (titleRes, mode) ->
+                FilterChip(
+                    selected = display.mode == mode,
+                    onClick = { viewModel.setDisplayMode(posture, isLandscape, mode) },
+                    label = { Text(stringResource(titleRes)) },
+                )
+            }
         }
     }
 
-    if (displayMode != LibraryDisplayMode.List) {
-        val configuration = LocalConfiguration.current
-        val columnPreference = remember {
-            if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                viewModel.libraryPreferences.landscapeColumns
-            } else {
-                viewModel.libraryPreferences.portraitColumns
-            }
-        }
-
-        val columns by columnPreference.collectAsState()
+    if (home || display.mode != LibraryDisplayMode.List) {
+        val columns = (if (home) display.homeColumns else display.columns).coerceAtMost(maxColumns)
         SliderItem(
             value = columns,
-            valueRange = 0..10,
+            valueRange = 0..maxColumns,
             label = stringResource(MR.strings.pref_library_columns),
-            valueString = if (columns > 0) {
-                columns.toString()
-            } else {
-                stringResource(MR.strings.label_auto)
-            },
-            onChange = columnPreference::set,
+            valueString = if (columns > 0) columns.toString() else stringResource(MR.strings.label_auto),
+            onChange = { viewModel.setColumns(posture, isLandscape, it, home) },
             pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
         )
     }

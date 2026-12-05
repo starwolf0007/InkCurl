@@ -22,16 +22,6 @@ class SetMangaDefaultChapterFlags(
     }
 
     private suspend fun setDefaultFlags(mangaIds: List<Long>) {
-        with(libraryPreferences) {
-            setMangaChapterFlags.awaitSetAllFlags(
-                mangaIds = mangaIds,
-                unreadFilter = filterChapterByRead.get(),
-                downloadedFilter = filterChapterByDownloaded.get(),
-                bookmarkedFilter = filterChapterByBookmarked.get(),
-                sortingMode = sortChapterBySourceOrNumber.get(),
-                sortingDirection = sortChapterByAscendingOrDescending.get(),
-                displayMode = displayChapterByNameOrNumber.get(),
-            )
-        }
+        setMangaChapterFlags.awaitSetAllFlags(mangaIds, libraryPreferences.defaultChapterFlags())
     }
 }

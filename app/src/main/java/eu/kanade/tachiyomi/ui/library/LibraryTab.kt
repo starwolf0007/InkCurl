@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.library
 
-import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.graphics.res.animatedVectorResource
@@ -16,7 +15,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
@@ -42,6 +40,7 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
+import eu.kanade.tachiyomi.data.library.LayoutPreferenceStore
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.main.MainActivity
@@ -95,6 +94,24 @@ data object LibraryTab : Tab {
         val state by viewModel.state.collectAsStateWithLifecycle()
 
         val snackbarHostState = remember { SnackbarHostState() }
+        val window = currentLibraryWindowState()
+        val posture = window.libraryPosture()
+        val layoutSnapshot by settingsViewModel.layoutPreferences.changes.collectAsStateWithLifecycle()
+        val layoutProblem by settingsViewModel.layoutPreferences.problem.collectAsStateWithLifecycle()
+        val display = settingsViewModel.layoutPreferences.display(layoutSnapshot, posture, window.isLandscape)
+        val showingHome = state.homeEnabled && state.searchQuery == null
+        val maxColumns = ((window.windowSize.width.value - 32f) / 52f).toInt().coerceIn(1, 10)
+
+        LaunchedEffect(layoutProblem) {
+            val message = when (layoutProblem) {
+                LayoutPreferenceStore.Problem.Recovered -> MR.strings.library_layout_preferences_recovered
+                LayoutPreferenceStore.Problem.Unreadable -> MR.strings.library_layout_preferences_unreadable
+                LayoutPreferenceStore.Problem.NewerVersion -> MR.strings.library_layout_preferences_newer
+                LayoutPreferenceStore.Problem.WriteFailed -> MR.strings.library_layout_preferences_write_failed
+                null -> return@LaunchedEffect
+            }
+            snackbarHostState.showSnackbar(context.stringResource(message))
+        }
 
         val onClickRefresh: suspend (Category?) -> Boolean = { category ->
             val started = LibraryUpdateJob.startNow(context.workManager, category)
@@ -109,21 +126,8 @@ data object LibraryTab : Tab {
             started
         }
 
-        // Library Home carries its own floating glass header (title + count +
-        // counted chips + Settings gear), so the stock toolbar must not stack
-        // above it. It comes back for selection mode (its actions live there),
-        // search, filters, and the classic library view — all untouched.
-        // Search counts as "open" the moment its query is non-null — the classic
-        // toolbar opens it with an empty string, which isNullOrEmpty() would miss,
-        // leaving the search field hidden behind this surface. An active filter
-        // also brings the stock toolbar back: the home surface has no filter UI,
-        // so filtered results must never be stranded here with no way to clear them.
-        val homeSurfaceActive = state.homeEnabled &&
-            state.searchQuery == null &&
-            !state.hasActiveFilters &&
-            state.selection.isEmpty() &&
-            !state.isLoading &&
-            !(!state.hasActiveFilters && state.isLibraryEmpty)
+        val homeSurfaceActive = showingHome && state.selection.isEmpty() && !state.isLoading &&
+            (!state.isLibraryEmpty || state.hasActiveFilters)
 
         Scaffold(
             topBar = { scrollBehavior ->
@@ -197,12 +201,7 @@ data object LibraryTab : Tab {
                         modifier = Modifier.padding(contentPadding),
                     )
                 }
-                state.homeEnabled && state.searchQuery.isNullOrEmpty() -> {
-                    val configuration = LocalConfiguration.current
-                    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                    val homeColumns by remember(isLandscape) {
-                        viewModel.getHomeColumnsForOrientation(isLandscape)
-                    }
+                showingHome -> {
                     LibraryHomeContent(
                         continueReading = state.continueReading,
                         continueReadingPages = state.continueReadingPages,
@@ -215,6 +214,8 @@ data object LibraryTab : Tab {
                         totalTitles = state.homeTotalTitles,
                         onChipChange = viewModel::setHomeChip,
                         onClickSettings = { navigator.push(SettingsScreen()) },
+                        onClickLayoutSettings = viewModel::showSettingsDialog,
+                        hasActiveFilters = state.hasActiveFilters,
                         // Same search-open path as the classic toolbar's search
                         // action: LibraryToolbar/SearchToolbar opens search by
                         // setting the query to "" via onSearchQueryChange =
@@ -225,7 +226,7 @@ data object LibraryTab : Tab {
                         onClickSearch = { viewModel.search("") },
                         selection = state.selection,
                         contentPadding = contentPadding,
-                        columns = homeColumns,
+                        columns = display.homeColumns.coerceAtMost(maxColumns),
                         onRefresh = { onClickRefresh(null) },
                         onClickManga = { navigator.push(MangaScreen(it)) },
                         onContinueReadingClicked = { entry ->
@@ -263,7 +264,7 @@ data object LibraryTab : Tab {
                         selection = state.selection,
                         contentPadding = contentPadding,
                         currentPage = state.coercedActiveCategoryIndex,
-                        hasActiveFilters = state.hasActiveFilters,
+                        hasActiveFilters = state::hasFiltersForCategory,
                         showPageTabs = state.showCategoryTabs || !state.searchQuery.isNullOrEmpty(),
                         onChangeCurrentPage = viewModel::updateActiveCategoryIndex,
                         onClickManga = { navigator.push(MangaScreen(it)) },
@@ -290,8 +291,8 @@ data object LibraryTab : Tab {
                             navigator.push(GlobalSearchScreen(viewModel.state.value.searchQuery ?: ""))
                         },
                         getItemCountForCategory = { state.getItemCountForCategory(it) },
-                        getDisplayMode = { viewModel.getDisplayMode() },
-                        getColumnsForOrientation = { viewModel.getColumnsForOrientation(it) },
+                        displayMode = display.mode,
+                        columns = display.columns.coerceAtMost(maxColumns),
                         getItemsForCategory = { state.getItemsForCategory(it) },
                     )
                 }
@@ -304,7 +305,12 @@ data object LibraryTab : Tab {
                 LibrarySettingsDialog(
                     onDismissRequest = onDismissRequest,
                     viewModel = settingsViewModel,
-                    category = state.activeCategory,
+                    category = state.activeCategory.takeUnless { showingHome || state.searchQuery != null },
+                    posture = posture,
+                    isLandscape = window.isLandscape,
+                    home = showingHome,
+                    display = display,
+                    maxColumns = maxColumns,
                 )
             }
             is LibraryViewModel.Dialog.ChangeCategory -> {

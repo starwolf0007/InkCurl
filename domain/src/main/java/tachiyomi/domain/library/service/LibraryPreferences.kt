@@ -190,8 +190,16 @@ class LibraryPreferences(
 
     val sortChapterByAscendingOrDescending: Preference<Long> = preferenceStore.getLong(
         "default_chapter_sort_by_ascending_or_descending",
-        Manga.CHAPTER_SORT_DESC,
+        Manga.CHAPTER_SORT_ASC,
     )
+
+    fun defaultChapterFlags(): Long =
+        (filterChapterByRead.get() and Manga.CHAPTER_UNREAD_MASK) or
+            (filterChapterByDownloaded.get() and Manga.CHAPTER_DOWNLOADED_MASK) or
+            (filterChapterByBookmarked.get() and Manga.CHAPTER_BOOKMARKED_MASK) or
+            (sortChapterBySourceOrNumber.get() and Manga.CHAPTER_SORTING_MASK) or
+            (sortChapterByAscendingOrDescending.get() and Manga.CHAPTER_SORT_DIR_MASK) or
+            (displayChapterByNameOrNumber.get() and Manga.CHAPTER_DISPLAY_MASK)
 
     fun setChapterSettingsDefault(manga: Manga) {
         filterChapterByRead.set(manga.unreadFilterRaw)
