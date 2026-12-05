@@ -769,6 +769,10 @@ private fun RowScope.MangaActionButton(
                 color = color,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
+                // Keep each action label (e.g. "WebView") on one centred line instead
+                // of wrapping mid-word inside its equal-weight slot.
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }

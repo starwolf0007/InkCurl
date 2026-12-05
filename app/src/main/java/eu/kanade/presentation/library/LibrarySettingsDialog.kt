@@ -13,6 +13,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import eu.kanade.presentation.theme.inkSelectedChipColors
 import eu.kanade.presentation.components.TabbedDialog
 import eu.kanade.presentation.components.TabbedDialogPaddings
 import eu.kanade.tachiyomi.data.library.CategoryLayoutPreferences
@@ -243,6 +244,7 @@ private fun ColumnScope.DisplayPage(
         SettingsChipRow(MR.strings.action_display_mode) {
             displayModes.forEach { (titleRes, mode) ->
                 FilterChip(
+                    colors = inkSelectedChipColors(),
                     selected = display.mode == mode,
                     onClick = { viewModel.setDisplayMode(posture, isLandscape, mode) },
                     label = { Text(stringResource(titleRes)) },

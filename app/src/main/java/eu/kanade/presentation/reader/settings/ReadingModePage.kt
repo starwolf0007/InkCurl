@@ -1,6 +1,7 @@
 package eu.kanade.presentation.reader.settings
 
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -8,10 +9,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import eu.kanade.domain.manga.model.readerOrientation
 import eu.kanade.domain.manga.model.readingMode
 import eu.kanade.domain.manga.model.trimOverride
+import eu.kanade.presentation.theme.inkSelectedChipColors
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
@@ -23,6 +26,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.CheckboxItem
 import tachiyomi.presentation.core.components.HeadingItem
 import tachiyomi.presentation.core.components.SettingsChipRow
+import tachiyomi.presentation.core.components.SettingsItemsPaddings
 import tachiyomi.presentation.core.components.SliderItem
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
@@ -38,6 +42,7 @@ internal fun ColumnScope.ReadingModePage(viewModel: ReaderSettingsViewModel) {
     SettingsChipRow(MR.strings.pref_category_reading_mode) {
         ReadingMode.entries.map {
             FilterChip(
+                colors = inkSelectedChipColors(),
                 selected = it == readingMode,
                 onClick = { viewModel.onChangeReadingMode(it) },
                 label = { Text(stringResource(it.stringRes)) },
@@ -58,6 +63,7 @@ internal fun ColumnScope.ReadingModePage(viewModel: ReaderSettingsViewModel) {
             SettingsChipRow(MR.strings.pref_dual_page_view) {
                 ReaderPreferences.DualPageView.entries.map {
                     FilterChip(
+                        colors = inkSelectedChipColors(),
                         selected = it == dualPageView,
                         onClick = { viewModel.preferences.dualPageView.set(it) },
                         label = { Text(stringResource(it.titleRes)) },
@@ -105,6 +111,7 @@ internal fun ColumnScope.ReadingModePage(viewModel: ReaderSettingsViewModel) {
     SettingsChipRow(MR.strings.rotation_type) {
         ReaderOrientation.entries.map {
             FilterChip(
+                colors = inkSelectedChipColors(),
                 selected = it == orientation,
                 onClick = { viewModel.onChangeOrientation(it) },
                 label = { Text(stringResource(it.stringRes)) },
@@ -136,6 +143,7 @@ private fun ColumnScope.PagerViewerSettings(viewModel: ReaderSettingsViewModel) 
     SettingsChipRow(MR.strings.pref_image_scale_type) {
         ReaderPreferences.ImageScaleType.mapIndexed { index, it ->
             FilterChip(
+                colors = inkSelectedChipColors(),
                 selected = imageScaleType == index + 1,
                 onClick = { viewModel.preferences.imageScaleType.set(index + 1) },
                 label = { Text(stringResource(it)) },
@@ -147,6 +155,7 @@ private fun ColumnScope.PagerViewerSettings(viewModel: ReaderSettingsViewModel) 
     SettingsChipRow(MR.strings.pref_zoom_start) {
         ReaderPreferences.ZoomStart.mapIndexed { index, it ->
             FilterChip(
+                colors = inkSelectedChipColors(),
                 selected = zoomStart == index + 1,
                 onClick = { viewModel.preferences.zoomStart.set(index + 1) },
                 label = { Text(stringResource(it)) },
@@ -160,6 +169,7 @@ private fun ColumnScope.PagerViewerSettings(viewModel: ReaderSettingsViewModel) 
     SettingsChipRow(MR.strings.pref_trim_page_margins) {
         listOf(ReaderPreferences.TrimMode.OFF, ReaderPreferences.TrimMode.SAFE).map {
             FilterChip(
+                colors = inkSelectedChipColors(),
                 selected = it == cropBorders,
                 onClick = { viewModel.preferences.cropBorders.set(it) },
                 label = { Text(stringResource(it.titleRes)) },
@@ -282,6 +292,7 @@ private fun ColumnScope.TapZonesItems(
     SettingsChipRow(MR.strings.pref_viewer_nav) {
         ReaderPreferences.TapZones.mapIndexed { index, it ->
             FilterChip(
+                colors = inkSelectedChipColors(),
                 selected = selected == index,
                 onClick = { onSelect(index) },
                 label = { Text(stringResource(it)) },
@@ -293,6 +304,7 @@ private fun ColumnScope.TapZonesItems(
         SettingsChipRow(MR.strings.pref_read_with_tapping_inverted) {
             ReaderPreferences.TappingInvertMode.entries.map {
                 FilterChip(
+                    colors = inkSelectedChipColors(),
                     selected = it == invertMode,
                     onClick = { onSelectInvertMode(it) },
                     label = { Text(stringResource(it.titleRes)) },
@@ -357,6 +369,7 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
             SettingsChipRow(MR.strings.pref_bubble_zoom_gesture) {
                 ReaderPreferences.BubbleZoomGesture.entries.forEach {
                     FilterChip(
+                        colors = inkSelectedChipColors(),
                         selected = it == gesture,
                         onClick = { viewModel.preferences.bubbleZoomGesture.set(it) },
                         label = { Text(stringResource(it.titleRes)) },
@@ -382,6 +395,7 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
         SettingsChipRow(MR.strings.pref_trim_page_margins) {
             ReaderPreferences.TrimOverride.entries.map {
                 FilterChip(
+                    colors = inkSelectedChipColors(),
                     selected = it == trimOverride,
                     onClick = { viewModel.onChangeTrimOverride(it) },
                     label = { Text(stringResource(it.titleRes)) },
@@ -392,6 +406,11 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
             text = stringResource((trimOverride.mode ?: globalTrimMode).summaryRes),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(
+                start = SettingsItemsPaddings.Horizontal,
+                end = SettingsItemsPaddings.Horizontal,
+                bottom = SettingsItemsPaddings.Vertical,
+            ),
         )
     }
 
@@ -403,6 +422,7 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
                     ReaderPreferences.TransitionAnimation.FLIP_RIGHT
                 ).forEach {
                 FilterChip(
+                    colors = inkSelectedChipColors(),
                     selected = it == transitionAnimation,
                     onClick = { viewModel.preferences.transitionAnimationDual.set(it) },
                     label = { Text(stringResource(it.titleRes)) },
@@ -413,6 +433,7 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
         SettingsChipRow(MR.strings.pref_cutout_mode_dual) {
             ReaderPreferences.CutoutMode.entries.forEach {
                 FilterChip(
+                    colors = inkSelectedChipColors(),
                     selected = it == cutoutMode,
                     onClick = { viewModel.preferences.cutoutModeDual.set(it) },
                     label = { Text(stringResource(it.titleRes)) },
@@ -428,6 +449,7 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
         SettingsChipRow(MR.strings.pref_image_scale_type) {
             ReaderPreferences.ImageScaleTypeWebGpuViewer.forEach {
                 FilterChip(
+                    colors = inkSelectedChipColors(),
                     selected = selectedScaleType == it,
                     onClick = {
                         viewModel.preferences.imageScaleType.set(ReaderPreferences.ImageScaleType.indexOf(it) + 1)
@@ -455,6 +477,7 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
         SettingsChipRow(MR.strings.pref_zoom_start) {
             ReaderPreferences.ZoomStart.mapIndexed { index, it ->
                 FilterChip(
+                    colors = inkSelectedChipColors(),
                     selected = zoomStart == index + 1,
                     onClick = { viewModel.preferences.zoomStart.set(index + 1) },
                     label = { Text(stringResource(it)) },
@@ -476,6 +499,7 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
         SettingsChipRow(MR.strings.pref_transition_animation) {
             ReaderPreferences.TransitionAnimation.entries.forEach {
                 FilterChip(
+                    colors = inkSelectedChipColors(),
                     selected = it == transitionAnimation,
                     onClick = { viewModel.preferences.transitionAnimation.set(it) },
                     label = { Text(stringResource(it.titleRes)) },
@@ -487,6 +511,7 @@ private fun ColumnScope.WebGpuViewerSettings(viewModel: ReaderSettingsViewModel)
         SettingsChipRow(MR.strings.pref_cutout_mode) {
             ReaderPreferences.CutoutMode.entries.forEach {
                 FilterChip(
+                    colors = inkSelectedChipColors(),
                     selected = it == cutoutMode,
                     onClick = { viewModel.preferences.cutoutMode.set(it) },
                     label = { Text(stringResource(it.titleRes)) },

@@ -8,6 +8,10 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
 fun Source.getNameForMangaInfo(): String {
+    // A stub for a source that is no longer installed (and was never recorded)
+    // has no name at all; its toString() falls back to the raw numeric id, which
+    // must never be what the manga screen shows as the source name.
+    if (name.isBlank()) return "Unknown source"
     val preferences = Injekt.get<Context>().appGraph.sourcePreferences
     val enabledLanguages = preferences.enabledLanguages.get()
         .filterNot { it in listOf("all", "other") }
