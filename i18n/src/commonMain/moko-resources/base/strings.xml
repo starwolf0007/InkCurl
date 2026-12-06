@@ -1297,4 +1297,9 @@
     <string name="source_health_section_other">Healthy, slow &amp; Cloudflare sources (%1$d)</string>
     <string name="source_health_affected_titles">%1$d library titles</string>
     <string name="diagnostics_copied_toast">Redacted diagnostics copied to clipboard</string>
+    <string name="page_fit_preview_title">Try page fit</string>
+    <string name="page_fit_smart_fill_label">Smart fit height target</string>
+    <string name="action_apply_and_resume">Apply &amp; resume</string>
+    <string name="action_save_page_fit">Save for reader</string>
+    <string name="page_fit_saved_snackbar">Page fit settings saved for reader</string>
 </resources>

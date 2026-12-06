@@ -11,8 +11,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -34,6 +36,8 @@ import eu.kanade.presentation.library.components.LibraryHomeContent
 import eu.kanade.presentation.library.components.LibraryToolbar
 import eu.kanade.presentation.library.components.LibraryViewMode
 import eu.kanade.presentation.library.components.LocalComicsGuide
+import eu.kanade.presentation.library.components.PageFitPreviewSheet
+import eu.kanade.presentation.library.components.SeriesDetailSheetData
 import eu.kanade.presentation.library.components.SeriesDetailSheetModal
 import eu.kanade.presentation.manga.components.LibraryBottomActionMenu
 import eu.kanade.presentation.more.onboarding.GETTING_STARTED_URL
@@ -122,10 +126,13 @@ data object LibraryTab : Tab {
                 }
             }
         }
+        var pageFitPreviewTarget by remember { mutableStateOf<SeriesDetailSheetData?>(null) }
         val onTryPageFitClick: () -> Unit = {
-            // TODO(Stage B): wire direct reader page-fit preview
-            scope.launch {
-                snackbarHostState.showSnackbar("Page fit preview coming in Stage B")
+            state.detailSheetData?.let { detailData ->
+                if (!windowState.canShowTwoPane) {
+                    viewModel.dismissSeriesDetail()
+                }
+                pageFitPreviewTarget = detailData
             }
         }
 
@@ -425,6 +432,35 @@ data object LibraryTab : Tab {
                     },
                 )
             }
+        }
+
+        pageFitPreviewTarget?.let { target ->
+            val readerPrefs = settingsViewModel.readerPreferences
+            PageFitPreviewSheet(
+                manga = target.manga,
+                initialScaleType = readerPrefs.imageScaleType.get(),
+                initialSmartFitFillPercent = readerPrefs.smartFitFillPercent.get(),
+                initialTrimMode = readerPrefs.cropBorders.get(),
+                onDismiss = { pageFitPreviewTarget = null },
+                onSave = { scaleType, fillPercent, trimMode ->
+                    readerPrefs.imageScaleType.set(scaleType)
+                    readerPrefs.smartFitFillPercent.set(fillPercent)
+                    readerPrefs.cropBorders.set(trimMode)
+                    pageFitPreviewTarget = null
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            context.stringResource(MR.strings.page_fit_saved_snackbar),
+                        )
+                    }
+                },
+                onApplyAndResume = { scaleType, fillPercent, trimMode ->
+                    readerPrefs.imageScaleType.set(scaleType)
+                    readerPrefs.smartFitFillPercent.set(fillPercent)
+                    readerPrefs.cropBorders.set(trimMode)
+                    pageFitPreviewTarget = null
+                    resumeManga(target.manga.id, target.nextUpChapter)
+                },
+            )
         }
 
         BackHandler(enabled = state.selectionMode || state.searchQuery != null) {

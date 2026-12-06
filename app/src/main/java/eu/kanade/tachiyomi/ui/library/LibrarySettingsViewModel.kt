@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.data.library.LayoutPreferenceStore
 import eu.kanade.tachiyomi.data.library.LibraryFilter
 import eu.kanade.tachiyomi.data.library.LibraryPosture
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -29,6 +30,7 @@ class LibrarySettingsViewModel(
     val preferences: BasePreferences,
     val libraryPreferences: LibraryPreferences,
     val layoutPreferences: LayoutPreferenceStore,
+    val readerPreferences: ReaderPreferences,
     @AppCoroutineScope private val appScope: CoroutineScope,
     trackerManager: TrackerManager,
 ) : ViewModel() {
