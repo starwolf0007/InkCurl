@@ -7,6 +7,7 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
+import tachiyomi.core.common.preference.getEnum
 import tachiyomi.i18n.MR
 
 @Inject
@@ -36,6 +37,34 @@ class BasePreferences(
         SHIZUKU(MR.strings.ext_installer_shizuku, false),
         PRIVATE(MR.strings.ext_installer_private, false),
     }
+
+    enum class PerformanceProfile(
+        val titleRes: StringResource,
+        val summaryRes: StringResource,
+    ) {
+        STANDARD(
+            MR.strings.pref_performance_profile_standard,
+            MR.strings.pref_performance_profile_standard_summary,
+        ),
+        LOW_RAM_POWER(
+            MR.strings.pref_performance_profile_low_ram,
+            MR.strings.pref_performance_profile_low_ram_summary,
+        ),
+        EINK_NXTPAPER(
+            MR.strings.pref_performance_profile_eink,
+            MR.strings.pref_performance_profile_eink_summary,
+        ),
+    }
+
+    val performanceProfile: Preference<PerformanceProfile> = preferenceStore.getEnum(
+        "pref_performance_profile",
+        PerformanceProfile.STANDARD,
+    )
+
+    val reduceMotion: Preference<Boolean> = preferenceStore.getBoolean(
+        "pref_reduce_motion",
+        false,
+    )
 
     val highQualityRenderer: Preference<Boolean> = preferenceStore.getBoolean("pref_high_quality_renderer_key", true)
 }
