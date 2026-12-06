@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -31,6 +32,9 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -85,6 +89,8 @@ import soup.compose.material.motion.animation.materialFadeThroughOut
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.LocalModalOverlayTracker
 import tachiyomi.presentation.core.components.ModalOverlayTracker
+import tachiyomi.presentation.core.components.adaptive.LocalInkCurlWindowState
+import tachiyomi.presentation.core.components.adaptive.WindowWidthClass
 import tachiyomi.presentation.core.components.material.LocalFloatingBottomPadding
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
@@ -141,7 +147,10 @@ object HomeScreen : Screen() {
             }
         }
 
-        val floatingBottomClearance = if (!requestedVisible || modalOverlayVisible) {
+        val windowState = LocalInkCurlWindowState.current
+        val useNavigationRail = windowState.widthClass == WindowWidthClass.EXPANDED && windowState.useExpandedLayout
+
+        val floatingBottomClearance = if (useNavigationRail || !requestedVisible || modalOverlayVisible) {
             0.dp
         } else {
             val pillHeight = if (measuredPillHeightPx > 0) {
@@ -161,49 +170,118 @@ object HomeScreen : Screen() {
                 LocalFloatingBottomPadding provides floatingBottomClearance,
                 LocalModalOverlayTracker provides modalOverlayTracker,
             ) {
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val navState = FloatingNavPolicy.resolve(
-                        availableWidthDp = maxWidth.value,
-                        dockEnd = dockEnd,
-                        collapsedPreference = collapsedPref,
-                        requestedVisible = requestedVisible,
-                    )
+                if (useNavigationRail) {
+                    val scope = rememberCoroutineScope()
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (requestedVisible && !modalOverlayVisible) {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ) {
+                                Spacer(modifier = Modifier.weight(1f))
+                                TABS.fastForEach { tab ->
+                                    val selected = tabNavigator.current::class == tab::class
+                                    val label = if (tab is BrowseTab) {
+                                        stringResource(MR.strings.tab_new_stories)
+                                    } else {
+                                        tab.options.title
+                                    }
+                                    val badge = tabBadge(tab)
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = {
+                                            if (!selected) {
+                                                tabNavigator.current = tab
+                                            } else {
+                                                scope.launch { tab.onReselect(navigator) }
+                                            }
+                                        },
+                                        icon = {
+                                            BadgedBox(badge = { badge?.invoke() }) {
+                                                Icon(
+                                                    painter = tab.options.icon!!,
+                                                    contentDescription = label,
+                                                )
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        ),
+                                    )
+                                }
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
 
-                    AnimatedContent(
-                        targetState = tabNavigator.current,
-                        transitionSpec = {
-                            materialFadeThroughIn(
-                                initialScale = 1f,
-                                durationMillis = TabFadeDuration,
-                            ) togetherWith materialFadeThroughOut(durationMillis = TabFadeDuration)
-                        },
-                        label = "tabContent",
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        tabNavigator.saveableState(key = "currentTab", it) {
-                            it.Content()
+                        AnimatedContent(
+                            targetState = tabNavigator.current,
+                            transitionSpec = {
+                                materialFadeThroughIn(
+                                    initialScale = 1f,
+                                    durationMillis = TabFadeDuration,
+                                ) togetherWith materialFadeThroughOut(durationMillis = TabFadeDuration)
+                            },
+                            label = "tabContent",
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize(),
+                        ) {
+                            tabNavigator.saveableState(key = "currentTab", it) {
+                                it.Content()
+                            }
                         }
                     }
-
-                    AnimatedVisibility(
-                        visible = navState.isVisible && !modalOverlayVisible,
-                        enter = fadeIn() + slideInVertically { it / 2 },
-                        exit = fadeOut() + slideOutVertically { it / 2 },
-                        modifier = Modifier
-                            .align(navState.alignment)
-                            .windowInsetsPadding(WindowInsets.navigationBars)
-                            .padding(
-                                horizontal = if (navState.isWideDockable) 20.dp else 12.dp,
-                                vertical = PillOuterVerticalMargin,
-                            ),
-                    ) {
-                        FloatingGlassNavPill(
-                            navState = navState,
+                } else {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val navState = FloatingNavPolicy.resolve(
+                            availableWidthDp = maxWidth.value,
                             dockEnd = dockEnd,
-                            onFlipDock = { uiPreferences.floatingNavDockEnd.set(!dockEnd) },
-                            onToggleCollapsed = { uiPreferences.floatingNavCollapsed.set(!collapsedPref) },
-                            modifier = Modifier.onSizeChanged { measuredPillHeightPx = it.height },
+                            collapsedPreference = collapsedPref,
+                            requestedVisible = requestedVisible,
                         )
+
+                        AnimatedContent(
+                            targetState = tabNavigator.current,
+                            transitionSpec = {
+                                materialFadeThroughIn(
+                                    initialScale = 1f,
+                                    durationMillis = TabFadeDuration,
+                                ) togetherWith materialFadeThroughOut(durationMillis = TabFadeDuration)
+                            },
+                            label = "tabContent",
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            tabNavigator.saveableState(key = "currentTab", it) {
+                                it.Content()
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = navState.isVisible && !modalOverlayVisible,
+                            enter = fadeIn() + slideInVertically { it / 2 },
+                            exit = fadeOut() + slideOutVertically { it / 2 },
+                            modifier = Modifier
+                                .align(navState.alignment)
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                                .padding(
+                                    horizontal = if (navState.isWideDockable) 20.dp else 12.dp,
+                                    vertical = PillOuterVerticalMargin,
+                                ),
+                        ) {
+                            FloatingGlassNavPill(
+                                navState = navState,
+                                dockEnd = dockEnd,
+                                onFlipDock = { uiPreferences.floatingNavDockEnd.set(!dockEnd) },
+                                onToggleCollapsed = { uiPreferences.floatingNavCollapsed.set(!collapsedPref) },
+                                modifier = Modifier.onSizeChanged { measuredPillHeightPx = it.height },
+                            )
+                        }
                     }
                 }
             }

@@ -69,9 +69,12 @@ import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Search
 import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.Settings
+import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.adaptive.AdaptiveListDetailPane
+import tachiyomi.presentation.core.components.adaptive.LocalInkCurlWindowState
 import tachiyomi.presentation.core.components.material.PullRefresh
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
@@ -134,6 +137,20 @@ fun LibraryHomeContent(
     onToggleMagazine: (Long) -> Unit,
     getLearnedAspect: (Long) -> Float?,
     onAspectLearned: (Long, Float) -> Unit,
+    viewMode: LibraryViewMode = LibraryViewMode.Grid,
+    onViewModeChange: (LibraryViewMode) -> Unit = {},
+    activeShelfIndex: Int = 0,
+    onActiveShelfIndexChange: (Int) -> Unit = {},
+    shelfResumeInfo: Map<Long, ShelfResumeInfo> = emptyMap(),
+    categoryLabelFor: (LibraryItem) -> String = { "Manga" },
+    onTapShelfCover: (LibraryItem) -> Unit = {},
+    onResumeShelfItem: (LibraryItem) -> Unit = {},
+    inlineDetailData: SeriesDetailSheetData? = null,
+    onInlineDetailResume: (Chapter?) -> Unit = {},
+    onInlineDetailKeep: () -> Unit = {},
+    onInlineDetailTryPageFit: () -> Unit = {},
+    onInlineDetailChapterClick: (Chapter) -> Unit = {},
+    onInlineDetailClose: () -> Unit = {},
 ) {
     var optionsItem by remember { mutableStateOf<LibraryItem?>(null) }
 
@@ -155,6 +172,64 @@ fun LibraryHomeContent(
                 end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
             ),
     ) {
+        if (viewMode == LibraryViewMode.Shelf) {
+            val windowState = LocalInkCurlWindowState.current
+            val shelfContentPadding = PaddingValues(
+                top = contentPadding.calculateTopPadding() + 8.dp + headerHeight + 8.dp,
+                bottom = contentPadding.calculateBottomPadding() + 16.dp,
+            )
+            if (windowState.canShowTwoPane && inlineDetailData != null) {
+                AdaptiveListDetailPane(
+                    startContent = {
+                        LibraryShelfView(
+                            items = items,
+                            magazineIds = magazineIds,
+                            categoryLabelFor = categoryLabelFor,
+                            resumeInfoFor = { item -> shelfResumeInfo[item.id] ?: ShelfResumeInfo() },
+                            getLearnedAspect = getLearnedAspect,
+                            onAspectLearned = onAspectLearned,
+                            activeIndex = activeShelfIndex,
+                            onActiveIndexChange = onActiveShelfIndexChange,
+                            onTapCover = onTapShelfCover,
+                            onResumeClick = onResumeShelfItem,
+                            contentPadding = shelfContentPadding,
+                        )
+                    },
+                    endContent = {
+                        SeriesDetailPaneContent(
+                            data = inlineDetailData,
+                            showCloseButton = false,
+                            onClose = onInlineDetailClose,
+                            onResumeClick = onInlineDetailResume,
+                            onKeepClick = onInlineDetailKeep,
+                            onTryPageFitClick = onInlineDetailTryPageFit,
+                            onChapterClick = onInlineDetailChapterClick,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    top = shelfContentPadding.calculateTopPadding(),
+                                    bottom = shelfContentPadding.calculateBottomPadding(),
+                                ),
+                        )
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                LibraryShelfView(
+                    items = items,
+                    magazineIds = magazineIds,
+                    categoryLabelFor = categoryLabelFor,
+                    resumeInfoFor = { item -> shelfResumeInfo[item.id] ?: ShelfResumeInfo() },
+                    getLearnedAspect = getLearnedAspect,
+                    onAspectLearned = onAspectLearned,
+                    activeIndex = activeShelfIndex,
+                    onActiveIndexChange = onActiveShelfIndexChange,
+                    onTapCover = onTapShelfCover,
+                    onResumeClick = onResumeShelfItem,
+                    contentPadding = shelfContentPadding,
+                )
+            }
+        } else {
         PullRefresh(
             refreshing = isRefreshing,
             enabled = selection.isEmpty(),
@@ -306,13 +381,11 @@ fun LibraryHomeContent(
                 }
             }
         }
+        }
 
         // ONE floating fake-glass pill header (translucent gradient + bright edge +
-        // shadow, content scrolls beneath it): "My Library" + title count + a gear
-        // for Settings on top, the counted chips below. This replaces the old stack
-        // of the stock "Library" toolbar over a chips-only pill — LibraryTab hides
-        // its toolbar while this surface is showing. No Grid/Shelf toggle: Shelf is
-        // v1.1, so the seat stays empty rather than shipping a dead control.
+        // shadow, content scrolls beneath it): "My Library" + title count + actions
+        // on top, the counted chips and Grid/Shelf toggle below.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -375,9 +448,12 @@ fun LibraryHomeContent(
                 }
             }
             FlowRow(
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
                 HomeChipButton(
                     label = stringResource(MR.strings.all),
@@ -426,6 +502,10 @@ fun LibraryHomeContent(
                         onClick = { onChipChange(HomeChip.UpdateSoon) },
                     )
                 }
+                LibraryViewModeToggle(
+                    mode = viewMode,
+                    onModeChange = onViewModeChange,
+                )
             }
         }
     }
