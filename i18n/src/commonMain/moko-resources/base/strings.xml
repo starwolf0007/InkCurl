@@ -1284,4 +1284,17 @@
     <string name="storefront_offline">You’re offline. Recent reading is still available below.</string>
     <string name="storefront_empty">No recommendations from your enabled sources. Check Sources or try again.</string>
     <string name="storefront_open_failed">Couldn’t open this title. Try again.</string>
+    <string name="pref_source_health_diagnostics">Source health &amp; diagnostics</string>
+    <string name="pref_source_health_diagnostics_summary">Scan installed sources, migrate failing ones, and copy redacted local diagnostics</string>
+    <string name="action_scan_sources">Scan installed sources</string>
+    <string name="action_stop_scan">Stop scan</string>
+    <string name="action_copy_diagnostics">Copy redacted diagnostics</string>
+    <string name="action_migrate_source">Migrate</string>
+    <string name="source_health_scanning_progress">Scanning %1$d of %2$d sources…</string>
+    <string name="source_health_offline_notice">Device appears offline. Offline checks are not counted as dead sources.</string>
+    <string name="source_health_empty">Run a scan to check installed online sources (15s timeout, 16 MiB cap, no WebView popups).</string>
+    <string name="source_health_section_failing">Failing / dead sources (%1$d)</string>
+    <string name="source_health_section_other">Healthy, slow &amp; Cloudflare sources (%1$d)</string>
+    <string name="source_health_affected_titles">%1$d library titles</string>
+    <string name="diagnostics_copied_toast">Redacted diagnostics copied to clipboard</string>
 </resources>
