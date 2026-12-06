@@ -150,6 +150,39 @@ fun ImageViewer(
                     return@awaitEachGesture
                 }
 
+                // A running guided session takes the touch the way an open bubble does:
+                // directional swipes step between its stops - see ImageViewerState - and
+                // a tap ends it. No page turn, menu or zoom comes out of the same gesture.
+                if (state.guidedActive) {
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    firstDown.consume()
+                    var last = firstDown.position
+                    do {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        event.changes.fastForEach { it.consume() }
+                        event.changes.firstOrNull { it.id == firstDown.id }?.let { last = it.position }
+                    } while (event.changes.any { it.pressed })
+                    // The bubble swipe directions - see BubbleNavigation: a swipe towards
+                    // where reading goes next steps forward (right in a left-to-right
+                    // book, left in a right-to-left one), down a line is forward too.
+                    val dx = last.x - firstDown.position.x
+                    val dy = last.y - firstDown.position.y
+                    if (abs(dy) > 3 * touchSlop && abs(dy) > abs(dx)) {
+                        state.stepGuidedReading(forward = dy > 0f)
+                    } else if (abs(dx) > 3 * touchSlop && abs(dx) > abs(dy)) {
+                        state.stepGuidedReading(forward = if (state.isReversed) dx < 0f else dx > 0f)
+                    } else if (abs(dx) <= touchSlop && abs(dy) <= touchSlop) {
+                        state.endGuidedReading(restore = true)
+                    }
+                    val again = waitForDown(doubleTapTimeout) ?: return@awaitEachGesture
+                    again.consume()
+                    do {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        event.changes.fastForEach { it.consume() }
+                    } while (event.changes.any { it.pressed })
+                    return@awaitEachGesture
+                }
+
                 val wasScrolling = state.pageOffset != 0f
                 val pageTurnJob = state.animationJob
                 val page = state.getPage(0) ?: return@awaitEachGesture

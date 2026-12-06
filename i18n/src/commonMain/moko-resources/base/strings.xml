@@ -548,6 +548,8 @@
     <string name="pref_page_turn_sound_summary">A soft paper flip on every page turn. Follows the system sound volume, so silent mode mutes it</string>
     <string name="bubble_zoom_gesture_double_tap">Double tap</string>
     <string name="bubble_zoom_gesture_long_press">Long press</string>
+    <string name="guided_reading">Guided reading</string>
+    <string name="guided_reading_unavailable">Guided reading isn\'t available on this page</string>
     <string name="action_shift_spread">Shift spread pages</string>
     <string name="spread_shifted">Spread shifted by one page</string>
     <string name="spread_unshifted">Spread pairing restored</string>

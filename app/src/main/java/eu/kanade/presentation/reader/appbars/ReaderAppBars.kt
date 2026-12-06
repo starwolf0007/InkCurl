@@ -75,6 +75,7 @@ fun ReaderAppBars(
     onClickCropBorder: () -> Unit,
     onClickSettings: () -> Unit,
     onClickShiftSpread: (() -> Unit)? = null,
+    onClickGuidedReading: (() -> Unit)? = null,
 ) {
     val backgroundColor = MaterialTheme.colorScheme
         .surfaceColorAtElevation(3.dp)
@@ -175,6 +176,7 @@ fun ReaderAppBars(
                     onClickCropBorder = onClickCropBorder,
                     onClickSettings = onClickSettings,
                     onClickShiftSpread = onClickShiftSpread,
+                    onClickGuidedReading = onClickGuidedReading,
                 )
             }
         }

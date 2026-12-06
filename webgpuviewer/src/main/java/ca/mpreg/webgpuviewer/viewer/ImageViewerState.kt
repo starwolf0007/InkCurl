@@ -174,6 +174,7 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
 
             if (pageDelta != 0) {
                 dropBubble()
+                dropGuided()
                 // Dragged all the way over: the turn that a release or a tap reports happened
                 // under the finger instead.
                 if (turnHeld) onPageTurn?.runCatching { invoke() }
@@ -202,6 +203,7 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
         // its own transitionFromPage - set just before this call - cleared by that finally.
         val id = ++turn
         dropBubble()
+        dropGuided()
         turnHeld = false
         turnAuto = true
         onPageTurn?.runCatching { invoke() }
@@ -521,6 +523,55 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
         bubble = null
         releaseBubble(current)
         invalidate()
+    }
+
+    /** The guided reading session walking the current page's panels, if one is running. */
+    @Volatile
+    private var guidedSession: GuidedReadingSession? = null
+
+    /** True while a guided reading session is running on the current page. */
+    val guidedActive: Boolean get() = guidedSession != null
+
+    /**
+     * Begins guided reading on the current page: a session is built from the page's
+     * InkMap and its first stop framed. False, quietly and leaving no session, where the
+     * page cannot be walked - no InkMap yet, a spread side still undecoded, or the
+     * continuous viewer: see [GuidedReadingSession.begin].
+     */
+    suspend fun beginGuidedReading(): Boolean {
+        if (guidedSession != null) return false
+        val session = GuidedReadingSession.begin(this) ?: return false
+        guidedSession = session
+        if (!session.showCurrent()) {
+            guidedSession = null
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Steps the running session one stop [forward] (in reading order) or back; true when
+     * it moved. A step that cannot move - the end of the stops, or the session's page
+     * gone from under it - ends the session instead; at an end the page goes home, so
+     * stepping past the last panel hands the reader the page back whole.
+     */
+    fun stepGuidedReading(forward: Boolean): Boolean {
+        val session = guidedSession ?: return false
+        if (if (forward) session.next() else session.previous()) return true
+        val atEnd = if (forward) session.index >= session.size - 1 else session.index <= 0
+        endGuidedReading(restore = atEnd)
+        return false
+    }
+
+    /** Ends the running session, if any; [restore] sends the page home to its full view. */
+    fun endGuidedReading(restore: Boolean = false) {
+        guidedSession = null
+        if (restore) getPage(0)?.home()
+    }
+
+    /** Drops the session at once, for a page that is going away - see [dropBubble]. */
+    private fun dropGuided() {
+        guidedSession = null
     }
 
     private fun animateBubble(target: BubbleOverlay, to: Float, then: () -> Unit = {}) {
