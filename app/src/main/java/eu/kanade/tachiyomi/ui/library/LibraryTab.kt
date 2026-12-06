@@ -32,7 +32,9 @@ import eu.kanade.presentation.library.LibrarySettingsDialog
 import eu.kanade.presentation.library.components.LibraryContent
 import eu.kanade.presentation.library.components.LibraryHomeContent
 import eu.kanade.presentation.library.components.LibraryToolbar
+import eu.kanade.presentation.library.components.LibraryViewMode
 import eu.kanade.presentation.library.components.LocalComicsGuide
+import eu.kanade.presentation.library.components.SeriesDetailSheetModal
 import eu.kanade.presentation.manga.components.LibraryBottomActionMenu
 import eu.kanade.presentation.more.onboarding.GETTING_STARTED_URL
 import eu.kanade.presentation.util.Tab
@@ -55,9 +57,11 @@ import kotlinx.coroutines.launch
 import mihon.feature.migration.config.MigrationConfigScreen
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.category.model.Category
+import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.adaptive.LocalInkCurlWindowState
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
@@ -94,6 +98,7 @@ data object LibraryTab : Tab {
         val state by viewModel.state.collectAsStateWithLifecycle()
 
         val snackbarHostState = remember { SnackbarHostState() }
+        val windowState = LocalInkCurlWindowState.current
         val window = currentLibraryWindowState()
         val posture = window.libraryPosture()
         val layoutSnapshot by settingsViewModel.layoutPreferences.changes.collectAsStateWithLifecycle()
@@ -101,6 +106,43 @@ data object LibraryTab : Tab {
         val display = settingsViewModel.layoutPreferences.display(layoutSnapshot, posture, window.isLandscape)
         val showingHome = state.homeEnabled && state.searchQuery == null
         val maxColumns = ((window.windowSize.width.value - 32f) / 52f).toInt().coerceIn(1, 10)
+
+        val openChapterInReader: (Long, Long) -> Unit = { mangaId, chapterId ->
+            context.startActivity(ReaderActivity.newIntent(context, mangaId, chapterId))
+        }
+        val resumeManga: (Long, Chapter?) -> Unit = { mangaId, chapter ->
+            scope.launch {
+                val target = chapter ?: viewModel.getNextUnreadChapter(mangaId)
+                if (target != null) {
+                    openChapterInReader(target.mangaId, target.id)
+                } else {
+                    snackbarHostState.showSnackbar(
+                        context.stringResource(MR.strings.no_next_chapter),
+                    )
+                }
+            }
+        }
+        val onTryPageFitClick: () -> Unit = {
+            // TODO(Stage B): wire direct reader page-fit preview
+            scope.launch {
+                snackbarHostState.showSnackbar("Page fit preview coming in Stage B")
+            }
+        }
+
+        LaunchedEffect(windowState.canShowTwoPane, state.homeViewMode, state.homeItems, state.activeShelfIndex) {
+            if (windowState.canShowTwoPane && state.homeViewMode == LibraryViewMode.Shelf) {
+                val activeItem = state.homeItems.getOrNull(
+                    state.activeShelfIndex.coerceIn(0, state.homeItems.lastIndex.coerceAtLeast(0)),
+                )
+                if (activeItem != null) {
+                    if (state.detailSheetData?.manga?.id != activeItem.id) {
+                        viewModel.openSeriesDetail(activeItem)
+                    }
+                } else if (state.detailSheetData != null) {
+                    viewModel.dismissSeriesDetail()
+                }
+            }
+        }
 
         LaunchedEffect(layoutProblem) {
             val message = when (layoutProblem) {
@@ -255,6 +297,29 @@ data object LibraryTab : Tab {
                         onToggleMagazine = viewModel::toggleMagazine,
                         getLearnedAspect = viewModel::learnedCoverAspect,
                         onAspectLearned = viewModel::onCoverAspectLearned,
+                        viewMode = state.homeViewMode,
+                        onViewModeChange = viewModel::setHomeViewMode,
+                        activeShelfIndex = state.activeShelfIndex,
+                        onActiveShelfIndexChange = viewModel::setActiveShelfIndex,
+                        shelfResumeInfo = state.shelfResumeInfo,
+                        categoryLabelFor = viewModel::categoryLabelFor,
+                        onTapShelfCover = viewModel::openSeriesDetail,
+                        onResumeShelfItem = { item -> resumeManga(item.id, null) },
+                        inlineDetailData = state.detailSheetData.takeIf { windowState.canShowTwoPane },
+                        onInlineDetailResume = { chapter ->
+                            state.detailSheetData?.let { data -> resumeManga(data.manga.id, chapter) }
+                        },
+                        onInlineDetailKeep = {
+                            state.detailSheetData?.let { data ->
+                                viewModel.dismissSeriesDetail()
+                                navigator.push(MangaScreen(data.manga.id))
+                            }
+                        },
+                        onInlineDetailTryPageFit = onTryPageFitClick,
+                        onInlineDetailChapterClick = { chapter ->
+                            openChapterInReader(chapter.mangaId, chapter.id)
+                        },
+                        onInlineDetailClose = viewModel::dismissSeriesDetail,
                     )
                 }
                 else -> {
@@ -338,6 +403,28 @@ data object LibraryTab : Tab {
                 )
             }
             null -> {}
+        }
+
+        if (!windowState.canShowTwoPane) {
+            state.detailSheetData?.let { detailData ->
+                SeriesDetailSheetModal(
+                    data = detailData,
+                    onDismiss = viewModel::dismissSeriesDetail,
+                    onResumeClick = { chapter ->
+                        viewModel.dismissSeriesDetail()
+                        resumeManga(detailData.manga.id, chapter)
+                    },
+                    onKeepClick = {
+                        viewModel.dismissSeriesDetail()
+                        navigator.push(MangaScreen(detailData.manga.id))
+                    },
+                    onTryPageFitClick = onTryPageFitClick,
+                    onChapterClick = { chapter ->
+                        viewModel.dismissSeriesDetail()
+                        openChapterInReader(chapter.mangaId, chapter.id)
+                    },
+                )
+            }
         }
 
         BackHandler(enabled = state.selectionMode || state.searchQuery != null) {

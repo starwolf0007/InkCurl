@@ -22,8 +22,13 @@ import eu.kanade.domain.source.interactor.isMangaChipMember
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.library.components.HomeChip
 import eu.kanade.presentation.library.components.LibraryToolbarTitle
+import eu.kanade.presentation.library.components.LibraryViewMode
+import eu.kanade.presentation.library.components.SeriesDetailSheetData
+import eu.kanade.presentation.library.components.ShelfResumeInfo
+import eu.kanade.presentation.library.components.buildSurroundingChapterRows
 import eu.kanade.presentation.library.components.seriesProgressPercent
 import eu.kanade.presentation.manga.DownloadAction
+import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -37,6 +42,7 @@ import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.removeCovers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -132,6 +138,14 @@ class LibraryViewModel(
     private val activeCategoryIndex = MutableStateFlow(libraryPreferences.lastUsedCategory.get())
 
     private val homeChip = MutableStateFlow(HomeChip.All)
+
+    private val homeViewMode = MutableStateFlow(LibraryViewMode.Grid)
+
+    private val activeShelfIndex = MutableStateFlow(0)
+
+    private val detailSheetData = MutableStateFlow<SeriesDetailSheetData?>(null)
+
+    private var detailLoadJob: Job? = null
 
     private val homeData = combine(
         uiPreferences.libraryHomeEnabled.changes(),
@@ -247,7 +261,8 @@ class LibraryViewModel(
         combine(searchQuery, selection, dialog, ::Triple),
         combine(activeCategoryIndex, displayPreferences, ::Pair),
         homeData,
-    ) { library, (searchQuery, selection, dialog), (activeCategoryIndex, display), home ->
+        combine(homeViewMode, activeShelfIndex, detailSheetData, ::Triple),
+    ) { library, (searchQuery, selection, dialog), (activeCategoryIndex, display), home, (viewMode, shelfIndex, detailData) ->
         val favoritesById = library?.data?.favoritesById.orEmpty()
         val orderedHomeItems = library?.homeIds.orEmpty().mapNotNull { favoritesById[it] }
         val orderedHomeIds = library?.homeIds.orEmpty().toHashSet()
@@ -283,6 +298,30 @@ class LibraryViewModel(
             },
             HomeChip.Magazines to magazineItems.size,
         )
+        val shelfResumeInfoByManga = buildMap {
+            home.continueReading.forEach { entry ->
+                if (entry.chapterNumber >= 0.0) {
+                    put(
+                        entry.mangaId,
+                        ShelfResumeInfo(
+                            chapterLabel = "Ch. ${formatChapterNumber(entry.chapterNumber)}",
+                            isNextUp = false,
+                        ),
+                    )
+                }
+            }
+            favoritesById.forEach { (mangaId, item) ->
+                if (mangaId !in this && item.libraryManga.hasStarted && item.libraryManga.unreadCount > 0) {
+                    put(
+                        mangaId,
+                        ShelfResumeInfo(
+                            chapterLabel = "${item.libraryManga.unreadCount} unread",
+                            isNextUp = true,
+                        ),
+                    )
+                }
+            }
+        }
         State(
             isLoading = library == null,
             searchQuery = searchQuery,
@@ -322,6 +361,10 @@ class LibraryViewModel(
                 ) ?: return@mapNotNull null
                 entry.mangaId to percent
             }.toMap(),
+            homeViewMode = viewMode,
+            activeShelfIndex = shelfIndex,
+            detailSheetData = detailData,
+            shelfResumeInfo = shelfResumeInfoByManga,
         )
     }
         .stateIn(viewModelScope + subscriberGate, subscriberGate.whileSubscribed(5.seconds), State())
@@ -661,6 +704,11 @@ class LibraryViewModel(
         return withContext(Dispatchers.Default) { chapters.getNextUnread(manga, downloadManager) }
     }
 
+    suspend fun getNextUnreadChapter(mangaId: Long): Chapter? {
+        val manga = state.value.libraryData.favoritesById[mangaId]?.libraryManga?.manga ?: return null
+        return getNextUnreadChapter(manga)
+    }
+
     /**
      * Queues the amount specified of unread chapters from the list of selected manga
      */
@@ -808,6 +856,103 @@ class LibraryViewModel(
 
     fun setHomeChip(chip: HomeChip) {
         homeChip.update { chip }
+        activeShelfIndex.update { 0 }
+    }
+
+    fun setHomeViewMode(mode: LibraryViewMode) {
+        homeViewMode.update { mode }
+        if (mode != LibraryViewMode.Shelf) {
+            dismissSeriesDetail()
+        }
+    }
+
+    fun setActiveShelfIndex(index: Int) {
+        activeShelfIndex.update { index.coerceAtLeast(0) }
+    }
+
+    fun categoryLabelFor(item: LibraryItem): String {
+        val home = homeData.value
+        if (item.id in home.magazineIds) return "Magazines"
+        val sourceTags = SourceTags(
+            comicsSourceIds = home.comicsSourceIds,
+            mangaSourceIds = home.mangaSourceIds,
+        )
+        return if (item.libraryManga.isComicsChipMember(sourceTags)) {
+            "Comics"
+        } else {
+            "Manga"
+        }
+    }
+
+    fun openSeriesDetail(item: LibraryItem) {
+        detailLoadJob?.cancel()
+        detailLoadJob = viewModelScope.launch(Dispatchers.IO) {
+            val manga = item.libraryManga.manga
+            val chapters = getChaptersByMangaId.await(item.id)
+            val downloadedChapterIds = chapters
+                .filter { chapter ->
+                    downloadManager.isChapterDownloaded(
+                        chapter.name,
+                        chapter.scanlator,
+                        chapter.url,
+                        manga.remoteTitle,
+                        manga.source,
+                    )
+                }
+                .mapTo(mutableSetOf()) { it.id }
+
+            val historyEntry = homeData.value.continueReading.firstOrNull { it.mangaId == item.id }
+            val lastReadChapter = historyEntry?.let { entry ->
+                chapters.firstOrNull { it.id == entry.chapterId }
+            } ?: chapters
+                .filter { it.read || it.lastPageRead > 0L }
+                .maxByOrNull { if (it.isRecognizedNumber) it.chapterNumber else Double.NEGATIVE_INFINITY }
+
+            val lastReadPageNumber = lastReadChapter?.let { (it.lastPageRead + 1).toInt().coerceAtLeast(1) }
+            val nextUpChapter = chapters.getNextUnread(manga, downloadManager)
+
+            val lastReadChapterLabel = lastReadChapter?.let { ch ->
+                if (ch.isRecognizedNumber) {
+                    "Ch. ${formatChapterNumber(ch.chapterNumber)}"
+                } else {
+                    ch.name.trim().ifBlank { null }
+                }
+            }
+            val nextUpChapterLabel = nextUpChapter?.let { ch ->
+                if (ch.isRecognizedNumber) {
+                    "Ch. ${formatChapterNumber(ch.chapterNumber)}"
+                } else {
+                    ch.name.trim().ifBlank { null }
+                }
+            }
+
+            val surroundingChapters = buildSurroundingChapterRows(
+                chapters = chapters,
+                downloadedChapterIds = downloadedChapterIds,
+                lastReadChapterId = lastReadChapter?.id,
+                nextUpChapterId = nextUpChapter?.id,
+            )
+
+            detailSheetData.value = SeriesDetailSheetData(
+                manga = manga,
+                categoryLabel = categoryLabelFor(item),
+                totalChapters = item.libraryManga.totalChapters,
+                downloadedCount = downloadedChapterIds.size,
+                unreadCount = item.libraryManga.unreadCount,
+                lastReadChapterLabel = lastReadChapterLabel,
+                lastReadPageNumber = lastReadPageNumber,
+                nextUpChapter = nextUpChapter,
+                nextUpChapterLabel = nextUpChapterLabel,
+                surroundingChapters = surroundingChapters,
+                learnedAspect = learnedCoverAspect(item.id),
+            )
+        }
+    }
+
+    fun dismissSeriesDetail() {
+        detailLoadJob?.cancel()
+        detailLoadJob = null
+        detailSheetData.value = null
     }
 
     fun toggleMagazine(mangaId: Long) {
@@ -1026,6 +1171,10 @@ class LibraryViewModel(
         val continueReading: List<HistoryWithRelations> = emptyList(),
         val continueReadingPages: Map<Long, Long> = emptyMap(),
         val continueReadingProgress: Map<Long, Int> = emptyMap(),
+        val homeViewMode: LibraryViewMode = LibraryViewMode.Grid,
+        val activeShelfIndex: Int = 0,
+        val detailSheetData: SeriesDetailSheetData? = null,
+        val shelfResumeInfo: Map<Long, ShelfResumeInfo> = emptyMap(),
     ) {
         val displayedCategories: List<Category> = groupedFavorites.keys.toList()
 
