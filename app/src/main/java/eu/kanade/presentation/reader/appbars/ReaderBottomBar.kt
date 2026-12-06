@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.LocalLibrary
 import mihon.icons.materialsymbols.rounded.Settings
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -29,6 +30,8 @@ fun ReaderBottomBar(
     modifier: Modifier = Modifier,
     /** Null where there is no spread to shift - a single page, or a webtoon. */
     onClickShiftSpread: (() -> Unit)? = null,
+    /** Null where guided reading cannot run - the classic and continuous viewers. */
+    onClickGuidedReading: (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -62,6 +65,15 @@ fun ReaderBottomBar(
                 Icon(
                     painter = painterResource(R.drawable.ic_shift_spread_24dp),
                     contentDescription = stringResource(MR.strings.action_shift_spread),
+                )
+            }
+        }
+
+        if (onClickGuidedReading != null) {
+            IconButton(onClick = onClickGuidedReading) {
+                Icon(
+                    imageVector = MaterialSymbols.Rounded.LocalLibrary,
+                    contentDescription = stringResource(MR.strings.guided_reading),
                 )
             }
         }

@@ -35,6 +35,9 @@ dependencies {
     implementation(libs.androidx.core)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.kotlinx.coroutines.core)
+
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 /** Unpacks the release's prebuilt libresize.so, one per ABI, as a jniLibs directory. */

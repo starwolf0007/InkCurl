@@ -648,6 +648,11 @@ class ReaderActivity : BaseActivity() {
                     menuToggleToast = toast(if (shifted) MR.strings.spread_shifted else MR.strings.spread_unshifted)
                 }
             },
+            // The paged WebGPU viewer only: the continuous one scrolls, and
+            // GuidedReadingSession.begin declines its state outright.
+            onClickGuidedReading = (state.viewer as? WebGpuViewer)?.takeIf { !it.isContinuous }?.let { viewer ->
+                { viewer.toggleGuidedReading() }
+            },
         )
     }
 

@@ -2970,12 +2970,57 @@ open class WebGpuViewer(
     }
 
     /**
+     * Starts guided reading on the current page, or ends the running session and gives
+     * the page back whole. A page that cannot be walked - no InkMap yet, a spread side
+     * undecoded - declines with a toast rather than silence behind a menu button. The
+     * menu closes behind a session that starts, so the next tap on the page belongs to
+     * the session (where a tap ends it), not to menu dismissal.
+     */
+    fun toggleGuidedReading() {
+        if (pager.state.guidedActive) {
+            pager.state.endGuidedReading(restore = true)
+            return
+        }
+        scope.launch {
+            if (!pager.state.beginGuidedReading()) {
+                activity.toast(MR.strings.guided_reading_unavailable)
+            }
+        }
+        if (activity.viewModel.state.value.menuVisible) activity.toggleMenu()
+    }
+
+    /**
      * Called from the containing activity when a key [event] is received. It should return true
      * if the event was handled, false otherwise.
      */
     override fun handleKeyEvent(event: KeyEvent): Boolean {
         val isUp = event.action == KeyEvent.ACTION_UP
         val ctrlPressed = event.metaState.and(KeyEvent.META_CTRL_ON) > 0
+        // While a guided session runs, the step keys walk it instead of turning pages.
+        // The key is consumed either way, so the press that ends a session at its last
+        // stop doesn't also turn the page under the reader. Volume keys are untouched:
+        // they still turn pages, and a page turn drops the session like a drag does.
+        if (pager.state.guidedActive) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (isUp) {
+                        val forward = (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) != isReversed
+                        pager.state.stepGuidedReading(forward)
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    if (isUp) pager.state.stepGuidedReading(forward = true)
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_PAGE_UP -> {
+                    if (isUp) pager.state.stepGuidedReading(forward = false)
+                    return true
+                }
+            }
+        }
         when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN -> {
                 if (!config.volumeKeysEnabled || activity.viewModel.state.value.menuVisible) {
