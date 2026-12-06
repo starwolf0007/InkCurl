@@ -1258,4 +1258,13 @@
     <string name="reader_profile_no_badges">No badges yet.</string>
     <string name="reader_profile_load_failed">Could not open the local profile.</string>
     <string name="reader_profile_save_failed">Could not save the profile. Try again.</string>
+    <string name="storefront_popular">Popular Now</string>
+    <string name="storefront_highlights">Genre Highlights</string>
+    <string name="storefront_action">Action</string>
+    <string name="storefront_fantasy">Fantasy</string>
+    <string name="storefront_romance">Romance</string>
+    <string name="storefront_no_genre_titles">No tagged titles from your sources yet.</string>
+    <string name="storefront_offline">You’re offline. Recent reading is still available below.</string>
+    <string name="storefront_empty">No recommendations from your enabled sources. Check Sources or try again.</string>
+    <string name="storefront_open_failed">Couldn’t open this title. Try again.</string>
 </resources>
