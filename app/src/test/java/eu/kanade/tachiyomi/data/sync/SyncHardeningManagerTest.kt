@@ -591,13 +591,18 @@ class SyncHardeningManagerTest {
 
     /**
      * A [SyncFileStore] with one byte map per folder, an operation ledger
-     * and a one-shot write gate. The write resolves its folder when it
-     * runs — after the gate — mirroring [SafSyncFileStore], which reads
-     * the picked-folder preference at write time.
+     * and a one-shot write gate. Reads and standalone writes resolve
+     * [currentFolder] when they run; a conditional write is bound to the
+     * folder of the most recent read, mirroring [SafSyncFileStore]'s H2
+     * binding — the gate still parks it until the test releases it, but a
+     * folder picked while it is parked cannot redirect it.
      */
     private class FolderAwareFileStore : SyncFileStore {
         val contents = mutableMapOf<String, String?>()
         var currentFolder: String = "A"
+
+        /** The folder of the most recent read: a conditional write is bound to it (H2). */
+        private var readFolder: String? = null
         val ledger = mutableListOf<Pair<String, String>>()
         val failWritesFor = mutableSetOf<String>()
         var nextWriteGate: CompletableDeferred<Unit>? = null
@@ -619,6 +624,7 @@ class SyncHardeningManagerTest {
 
         override suspend fun read(): SyncFileStore.ReadResult {
             ledger += currentFolder to "read"
+            readFolder = currentFolder
             val content = contents[currentFolder]
             return if (content == null) {
                 SyncFileStore.ReadResult.NotFound
@@ -637,16 +643,17 @@ class SyncHardeningManagerTest {
         }
 
         /**
-         * The precondition is checked when the write LANDS — after the gate,
-         * against the folder resolved then — mirroring [SafSyncFileStore],
-         * which re-reads the file right before it writes.
+         * The precondition is checked when the write LANDS — after the
+         * gate — against the folder the pass read from, mirroring
+         * [SafSyncFileStore], which re-reads the file right before it
+         * writes, in the folder its expected read came from.
          */
         override suspend fun writeIfUnchanged(
             text: String,
             expected: SyncFileStore.ReadResult,
         ): SyncFileStore.WriteResult {
             awaitGate()
-            val folder = currentFolder
+            val folder = readFolder ?: currentFolder
             val current = contents[folder]?.let { SyncFileStore.ReadResult.Content(it) }
                 ?: SyncFileStore.ReadResult.NotFound
             if (forcedConflicts > 0) {

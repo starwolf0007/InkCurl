@@ -26,6 +26,10 @@ interface SyncFileStore {
      * untouched, so a stale pass can never overwrite another device's
      * newer write with a merge of data that predates it.
      *
+     * The write is addressed to the folder that [read] read from (H2):
+     * a folder picked after the read does not redirect it, so a pass can
+     * never land its merge in a folder it did not read.
+     *
      * The default has no precondition and defers to [write]: stores that
      * can compare (see [SafSyncFileStore]) override it. A check followed by
      * a write is not atomic on a document provider, so this narrows the
@@ -84,9 +88,61 @@ class SafSyncFileStore(
     private val provider: SyncDocumentProvider,
 ) : SyncFileStore {
 
-    override suspend fun read(): SyncFileStore.ReadResult = withContext(Dispatchers.IO) {
+    /**
+     * H2: the tree the most recent [read] addressed. A conditional write
+     * belongs to the pass that produced its `expected` read, so both its
+     * precondition re-read and the write itself are addressed to that
+     * tree — a folder picked after the read cannot redirect them. A
+     * later [read] re-binds it. A standalone [write] is its own
+     * operation and uses the folder picked when it runs.
+     */
+    @Volatile
+    private var lastReadTreeUri: String? = null
+
+    override suspend fun read(): SyncFileStore.ReadResult {
         val treeUri = preferences.syncFolderUri.get()
-        if (treeUri.isBlank()) return@withContext SyncFileStore.ReadResult.NoFolder
+        if (treeUri.isBlank()) return SyncFileStore.ReadResult.NoFolder
+        lastReadTreeUri = treeUri
+        return readFrom(treeUri)
+    }
+
+    override suspend fun write(text: String): Boolean {
+        val treeUri = preferences.syncFolderUri.get()
+        if (treeUri.isBlank()) return false
+        return writeTo(treeUri, text)
+    }
+
+    override suspend fun writeIfUnchanged(
+        text: String,
+        expected: SyncFileStore.ReadResult,
+    ): SyncFileStore.WriteResult {
+        // Bound to the folder the expected read came from (see
+        // [lastReadTreeUri]): the comparison re-reads through that same
+        // folder, so it sees what the write would be replacing, and the
+        // write lands there too — never in a folder picked mid-pass.
+        val treeUri = lastReadTreeUri ?: preferences.syncFolderUri.get()
+        if (treeUri.isBlank()) return SyncFileStore.WriteResult.Failed
+        val current = readFrom(treeUri)
+        if (current != expected) {
+            return when (current) {
+                is SyncFileStore.ReadResult.Content,
+                SyncFileStore.ReadResult.NotFound,
+                -> SyncFileStore.WriteResult.Conflict
+                // The folder went away or cannot be read: that is a failure,
+                // not a changed file, and retrying the merge cannot help.
+                SyncFileStore.ReadResult.NoFolder,
+                SyncFileStore.ReadResult.Unavailable,
+                -> SyncFileStore.WriteResult.Failed
+            }
+        }
+        return if (writeTo(treeUri, text)) {
+            SyncFileStore.WriteResult.Written
+        } else {
+            SyncFileStore.WriteResult.Failed
+        }
+    }
+
+    private suspend fun readFrom(treeUri: String): SyncFileStore.ReadResult = withContext(Dispatchers.IO) {
         try {
             if (provider.queryTreeRoot(treeUri) == null) {
                 return@withContext SyncFileStore.ReadResult.Unavailable
@@ -103,9 +159,7 @@ class SafSyncFileStore(
         }
     }
 
-    override suspend fun write(text: String): Boolean = withContext(Dispatchers.IO) {
-        val treeUri = preferences.syncFolderUri.get()
-        if (treeUri.isBlank()) return@withContext false
+    private suspend fun writeTo(treeUri: String, text: String): Boolean = withContext(Dispatchers.IO) {
         try {
             if (provider.queryTreeRoot(treeUri) == null) return@withContext false
             val fileUri = resolveFileUri(treeUri, create = true) ?: return@withContext false
@@ -127,29 +181,6 @@ class SafSyncFileStore(
             logcat(LogPriority.ERROR, e) { "Failed to write sync file" }
             false
         }
-    }
-
-    override suspend fun writeIfUnchanged(
-        text: String,
-        expected: SyncFileStore.ReadResult,
-    ): SyncFileStore.WriteResult {
-        // A fresh read through the same resolution as every other call, so
-        // the comparison sees what a write would be replacing. Content is a
-        // data class: equal text is an unchanged file.
-        val current = read()
-        if (current != expected) {
-            return when (current) {
-                is SyncFileStore.ReadResult.Content,
-                SyncFileStore.ReadResult.NotFound,
-                -> SyncFileStore.WriteResult.Conflict
-                // The folder went away or cannot be read: that is a failure,
-                // not a changed file, and retrying the merge cannot help.
-                SyncFileStore.ReadResult.NoFolder,
-                SyncFileStore.ReadResult.Unavailable,
-                -> SyncFileStore.WriteResult.Failed
-            }
-        }
-        return if (write(text)) SyncFileStore.WriteResult.Written else SyncFileStore.WriteResult.Failed
     }
 
     /**

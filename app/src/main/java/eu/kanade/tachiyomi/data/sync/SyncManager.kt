@@ -252,9 +252,20 @@ class SyncManager(
      * than overwrite that write with a merge of older data (H3). Bounded:
      * a file that keeps changing ends as FAILED, with the published record
      * untouched, and the next pass tries again.
+     *
+     * The whole retry session is bound to the folder picked when it
+     * started (H2): the identity is re-checked before every attempt, and
+     * a folder picked mid-session aborts the retries instead of letting
+     * them re-read the new folder and write this session's merge into it.
+     * The next [syncNow] re-binds to the new folder.
      */
     private suspend fun doSync(): Outcome {
+        val sessionFolderUri = preferences.syncFolderUri.get()
         repeat(MAX_WRITE_ATTEMPTS) { attempt ->
+            if (preferences.syncFolderUri.get() != sessionFolderUri) {
+                logcat(LogPriority.WARN) { "Sync folder changed during the pass; aborting retries" }
+                return Outcome.FAILED
+            }
             val outcome = syncPass()
             if (outcome != null) return outcome
             logcat(LogPriority.WARN) { "Sync file changed during the pass (attempt ${attempt + 1}); retrying" }
