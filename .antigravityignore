@@ -1,0 +1,30 @@
+# InkCurl — .antigravityignore (repo root)
+# Keeps the agent from indexing build output and caches on every turn.
+
+# VCS + IDE
+.git/
+.idea/
+*.iml
+
+# Gradle / Kotlin build system
+.gradle/
+.kotlin/
+**/build/
+.cxx/
+**/.cxx/
+local.properties
+
+# Build outputs
+**/*.apk
+**/*.aab
+**/*.ap_
+captures/
+
+# Test + lint reports (regenerated, never source)
+**/test-results/
+**/reports/
+**/outputs/logs/
+
+# Misc caches
+.kotlin/
+**/.cxx/
