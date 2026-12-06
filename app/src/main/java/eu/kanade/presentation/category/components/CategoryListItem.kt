@@ -16,6 +16,7 @@ import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Delete
 import mihon.icons.materialsymbols.rounded.DragHandle
 import mihon.icons.materialsymbols.rounded.Edit
+import mihon.icons.materialsymbols.rounded.PushPin
 import mihon.icons.materialsymbols.rounded.Visibility
 import mihon.icons.materialsymbols.rounded.VisibilityOff
 import sh.calvin.reorderable.ReorderableCollectionItemScope
@@ -30,6 +31,7 @@ fun ReorderableCollectionItemScope.CategoryListItem(
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onToggleHidden: () -> Unit,
+    onTogglePinned: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     ElevatedCard(modifier = modifier) {
@@ -60,6 +62,23 @@ fun ReorderableCollectionItemScope.CategoryListItem(
                     androidx.compose.ui.graphics.Color.Unspecified
                 },
             )
+            IconButton(onClick = onTogglePinned) {
+                Icon(
+                    imageVector = MaterialSymbols.Rounded.PushPin,
+                    contentDescription = stringResource(
+                        if (category.isPinned) {
+                            MR.strings.action_unpin_category
+                        } else {
+                            MR.strings.action_pin_category
+                        },
+                    ),
+                    tint = if (category.isPinned) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
             IconButton(onClick = onToggleHidden) {
                 Icon(
                     imageVector = if (category.isHidden) {

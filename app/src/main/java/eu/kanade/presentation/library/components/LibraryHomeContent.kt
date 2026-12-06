@@ -83,6 +83,8 @@ enum class HomeChip {
     Manga,
     Comics,
     Magazines,
+    Hot,
+    UpdateSoon,
 }
 
 // Fallback top reservation used only until the header pill reports its real
@@ -209,6 +211,8 @@ fun LibraryHomeContent(
                                 HomeChip.Manga -> stringResource(MR.strings.label_manga)
                                 HomeChip.Comics -> stringResource(MR.strings.label_comics)
                                 HomeChip.Magazines -> stringResource(MR.strings.label_your_magazines)
+                                HomeChip.Hot -> stringResource(MR.strings.label_chip_hot)
+                                HomeChip.UpdateSoon -> stringResource(MR.strings.label_chip_update_soon)
                             },
                             style = SectionHeaderStyle,
                             modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
@@ -402,6 +406,24 @@ fun LibraryHomeContent(
                         count = magazineCount,
                         selected = chip == HomeChip.Magazines,
                         onClick = { onChipChange(HomeChip.Magazines) },
+                    )
+                }
+                val hotCount = chipCounts[HomeChip.Hot] ?: 0
+                if (hotCount > 0) {
+                    HomeChipButton(
+                        label = stringResource(MR.strings.label_chip_hot),
+                        count = hotCount,
+                        selected = chip == HomeChip.Hot,
+                        onClick = { onChipChange(HomeChip.Hot) },
+                    )
+                }
+                val updateSoonCount = chipCounts[HomeChip.UpdateSoon] ?: 0
+                if (updateSoonCount > 0) {
+                    HomeChipButton(
+                        label = stringResource(MR.strings.label_chip_update_soon),
+                        count = updateSoonCount,
+                        selected = chip == HomeChip.UpdateSoon,
+                        onClick = { onChipChange(HomeChip.UpdateSoon) },
                     )
                 }
             }
@@ -878,7 +900,9 @@ private fun HomeMetaPills(item: LibraryItem) {
         badges.unreadCount <= 0 &&
         badges.downloadCount <= 0 &&
         !badges.isLocal &&
-        badges.sourceLanguage.isEmpty()
+        badges.sourceLanguage.isEmpty() &&
+        !badges.isHot &&
+        !badges.isUpdateSoon
     ) {
         return
     }
@@ -889,6 +913,15 @@ private fun HomeMetaPills(item: LibraryItem) {
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (badges.isHot) {
+            MetaPill(
+                text = stringResource(MR.strings.label_chip_hot),
+                contentColor = MaterialTheme.colorScheme.primary,
+            )
+        }
+        if (badges.isUpdateSoon) {
+            MetaPill(text = stringResource(MR.strings.label_chip_update_soon))
+        }
         if (badges.unreadCount > 0) {
             MetaPill(text = stringResource(MR.strings.home_unread_pill, badges.unreadCount.toInt()))
         }
@@ -905,11 +938,14 @@ private fun HomeMetaPills(item: LibraryItem) {
 }
 
 @Composable
-private fun MetaPill(text: String) {
+private fun MetaPill(
+    text: String,
+    contentColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
     Surface(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.paperElevatedColor,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        contentColor = contentColor,
     ) {
         Text(
             text = text,

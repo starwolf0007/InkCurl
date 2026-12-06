@@ -13,6 +13,7 @@ import eu.kanade.presentation.category.CategoryScreen
 import eu.kanade.presentation.category.components.CategoryCreateDialog
 import eu.kanade.presentation.category.components.CategoryDeleteDialog
 import eu.kanade.presentation.category.components.CategoryRenameDialog
+import eu.kanade.presentation.category.components.SmartCategorizeDialog
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.flow.collectLatest
@@ -42,6 +43,9 @@ class CategoryScreen : Screen() {
             onClickDelete = { viewModel.showDialog(CategoryDialog.Delete(it)) },
             onChangeOrder = viewModel::changeOrder,
             onClickToggleHidden = viewModel::toggleHidden,
+            onClickTogglePinned = viewModel::togglePinned,
+            onClickSmartCategorize = viewModel::openSmartCategorize,
+            onClickUndoSmartCategorize = viewModel::undoSmartCategorize,
             navigateUp = navigator::pop,
         )
 
@@ -67,6 +71,16 @@ class CategoryScreen : Screen() {
                     onDismissRequest = viewModel::dismissDialog,
                     onDelete = { viewModel.deleteCategory(dialog.category.id) },
                     category = dialog.category.name,
+                )
+            }
+            CategoryDialog.SmartCategorize -> {
+                SmartCategorizeDialog(
+                    rules = successState.smartRules,
+                    plan = successState.smartPreview.plan,
+                    isComputing = successState.smartPreview.isComputing,
+                    onToggleRule = viewModel::toggleSmartRule,
+                    onApply = viewModel::confirmSmartCategorize,
+                    onDismissRequest = viewModel::dismissDialog,
                 )
             }
         }

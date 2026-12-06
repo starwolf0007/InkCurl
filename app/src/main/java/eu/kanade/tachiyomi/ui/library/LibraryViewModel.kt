@@ -73,6 +73,8 @@ import tachiyomi.domain.history.interactor.GetNextChapters
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.library.model.LibrarySort
+import tachiyomi.domain.library.model.isHot
+import tachiyomi.domain.library.model.isUpdateSoon
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.model.Manga
@@ -270,6 +272,8 @@ class LibraryViewModel(
             // The Magazines chip filters the home list to magazine titles — the
             // same list the "Your Magazines" section shows.
             HomeChip.Magazines -> magazineItems
+            HomeChip.Hot -> orderedHomeItems.filter { it.badges.isHot }
+            HomeChip.UpdateSoon -> orderedHomeItems.filter { it.badges.isUpdateSoon }
         }
         // Live chip counts from the same lists the chips filter to, so a count
         // can never disagree with what tapping the chip shows.
@@ -282,6 +286,8 @@ class LibraryViewModel(
                 it.libraryManga.isComicsChipMember(sourceTags)
             },
             HomeChip.Magazines to magazineItems.size,
+            HomeChip.Hot to orderedHomeItems.count { it.badges.isHot },
+            HomeChip.UpdateSoon to orderedHomeItems.count { it.badges.isUpdateSoon },
         )
         State(
             isLoading = library == null,
@@ -610,6 +616,7 @@ class LibraryViewModel(
                 .mapTo(mutableSetOf()) { it.manga.source }
                 .associateWith { sourceManager.getOrStub(it) }
             val downloadCounts = downloadManager.getDownloadCounts(libraryManga.map { it.manga })
+            val nowMillis = System.currentTimeMillis()
             libraryManga.map { manga ->
                 val source = sources.getValue(manga.manga.source)
                 val downloadCount = downloadCounts.getValue(manga.id)
@@ -641,6 +648,8 @@ class LibraryViewModel(
                         } else {
                             ""
                         },
+                        isHot = manga.isHot(nowMillis),
+                        isUpdateSoon = manga.isUpdateSoon(nowMillis),
                     ),
                 )
             }

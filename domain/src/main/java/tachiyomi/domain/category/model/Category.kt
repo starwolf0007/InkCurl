@@ -26,10 +26,25 @@ data class Category(
         flags = if (hidden) flags or HIDDEN_FLAG else flags and HIDDEN_FLAG.inv(),
     )
 
+    /**
+     * A pinned category is user-locked against Smart Categorizer automation:
+     * rules never re-sort, refill, add to, or remove titles from a pinned category.
+     * Lives in bit 8 of [flags], outside the sort masks (bits 2–6) and [HIDDEN_FLAG] (bit 7).
+     */
+    val isPinned: Boolean
+        get() = flags and PINNED_FLAG != 0L
+
+    fun withPinned(pinned: Boolean): Category = copy(
+        flags = if (pinned) flags or PINNED_FLAG else flags and PINNED_FLAG.inv(),
+    )
+
     companion object {
         const val UNCATEGORIZED_ID = 0L
 
         /** Bit 7 of [flags]; sort type/direction masks cover bits 2–6 only. */
         const val HIDDEN_FLAG = 0b10000000L
+
+        /** Bit 8 of [flags]; locks custom/hand-ordered categories from Smart Categorizer rules. */
+        const val PINNED_FLAG = 0b100000000L
     }
 }
