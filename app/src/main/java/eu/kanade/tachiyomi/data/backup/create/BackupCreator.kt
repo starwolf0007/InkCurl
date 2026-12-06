@@ -20,6 +20,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSource
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
+import eu.kanade.tachiyomi.data.library.LayoutPreferenceStore
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import okio.buffer
@@ -52,6 +53,7 @@ class BackupCreator(
     private val extensionStoresBackupCreator: ExtensionStoresBackupCreator,
     private val sourcesBackupCreator: SourcesBackupCreator,
     private val backupFileValidator: BackupFileValidator,
+    private val layoutPreferences: LayoutPreferenceStore,
 ) {
     @AssistedFactory
     fun interface Factory {
@@ -92,6 +94,11 @@ class BackupCreator(
                 backupPreferences = backupAppPreferences(options),
                 backupExtensionStores = backupExtensionStores(options),
                 backupSourcePreferences = backupSourcePreferences(options),
+                layoutPreferences = if (options.appSettings) {
+                    layoutPreferences.exportLayout(includeCategories = options.categories)?.toString()
+                } else {
+                    null
+                },
             )
 
             val byteArray = parser.encodeToByteArray(Backup.serializer(), backup)

@@ -313,6 +313,7 @@ class SyncLibraryRoundTripTest {
             fileStore = store,
             preferences = SyncPreferences(InMemoryPreferenceStore()),
             appScope = appScope,
+            layoutPreferences = emptyLayoutPreferences(),
         ).also { it.nowMillis = { nowMillisValue } }
 
         fun addCategory(name: String, flags: Long = 0): Category {

@@ -1,6 +1,12 @@
 package eu.kanade.tachiyomi.data.sync
 
+import eu.kanade.tachiyomi.data.library.LayoutPreferenceStore
+import eu.kanade.tachiyomi.data.library.LayoutPreferenceTransfer
 import io.kotest.matchers.shouldBe
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
 import java.time.Instant
 import java.util.Date
 import kotlinx.coroutines.CoroutineScope
@@ -10,6 +16,8 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterRemoteUpdate
@@ -38,6 +46,31 @@ import tachiyomi.domain.manga.repository.MangaRepository
  * the real production code.
  */
 class SyncManagerTest {
+
+    @Test
+    fun `layout preferences apply only after successful conditional publication`() = runTest {
+        val key = LayoutPreferenceTransfer.BLOCK
+        val layout = Json.parseToJsonElement(
+            """{"version":1,"categories":{},"profiles":{"TabletLandscape":{"columns":5,"updatedAt":123}}}""",
+        ) as JsonObject
+        val store = FakeSyncFileStore(
+            content = SyncFileCodec.encode(SyncFileData(unknownFields = mapOf(key to layout))),
+            writeSucceeds = false,
+        )
+        val layoutPreferences = emptyLayoutPreferences()
+        every { layoutPreferences.acceptsPortable(layout) } returns true
+        coEvery { layoutPreferences.importLayout(layout) } returns Unit
+        val device = FakeDevice(store, emptyList(), emptyList(), emptyList(), layoutPreferences = layoutPreferences)
+
+        device.manager.syncNow() shouldBe SyncManager.Outcome.FAILED
+        coVerify(exactly = 0) { layoutPreferences.importLayout(any(), any()) }
+
+        store.writeSucceeds = true
+        device.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+        coVerify(exactly = 1) { layoutPreferences.importLayout(layout) }
+        val published = SyncFileCodec.decode(checkNotNull(store.content)) as SyncFileCodec.ParseResult.Ok
+        published.data.unknownFields[key] shouldBe layout
+    }
 
     // region Round trip
 
@@ -449,6 +482,7 @@ class SyncManagerTest {
         chapters: List<Chapter>,
         histories: List<History>,
         appScope: CoroutineScope = CoroutineScope(SupervisorJob()),
+        layoutPreferences: LayoutPreferenceStore = emptyLayoutPreferences(),
     ) {
         val chapterRepo = FakeChapterRepository(chapters)
         private val historyRepo = FakeHistoryRepository(
@@ -468,6 +502,7 @@ class SyncManagerTest {
             fileStore = store,
             preferences = preferences,
             appScope = appScope,
+            layoutPreferences = layoutPreferences,
         )
 
         fun chapter(id: Long): Chapter = chapterRepo.chapters.getValue(id)
@@ -637,4 +672,8 @@ class SyncManagerTest {
         const val T2_ISO = "2026-12-01T10:00:00Z"
         const val T3_ISO = "2026-12-01T12:00:00Z"
     }
+}
+
+internal fun emptyLayoutPreferences(): LayoutPreferenceStore = mockk {
+    coEvery { exportLayout() } returns null
 }

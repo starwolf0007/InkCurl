@@ -17,6 +17,7 @@ import eu.kanade.tachiyomi.data.backup.restore.restorers.ExtensionStoreRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.download.DownloadCache
+import eu.kanade.tachiyomi.data.library.LayoutPreferenceStore
 import eu.kanade.tachiyomi.data.sync.SyncManager
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
@@ -51,6 +55,7 @@ class BackupRestorer(
     private val backupDecoder: BackupDecoder,
     private val preRestoreSafetyBackup: PreRestoreSafetyBackup,
     private val syncManager: SyncManager,
+    private val layoutPreferences: LayoutPreferenceStore,
 ) {
 
     @AssistedFactory
@@ -161,6 +166,20 @@ class BackupRestorer(
             }
 
             // TODO: optionally trigger online library + tracker update
+        }
+
+        if (options.appSettings) {
+            backup.layoutPreferences?.let { serialized ->
+                val portable = try {
+                    Json.parseToJsonElement(serialized) as? JsonObject
+                } catch (e: SerializationException) {
+                    logcat(LogPriority.WARN, e)
+                    null
+                }
+                if (portable != null) {
+                    layoutPreferences.importLayout(portable, includeCategories = options.categories)
+                }
+            }
         }
     }
 

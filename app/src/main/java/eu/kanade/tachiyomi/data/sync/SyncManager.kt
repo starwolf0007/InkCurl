@@ -3,8 +3,8 @@ package eu.kanade.tachiyomi.data.sync
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
-import java.time.Instant
-import java.util.Date
+import eu.kanade.tachiyomi.data.library.LayoutPreferenceStore
+import eu.kanade.tachiyomi.data.library.LayoutPreferenceTransfer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
 import tachiyomi.core.common.util.system.logcat
@@ -26,6 +27,8 @@ import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.repository.StubSourceRepository
 import tachiyomi.domain.source.service.SourceManager
+import java.time.Instant
+import java.util.Date
 
 /**
  * Drive sync through a single JSON file in a user-picked folder (SAF — no
@@ -55,6 +58,7 @@ class SyncManager(
     private val fileStore: SyncFileStore,
     private val preferences: SyncPreferences,
     @AppCoroutineScope private val appScope: CoroutineScope,
+    private val layoutPreferences: LayoutPreferenceStore,
 ) {
 
     enum class Outcome {
@@ -302,20 +306,39 @@ class SyncManager(
             published = published,
             now = now,
         )
+        applyMerged(local, mergedChapters)
+        applyLibrary(localLibrary, mergedLibrary)
+
+        val layoutKey = LayoutPreferenceTransfer.BLOCK
+        val remoteBlock = remote.unknownFields[layoutKey]
+        val localLayout = layoutPreferences.exportLayout()
+        val remoteLayout = (remoteBlock as? JsonObject)?.takeIf { layoutPreferences.acceptsPortable(it) }
+        val mergedLayout = when {
+            remoteBlock == null -> localLayout
+            remoteLayout == null -> null // Preserve an unreadable or newer block as received.
+            localLayout == null -> remoteLayout
+            else -> LayoutPreferenceTransfer.merge(localLayout, remoteLayout)
+        }
         val mergedData = SyncFileData(
             chapters = mergedChapters,
             manga = mergedLibrary.manga,
             categories = mergedLibrary.categories,
             tombstones = mergedLibrary.tombstones,
+            unknownFields = if (mergedLayout != null) {
+                remote.unknownFields + (layoutKey to mergedLayout)
+            } else {
+                remote.unknownFields
+            },
         )
-
-        applyMerged(local, mergedChapters)
-        applyLibrary(localLibrary, mergedLibrary)
 
         when (fileStore.writeIfUnchanged(SyncFileCodec.encode(mergedData), read)) {
             SyncFileStore.WriteResult.Written -> Unit
             SyncFileStore.WriteResult.Conflict -> return null
             SyncFileStore.WriteResult.Failed -> return Outcome.FAILED
+        }
+        // Reconcile against the current store after publication, including edits during the write.
+        if (remoteLayout != null && mergedLayout != null) {
+            layoutPreferences.importLayout(mergedLayout)
         }
         // The published record advances only on a successful write: it is
         // the authority for minting tombstones on the next pass, and a pass

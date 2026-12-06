@@ -585,6 +585,7 @@ class SyncHardeningManagerTest {
             fileStore = store,
             preferences = preferences,
             appScope = appScope,
+            layoutPreferences = emptyLayoutPreferences(),
         )
     }
 

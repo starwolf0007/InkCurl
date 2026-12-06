@@ -62,6 +62,7 @@ fun InkCurlWindowState.libraryPosture(): LibraryPosture {
         isSeparatingHinge || (widthClass != WindowWidthClass.COMPACT && widthToHeight in 0.83f..1.20f) ->
             LibraryPosture.InnerSquare
         !isLandscape && widthClass != WindowWidthClass.COMPACT -> LibraryPosture.TabletPortrait
+        isLandscape && windowSize.height >= InkCurlWindowState.MEDIUM_WIDTH_BREAKPOINT -> LibraryPosture.TabletLandscape
         widthClass == WindowWidthClass.COMPACT && widthToHeight <= 0.46f -> LibraryPosture.CoverNarrow
         else -> LibraryPosture.StandardPhone
     }

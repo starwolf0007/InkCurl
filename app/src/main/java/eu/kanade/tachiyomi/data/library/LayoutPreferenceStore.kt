@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.data.library
 
 import android.content.Context
-import android.system.Os
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
@@ -33,12 +32,15 @@ import tachiyomi.domain.library.model.LibrarySort
 import tachiyomi.domain.library.model.sort
 import tachiyomi.domain.library.service.LibraryPreferences
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.random.Random
 
 enum class LibraryPosture {
     CoverNarrow,
     InnerSquare,
     TabletPortrait,
+    TabletLandscape,
     StandardPhone,
 }
 
@@ -75,6 +77,7 @@ class LayoutPreferenceStore(
 ) {
     private val file = File(context.filesDir, "layout_prefs_v1.json")
     private val backup = File(context.filesDir, "layout_prefs_v1.pre_migration.bak.json")
+    private val preMigration = File(context.filesDir, "layout_prefs.pre_migration.bak.json")
     private val mutex = Mutex()
     private val current = MutableStateFlow<JsonObject?>(null)
     val changes = current.asStateFlow()
@@ -164,8 +167,14 @@ class LayoutPreferenceStore(
         update { root ->
             val categories = root.obj(CATEGORIES).orEmptyObject()
             val values = category(categories, category)
-            val entry = categories.obj(category.key()) ?: encode(values)
-            root.with(CATEGORIES, categories.with(category.key(), transform(entry, values)))
+            val previous = categories.obj(category.key())
+            val entry = previous ?: encode(values)
+            val edited = LayoutPreferenceTransfer.stamp(
+                previous.orEmptyObject(),
+                transform(entry, values),
+                System.currentTimeMillis(),
+            )
+            root.with(CATEGORIES, categories.with(category.key(), edited))
         }
     }
 
@@ -181,21 +190,51 @@ class LayoutPreferenceStore(
                     HOME_COLUMNS to JsonPrimitive(defaults.homeColumns),
                 ) + profile,
             )
-            root.with(PROFILES, profiles.with(posture.name, initialized.with(key, value)))
+            val edited = LayoutPreferenceTransfer.stamp(
+                profile,
+                initialized.with(key, value),
+                System.currentTimeMillis(),
+            )
+            root.with(PROFILES, profiles.with(posture.name, edited))
         }
     }
 
-    private suspend fun update(transform: (JsonObject) -> JsonObject) = withContext(Dispatchers.IO) {
+    internal suspend fun exportLayout(includeCategories: Boolean = true): JsonObject? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            initialize()
+            current.value?.takeUnless { readOnly }?.let {
+                LayoutPreferenceTransfer.export(it, categoryNamesById(), includeCategories)
+            }
+        }
+    }
+
+    internal suspend fun importLayout(portable: JsonObject, includeCategories: Boolean = true) {
+        if (!acceptsPortable(portable)) return
+        update { document ->
+            LayoutPreferenceTransfer.import(document, portable, categoryNamesById(), includeCategories)
+        }
+    }
+
+    internal fun acceptsPortable(document: JsonObject): Boolean =
+        document.int("version") == VERSION && document.hasKnownStructure(portable = true)
+
+    private suspend fun categoryNamesById(): Map<String, String> =
+        getCategories.await().associate { it.id.toString() to it.name }
+
+    private suspend fun update(transform: suspend (JsonObject) -> JsonObject) = withContext(Dispatchers.IO) {
         mutex.withLock {
             initialize()
             if (readOnly) return@withLock
 
             val previous = current.value ?: return@withLock
             val updated = transform(previous)
-            if (previous == updated) return@withLock
+            if (previous == updated || !updated.hasKnownStructure()) return@withLock
 
             try {
-                // Save the last readable document before replacing the primary file.
+                // Keep the exact original bytes independently of the rolling recovery copy.
+                if (!preMigration.exists() && read(file).first != null) {
+                    writeAtomically(preMigration, file.readBytes())
+                }
                 writeAtomically(backup, previous)
                 writeAtomically(file, updated)
                 current.value = updated
@@ -210,17 +249,18 @@ class LayoutPreferenceStore(
     private suspend fun initialize() {
         if (current.value != null || readOnly) return
 
-        val filesExist = file.exists() || backup.exists()
+        val filesExist = file.exists() || backup.exists() || preMigration.exists()
         val (primary, primaryIsNewer) = read(file)
         val (backupDocument, backupIsNewer) = read(backup)
+        val recovery = backupDocument ?: read(preMigration).first
         if (primaryIsNewer || backupIsNewer) {
             readOnly = true
             current.value = primary ?: backupDocument
             currentProblem.value = Problem.NewerVersion
         } else if (primary != null) {
             current.value = primary
-        } else if (backupDocument != null) {
-            current.value = backupDocument
+        } else if (recovery != null) {
+            current.value = recovery
             currentProblem.value = Problem.Recovered
         } else if (filesExist) {
             readOnly = true
@@ -265,11 +305,12 @@ class LayoutPreferenceStore(
         }
     }
 
-    private fun JsonObject.hasKnownStructure(): Boolean {
+    private fun JsonObject.hasKnownStructure(portable: Boolean = false): Boolean {
         val categories = obj(CATEGORIES) ?: return false
         val profiles = obj(PROFILES) ?: return false
         return categories.all { (key, value) ->
-            if (key != "default" && key.toLongOrNull() == null) return@all true
+            val namedCategory = if (portable) key.startsWith("category:") else key.toLongOrNull() != null
+            if (key != "default" && !namedCategory) return@all true
             val entry = value as? JsonObject ?: return@all false
             (FILTERS !in entry || entry.obj(FILTERS) != null) &&
                 (TRACKERS !in entry || entry.obj(TRACKERS) != null) &&
@@ -284,15 +325,23 @@ class LayoutPreferenceStore(
         }
     }
 
-    private fun writeAtomically(target: File, document: JsonObject) {
+    private fun writeAtomically(target: File, document: JsonObject) =
+        writeAtomically(target, document.toString().toByteArray(Charsets.UTF_8))
+
+    private fun writeAtomically(target: File, bytes: ByteArray) {
         val temp = File.createTempFile(target.name, ".tmp", target.parentFile)
         try {
             temp.outputStream().use { stream ->
-                stream.write(document.toString().toByteArray(Charsets.UTF_8))
+                stream.write(bytes)
                 stream.flush()
                 stream.fd.sync()
             }
-            Os.rename(temp.path, target.path)
+            Files.move(
+                temp.toPath(),
+                target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
         } finally {
             temp.delete()
         }

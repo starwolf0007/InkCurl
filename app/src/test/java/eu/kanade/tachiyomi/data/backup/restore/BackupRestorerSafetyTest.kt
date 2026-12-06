@@ -50,6 +50,7 @@ class BackupRestorerSafetyTest {
         backupDecoder = backupDecoder,
         preRestoreSafetyBackup = safetyBackup,
         syncManager = syncManager,
+        layoutPreferences = mockk(),
     )
 
     @Test
