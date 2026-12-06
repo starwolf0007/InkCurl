@@ -4,18 +4,19 @@
 - **Branch:** `antigravity/smart-categorizer`
 
 ## Done
-- **Checkpoint 1 (Domain layer + targeted tests):**
+- **Checkpoint 1 (`148d95b`) — Domain layer + targeted tests:**
   - `Category.PINNED_FLAG` (bit 8, zero DB/sync schema change) + `SetCategoryPinned` interactor.
   - `SmartCategorizer`: local deterministic rule engine (Reading, Completed, On Hiatus, Plan to Read, Dropped, Recently Updated, Genre match, Source match) with dry-run `preview(...)`, pinned custom-order lock, no materialized `"All"` category, and hard fence keeping `ON_HIATUS` out of `Dropped`.
   - `ApplySmartCategories`: Metro DI `@SingleIn(AppScope)` interactor running off UI thread (`Dispatchers.Default`/`IO`) with confirmed apply and one-step undo (restores exact previous assignments + removes empty categories created by the run).
   - `DynamicChipPredicates`: `isHot` (read within 24h) and `isUpdateSoon` (expected update within 48h, non-completed/cancelled/hiatus).
-  - 9 targeted `:domain` unit tests passing (`SmartCategorizerTest`, `ApplySmartCategoriesTest`, `DynamicChipPredicatesTest`).
+  - Targeted `:domain` tests passing: 9/9 (`SmartCategorizerTest`, `ApplySmartCategoriesTest`, `DynamicChipPredicatesTest`).
+- **Checkpoint 2 — UI + ViewModel wiring:**
+  - `CategoryListItem`, `CategoryScreen` (presentation + UI), `CategoryViewModel`, `SmartCategorizeDialog`: pin-lock toggle (`PushPin`), top-bar "Smart organize" dry-run preview dialog with rule toggles and explicit Apply confirmation, and top-bar "Undo" action after an applied run.
+  - `LibraryItem`, `LibraryViewModel`, `LibraryHomeContent`: off-UI-thread `Hot` (24h) and `Update soon` (48h) computation; quiet header filter chips (shown only when count > 0) and quiet caption-zone pills strictly below cover art (zero cover overlays, palette-only).
+  - `:app:compileDebugKotlin` verified green (0 errors).
 
 ## Next
-- **Checkpoint 2 (UI + ViewModel wiring):**
-  - Pin-lock toggle + Smart Organize dry-run preview dialog + Undo action in `CategoryScreen` / `CategoryViewModel` / `CategoryListItem`.
-  - Quiet `Hot` (24h) and `Update Soon` (48h) dynamic chips in `LibraryViewModel` and `LibraryHomeContent` (header filter chips when non-empty + quiet caption-zone pills strictly outside cover art).
-  - Compile `:app` (`assembleDebug` / `compileDebugKotlin`), update `AG-STATUS.md`, commit + push final checkpoint.
+- Remy independent verification (full suite + parity/device check) and Bryan merge/ship decision.
 
 ## Blockers
 - None.

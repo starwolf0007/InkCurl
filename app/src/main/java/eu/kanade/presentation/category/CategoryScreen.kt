@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.TextButton
 import eu.kanade.presentation.category.components.CategoryFloatingActionButton
 import eu.kanade.presentation.category.components.CategoryListItem
 import eu.kanade.presentation.components.AppBar
@@ -38,6 +39,9 @@ fun CategoryScreen(
     onClickDelete: (Category) -> Unit,
     onChangeOrder: (Category, Int) -> Unit,
     onClickToggleHidden: (Category) -> Unit,
+    onClickTogglePinned: (Category) -> Unit,
+    onClickSmartCategorize: () -> Unit,
+    onClickUndoSmartCategorize: () -> Unit,
     navigateUp: () -> Unit,
 ) {
     val lazyListState = rememberLazyListState()
@@ -46,6 +50,16 @@ fun CategoryScreen(
             AppBar(
                 title = stringResource(MR.strings.action_edit_categories),
                 navigateUp = navigateUp,
+                actions = {
+                    if (state.canUndoSmartCategorize) {
+                        TextButton(onClick = onClickUndoSmartCategorize) {
+                            Text(text = stringResource(MR.strings.smart_categorize_undo))
+                        }
+                    }
+                    TextButton(onClick = onClickSmartCategorize) {
+                        Text(text = stringResource(MR.strings.action_smart_categorize))
+                    }
+                },
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -72,6 +86,7 @@ fun CategoryScreen(
             onClickDelete = onClickDelete,
             onChangeOrder = onChangeOrder,
             onClickToggleHidden = onClickToggleHidden,
+            onClickTogglePinned = onClickTogglePinned,
         )
     }
 }
@@ -85,6 +100,7 @@ private fun CategoryContent(
     onClickDelete: (Category) -> Unit,
     onChangeOrder: (Category, Int) -> Unit,
     onClickToggleHidden: (Category) -> Unit,
+    onClickTogglePinned: (Category) -> Unit,
 ) {
     val categoriesState = remember { categories.toMutableStateList() }
     val reorderableState = rememberReorderableLazyListState(lazyListState, paddingValues) { from, to ->
@@ -126,6 +142,7 @@ private fun CategoryContent(
                     onRename = { onClickRename(category) },
                     onDelete = { onClickDelete(category) },
                     onToggleHidden = { onClickToggleHidden(category) },
+                    onTogglePinned = { onClickTogglePinned(category) },
                 )
             }
         }
