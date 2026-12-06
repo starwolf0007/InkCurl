@@ -1233,4 +1233,24 @@
     <string name="more_group_app">App</string>
     <string name="updates_group_show_all_chapters">Show all %1$d chapters</string>
     <string name="updates_group_show_fewer">Show fewer chapters</string>
+    <string name="reader_profile_title">Reader Profile</string>
+    <string name="reader_profile_default_name">Reader</string>
+    <string name="reader_profile_edit">Edit profile</string>
+    <string name="reader_profile_display_name">Display name</string>
+    <string name="reader_profile_name_limit">Use %1$d characters or fewer.</string>
+    <string name="reader_profile_avatar">Preset avatar</string>
+    <string name="reader_profile_avatar_book">Open book</string>
+    <string name="reader_profile_avatar_moon">Crescent moon</string>
+    <string name="reader_profile_avatar_lantern">Lantern</string>
+    <string name="reader_profile_avatar_mountain">Mountain peaks</string>
+    <string name="reader_profile_chapters">Chapters read in library</string>
+    <string name="reader_profile_time">Recorded reading time</string>
+    <string name="reader_profile_under_second">Under one second</string>
+    <string name="reader_profile_genres">Favorite genres</string>
+    <string name="reader_profile_authors">Favorite authors</string>
+    <string name="reader_profile_favorites_basis">Based on chapters marked read in your library, where title metadata is available.</string>
+    <string name="reader_profile_badges">Badge shelf</string>
+    <string name="reader_profile_no_badges">No badges yet.</string>
+    <string name="reader_profile_load_failed">Could not open the local profile.</string>
+    <string name="reader_profile_save_failed">Could not save the profile. Try again.</string>
 </resources>

@@ -35,6 +35,7 @@ import mihon.icons.materialsymbols.automirroredrounded.Label
 import mihon.icons.materialsymbols.rounded.CloudOff
 import mihon.icons.materialsymbols.rounded.Download
 import mihon.icons.materialsymbols.rounded.Info
+import mihon.icons.materialsymbols.rounded.Person
 import mihon.icons.materialsymbols.rounded.QueryStats
 import mihon.icons.materialsymbols.rounded.Settings
 import mihon.icons.materialsymbols.rounded.Storage
@@ -56,6 +57,7 @@ fun MoreScreen(
     onClickDownloadQueue: () -> Unit,
     onClickCategories: () -> Unit,
     onClickStats: () -> Unit,
+    onClickReaderProfile: () -> Unit,
     onClickDataAndStorage: () -> Unit,
     onClickSettings: () -> Unit,
     onClickAbout: () -> Unit,
@@ -153,6 +155,12 @@ fun MoreScreen(
                         title = stringResource(MR.strings.label_stats),
                         icon = MaterialSymbols.Rounded.QueryStats,
                         onPreferenceClick = onClickStats,
+                    )
+                    MoreGroupDivider()
+                    TextPreferenceWidget(
+                        title = stringResource(MR.strings.reader_profile_title),
+                        icon = MaterialSymbols.Rounded.Person,
+                        onPreferenceClick = onClickReaderProfile,
                     )
                 }
             }
