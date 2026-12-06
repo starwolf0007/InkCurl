@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./.github/assets/foldchiyomi.png" alt="InkCurl icon" width="96"/>
+<img src="./.github/assets/inkcurl-icon.png" alt="InkCurl icon" width="96"/>
 
 # InkCurl
 
