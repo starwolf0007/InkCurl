@@ -1233,4 +1233,13 @@
     <string name="more_group_app">App</string>
     <string name="updates_group_show_all_chapters">Show all %1$d chapters</string>
     <string name="updates_group_show_fewer">Show fewer chapters</string>
+    <string name="storefront_popular">Popular Now</string>
+    <string name="storefront_highlights">Genre Highlights</string>
+    <string name="storefront_action">Action</string>
+    <string name="storefront_fantasy">Fantasy</string>
+    <string name="storefront_romance">Romance</string>
+    <string name="storefront_no_genre_titles">No tagged titles from your sources yet.</string>
+    <string name="storefront_offline">You’re offline. Recent reading is still available below.</string>
+    <string name="storefront_empty">No recommendations from your enabled sources. Check Sources or try again.</string>
+    <string name="storefront_open_failed">Couldn’t open this title. Try again.</string>
 </resources>

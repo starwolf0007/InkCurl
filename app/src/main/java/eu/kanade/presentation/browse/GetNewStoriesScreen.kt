@@ -6,28 +6,36 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,11 +54,14 @@ import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SearchViewModel
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SourceFilter
+import eu.kanade.tachiyomi.ui.browse.source.globalsearch.StorefrontGenre
+import eu.kanade.tachiyomi.ui.browse.source.globalsearch.StorefrontState
 import eu.kanade.tachiyomi.util.lang.toTimestampString
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Search
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -64,6 +75,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 fun GetNewStoriesScreen(
     state: SearchViewModel.State,
     jumpBackIn: List<HistoryWithRelations>,
+    storefront: StorefrontState,
     contentPadding: PaddingValues,
     onChangeSearchQuery: (String?) -> Unit,
     onSearch: () -> Unit,
@@ -73,7 +85,10 @@ fun GetNewStoriesScreen(
     onClickItem: (Manga) -> Unit,
     onLongClickItem: (Manga) -> Unit,
     onClickJumpBackIn: (Long) -> Unit,
+    onOpenStorefrontTitle: (Manga) -> Unit,
+    onRetryStorefront: () -> Unit,
 ) {
+    var genre by rememberSaveable { mutableStateOf<StorefrontGenre?>(null) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -143,10 +158,15 @@ fun GetNewStoriesScreen(
             )
         }
 
-        if (state.items.isEmpty()) {
+        if (state.searchQuery.isNullOrBlank() || state.items.isEmpty()) {
             // Never searched yet (items only exist once a search runs): discovery state.
             DiscoveryContent(
                 jumpBackIn = jumpBackIn,
+                storefront = storefront,
+                genre = genre,
+                onGenreChange = { genre = it },
+                onOpenStorefrontTitle = onOpenStorefrontTitle,
+                onRetryStorefront = onRetryStorefront,
                 bottomPadding = contentPadding.calculateBottomPadding(),
                 onClickJumpBackIn = onClickJumpBackIn,
             )
@@ -166,20 +186,79 @@ fun GetNewStoriesScreen(
 @Composable
 private fun DiscoveryContent(
     jumpBackIn: List<HistoryWithRelations>,
+    storefront: StorefrontState,
+    genre: StorefrontGenre?,
+    onGenreChange: (StorefrontGenre?) -> Unit,
+    onOpenStorefrontTitle: (Manga) -> Unit,
+    onRetryStorefront: () -> Unit,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onClickJumpBackIn: (Long) -> Unit,
 ) {
+    val visibleGenres = if (genre == null) StorefrontGenre.entries else listOf(genre)
+    val rails = remember(storefront.titles, visibleGenres) {
+        visibleGenres.map { tag -> tag to storefront.titles.filter(tag::matches).take(12) }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = bottomPadding),
     ) {
-        item(key = "discovery_hint") {
-            Text(
-                text = stringResource(MR.strings.get_new_stories_discovery_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+        if (!storefront.offline) {
+            item(key = "storefront_genres") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(listOf(null) + StorefrontGenre.entries) { tag ->
+                        FilterChip(
+                            selected = genre == tag,
+                            onClick = { onGenreChange(tag) },
+                            label = { Text(stringResource(tag?.labelRes() ?: MR.strings.all)) },
+                            colors = inkSelectedChipColors(),
+                        )
+                    }
+                }
+            }
+        }
+        if (storefront.loading) {
+            item(key = "storefront_loading") {
+                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+        } else if (storefront.offline || storefront.titles.isEmpty()) {
+            item(key = "storefront_empty") {
+                Text(
+                    text = stringResource(
+                        if (storefront.offline) MR.strings.storefront_offline else MR.strings.storefront_empty,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                TextButton(onClick = onRetryStorefront, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Text(stringResource(MR.strings.action_retry))
+                }
+            }
+        } else {
+            if (genre == null) {
+                item(key = "storefront_popular") {
+                    StorefrontRail(
+                        stringResource(MR.strings.storefront_popular),
+                        storefront.titles.take(12),
+                        onOpenStorefrontTitle,
+                    )
+                }
+                item(key = "storefront_genre_heading") {
+                    Text(
+                        text = stringResource(MR.strings.storefront_highlights),
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp),
+                    )
+                }
+            }
+            items(rails, key = { "storefront_genre_${it.first.name}" }) { (tag, titles) ->
+                StorefrontRail(stringResource(tag.labelRes()), titles, onOpenStorefrontTitle)
+            }
         }
         if (jumpBackIn.isNotEmpty()) {
             item(key = "jump_back_in_header") {
@@ -196,6 +275,55 @@ private fun DiscoveryContent(
                 JumpBackInRow(
                     entry = entry,
                     onClick = { onClickJumpBackIn(entry.mangaId) },
+                )
+            }
+        }
+    }
+}
+
+private fun StorefrontGenre.labelRes() = when (this) {
+    StorefrontGenre.Action -> MR.strings.storefront_action
+    StorefrontGenre.Fantasy -> MR.strings.storefront_fantasy
+    StorefrontGenre.Romance -> MR.strings.storefront_romance
+}
+
+@Composable
+private fun StorefrontRail(title: String, titles: List<Manga>, onOpen: (Manga) -> Unit) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 6.dp),
+    )
+    if (titles.isEmpty()) {
+        Text(
+            text = stringResource(MR.strings.storefront_no_genre_titles),
+            modifier = Modifier.padding(horizontal = 16.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items(titles, key = { "${it.source}:${it.url}" }) { manga ->
+            var aspect by remember(manga.thumbnailUrl) { mutableFloatStateOf(COVER_PLACEHOLDER_ASPECT) }
+            Column(
+                modifier = Modifier.width(124.dp).clickable { onOpen(manga) }.padding(bottom = 6.dp),
+            ) {
+                MangaCoverNatural(
+                    data = manga.asMangaCover(),
+                    aspectRatio = aspect,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
+                    onAspectLearned = { aspect = it },
+                )
+                Text(
+                    text = manga.title,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 6.dp),
                 )
             }
         }
