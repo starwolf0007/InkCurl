@@ -1233,4 +1233,9 @@
     <string name="more_group_app">App</string>
     <string name="updates_group_show_all_chapters">Show all %1$d chapters</string>
     <string name="updates_group_show_fewer">Show fewer chapters</string>
+    <string name="pref_launcher_icon">App icon</string>
+    <string name="pref_launcher_icon_system">Follow system</string>
+    <string name="pref_launcher_icon_day">Day</string>
+    <string name="pref_launcher_icon_night">Night</string>
+    <string name="pref_launcher_icon_failed">Could not change the app icon. Try again.</string>
 </resources>
