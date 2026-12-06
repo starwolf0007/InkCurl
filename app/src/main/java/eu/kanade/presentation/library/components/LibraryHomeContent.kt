@@ -1,10 +1,13 @@
 package eu.kanade.presentation.library.components
 
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,8 +20,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
@@ -35,21 +42,36 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp as rectLerp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
@@ -164,9 +186,36 @@ fun LibraryHomeContent(
     val scope = rememberCoroutineScope()
     var isRefreshing by remember { mutableStateOf(false) }
 
+    // --- Library-open animation (cold entry only; see LibraryOpenAnimation) ---
+    // Claimed once per process by the gate, and only when the surface opens in
+    // Grid view with covers to show and the system animator enabled. Shelf as
+    // the persisted view, reduced motion, or an empty first frame all skip it.
+    val context = LocalContext.current
+    var introSettled by remember { mutableStateOf(false) }
+    val introClaimed = remember {
+        viewMode == LibraryViewMode.Grid &&
+            items.isNotEmpty() &&
+            !isAnimatorDisabled(context) &&
+            LibraryOpenAnimationGate.tryClaim()
+    }
+    val introActive = introClaimed && !introSettled
+    // Real grid cover bounds (root coords), recorded only while the intro runs;
+    // the overlay FLIPs its full-size covers into these rects.
+    val introTargets = remember { mutableStateMapOf<Long, Rect>() }
+    var rootPosition by remember { mutableStateOf(Offset.Zero) }
+    // Any mid-animation change of filter chip, view mode, or column count
+    // (fold / rotation) settles the intro instantly.
+    val introStartParams = remember { Triple(chip, viewMode, columns) }
+    LaunchedEffect(chip, viewMode, columns) {
+        if (introActive && Triple(chip, viewMode, columns) != introStartParams) {
+            introSettled = true
+        }
+    }
+
     Box(
         modifier = Modifier
             .background(MaterialTheme.paperBackground)
+            .onGloballyPositioned { rootPosition = it.positionInRoot() }
             .padding(
                 start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
                 end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
@@ -316,6 +365,13 @@ fun LibraryHomeContent(
                             onAspectLearned = { onAspectLearned(item.id, it) },
                             isSelected = item.id in selection,
                             isMagazine = item.id in magazineIds,
+                            coverModifier = if (introActive) {
+                                Modifier.onGloballyPositioned { coords ->
+                                    introTargets[item.id] = coords.boundsInRoot()
+                                }
+                            } else {
+                                Modifier
+                            },
                             onClick = {
                                 if (selection.isNotEmpty()) {
                                     onToggleSelection(item.libraryManga)
@@ -381,6 +437,20 @@ fun LibraryHomeContent(
                 }
             }
         }
+        }
+
+        // Open-animation overlay: above the (fully loaded) grid, below the
+        // header pill, so chip taps still land and a chip switch settles it.
+        if (introActive && items.isNotEmpty()) {
+            LibraryOpenAnimationOverlay(
+                items = items.take(LibraryOpenAnimation.MAX_ITEMS),
+                getLearnedAspect = getLearnedAspect,
+                onAspectLearned = onAspectLearned,
+                targetBounds = introTargets,
+                rootPosition = rootPosition,
+                topPadding = contentPadding.calculateTopPadding() + 8.dp + headerHeight + 16.dp,
+                onSettled = { introSettled = true },
+            )
         }
 
         // ONE floating fake-glass pill header (translucent gradient + bright edge +
@@ -630,6 +700,7 @@ private fun StackedHomeCover(
     isMagazine: Boolean,
     isSelected: Boolean,
     onAspectLearned: ((Float) -> Unit)?,
+    coverModifier: Modifier = Modifier,
 ) {
     if (isMagazine) {
         HomeCover(
@@ -638,7 +709,8 @@ private fun StackedHomeCover(
             aspectRatio = aspectRatio,
             modifier = Modifier
                 .fillMaxWidth()
-                .alpha(if (isSelected) 0.76f else 1f),
+                .alpha(if (isSelected) 0.76f else 1f)
+                .then(coverModifier),
             onAspectLearned = onAspectLearned,
         )
         return
@@ -675,7 +747,8 @@ private fun StackedHomeCover(
             aspectRatio = aspectRatio,
             modifier = Modifier
                 .fillMaxWidth()
-                .alpha(if (isSelected) 0.76f else 1f),
+                .alpha(if (isSelected) 0.76f else 1f)
+                .then(coverModifier),
             onAspectLearned = onAspectLearned,
         )
     }
@@ -863,6 +936,7 @@ private fun HomeGridItem(
     isMagazine: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    coverModifier: Modifier = Modifier,
 ) {
     val manga = item.libraryManga.manga
     var aspect by remember(manga.id) {
@@ -894,6 +968,7 @@ private fun HomeGridItem(
             aspectRatio = aspect,
             isMagazine = isMagazine,
             isSelected = isSelected,
+            coverModifier = coverModifier,
             onAspectLearned = if (learnedAspect == null) {
                 { learned ->
                     aspect = learned
@@ -1034,4 +1109,184 @@ private fun MetaPill(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
+}
+
+/** True when the system animator is disabled (reduced motion): intro never plays. */
+private fun isAnimatorDisabled(context: Context): Boolean =
+    Settings.Global.getFloat(
+        context.contentResolver,
+        Settings.Global.ANIMATOR_DURATION_SCALE,
+        1f,
+    ) == 0f
+
+/**
+ * FLIP overlay for the library-open animation. The real grid underneath is
+ * already loaded and laid out, so this costs no latency: during the HOLD phase
+ * the overlay shows the first covers full-size (1 column on phone widths, 2 on
+ * wide widths) and records their bounds; during SHRINK it redraws each cover
+ * absolutely positioned, interpolating its rect from the full-size start to
+ * the real grid cell (recorded by the grid items themselves into
+ * [targetBounds]) with the [LibraryOpenAnimation] stagger. Covers whose grid
+ * cell is not composed yet (below the fold) fade out in place. Any press or
+ * scroll on the overlay settles instantly via [onSettled].
+ */
+@Composable
+private fun LibraryOpenAnimationOverlay(
+    items: List<LibraryItem>,
+    getLearnedAspect: (Long) -> Float?,
+    onAspectLearned: (Long, Float) -> Unit,
+    targetBounds: Map<Long, Rect>,
+    rootPosition: Offset,
+    topPadding: Dp,
+    onSettled: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val startBounds = remember { mutableStateMapOf<Long, Rect>() }
+    // -1 = still holding; otherwise ms elapsed since the shrink started.
+    var shrinkElapsedMs by remember { mutableLongStateOf(-1L) }
+    val itemCount = items.size
+
+    LaunchedEffect(Unit) {
+        delay(LibraryOpenAnimation.HOLD_MS)
+        var startMs = -1L
+        while (true) {
+            val elapsed = withFrameMillis { frameMs ->
+                if (startMs < 0L) startMs = frameMs
+                frameMs - startMs
+            }
+            shrinkElapsedMs = elapsed
+            if (LibraryOpenAnimation.isShrinkComplete(elapsed, itemCount)) break
+        }
+        onSettled()
+    }
+
+    val totalShrinkMs = LibraryOpenAnimation.totalShrinkMs(itemCount)
+    val backgroundAlpha = if (shrinkElapsedMs < 0L || totalShrinkMs <= 0L) {
+        1f
+    } else {
+        1f - (shrinkElapsedMs.toFloat() / totalShrinkMs).coerceIn(0f, 1f)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.paperBackground.copy(alpha = backgroundAlpha))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (
+                            event.type == PointerEventType.Press ||
+                            event.type == PointerEventType.Scroll
+                        ) {
+                            event.changes.forEach { it.consume() }
+                            onSettled()
+                        }
+                    }
+                }
+            },
+    ) {
+        if (shrinkElapsedMs < 0L) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val introColumns = LibraryOpenAnimation.introColumns(maxWidth.value.toInt())
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(introColumns),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 8.dp,
+                        end = 8.dp,
+                        top = topPadding,
+                        bottom = 16.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        CommonMangaItemDefaults.GridHorizontalSpacer,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(
+                        CommonMangaItemDefaults.GridVerticalSpacer,
+                    ),
+                    userScrollEnabled = false,
+                ) {
+                    gridItems(items, key = { it.id }) { item ->
+                        IntroCover(
+                            item = item,
+                            learnedAspect = getLearnedAspect(item.id),
+                            onAspectLearned = { onAspectLearned(item.id, it) },
+                            modifier = Modifier.onGloballyPositioned { coords ->
+                                startBounds[item.id] = coords.boundsInRoot()
+                            },
+                        )
+                    }
+                }
+            }
+        } else {
+            items.forEachIndexed { index, item ->
+                val start = startBounds[item.id] ?: return@forEachIndexed
+                val progress = LibraryOpenAnimation.itemProgress(
+                    shrinkElapsedMs = shrinkElapsedMs,
+                    index = index,
+                    itemCount = itemCount,
+                )
+                val target = targetBounds[item.id]
+                val rect = if (target != null) {
+                    rectLerp(start, target, progress)
+                } else {
+                    start
+                }
+                Box(
+                    modifier = Modifier
+                        .offset(
+                            x = with(density) { (rect.left - rootPosition.x).toDp() },
+                            y = with(density) { (rect.top - rootPosition.y).toDp() },
+                        )
+                        .size(
+                            width = with(density) { rect.width.toDp() },
+                            height = with(density) { rect.height.toDp() },
+                        )
+                        .alpha(if (target == null) 1f - progress else 1f),
+                ) {
+                    IntroCover(
+                        item = item,
+                        learnedAspect = getLearnedAspect(item.id),
+                        onAspectLearned = { onAspectLearned(item.id, it) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A lone true-shape cover for the intro overlay — same art treatment as the
+ *  grid's [HomeCover], without the caption stack. */
+@Composable
+private fun IntroCover(
+    item: LibraryItem,
+    learnedAspect: Float?,
+    onAspectLearned: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val manga = item.libraryManga.manga
+    var aspect by remember(manga.id) {
+        mutableFloatStateOf(learnedAspect ?: COVER_PLACEHOLDER_ASPECT)
+    }
+    HomeCover(
+        data = MangaCoverModel(
+            mangaId = manga.id,
+            sourceId = manga.source,
+            isMangaFavorite = manga.favorite,
+            url = manga.thumbnailUrl,
+            lastModified = manga.coverLastModified,
+        ),
+        title = manga.title,
+        aspectRatio = aspect,
+        modifier = modifier.fillMaxWidth(),
+        onAspectLearned = if (learnedAspect == null) {
+            { learned ->
+                aspect = learned
+                onAspectLearned(learned)
+            }
+        } else {
+            null
+        },
+    )
 }
