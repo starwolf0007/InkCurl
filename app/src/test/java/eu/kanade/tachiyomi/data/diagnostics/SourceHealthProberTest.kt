@@ -46,7 +46,7 @@ class SourceHealthProberTest {
     }
 
     @Test
-    fun `probeSourceBaseUrl returns OFFLINE non-failure when device is offline`() = runBlocking {
+    fun `probeSourceBaseUrl returns OFFLINE non-failure when device is offline`() = runBlocking<Unit> {
         val outcome = SourceHealthProber.probeSourceBaseUrl(
             client = OkHttpClient(),
             sourceId = 42L,
