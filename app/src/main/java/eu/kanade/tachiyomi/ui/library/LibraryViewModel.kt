@@ -1178,6 +1178,7 @@ class LibraryViewModel(
         val homeItems: List<LibraryItem> = emptyList(),
         val magazineItems: List<LibraryItem> = emptyList(),
         val magazineIds: Set<Long> = emptySet(),
+        val comicsSourceIds: Set<Long> = emptySet(),
         val continueReading: List<HistoryWithRelations> = emptyList(),
         val continueReadingPages: Map<Long, Long> = emptyMap(),
         val continueReadingProgress: Map<Long, Int> = emptyMap(),

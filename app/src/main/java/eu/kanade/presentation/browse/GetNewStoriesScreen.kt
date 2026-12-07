@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import eu.kanade.presentation.manga.components.BookPresentationFormat
 import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
 import eu.kanade.presentation.manga.components.PhysicalBookCover
+import eu.kanade.presentation.manga.components.MangaCoverNatural
 import eu.kanade.presentation.theme.LocalFloatingNavHeight
 import eu.kanade.presentation.theme.glassChrome
 import eu.kanade.presentation.theme.inkSelectedChipColors
