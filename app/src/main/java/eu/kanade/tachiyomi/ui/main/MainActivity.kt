@@ -153,6 +153,7 @@ class MainActivity : BaseActivity() {
 
         setComposeContent {
             val context = LocalContext.current
+            val tabletUiMode by remember { appGraph.uiPreferences.tabletUiMode }.collectAsState()
 
             var incognito by remember { mutableStateOf(false) }
             val downloadOnly by preferences.downloadedOnly.collectAsState()

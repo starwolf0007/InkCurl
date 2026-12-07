@@ -3,13 +3,13 @@ package eu.kanade.presentation.browse
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,14 +40,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import eu.kanade.presentation.manga.components.BookPresentationFormat
 import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
-import eu.kanade.presentation.manga.components.MangaCoverNatural
+import eu.kanade.presentation.manga.components.PhysicalBookCover
+import eu.kanade.presentation.theme.LocalFloatingNavHeight
+import eu.kanade.presentation.theme.glassChrome
 import eu.kanade.presentation.theme.inkSelectedChipColors
 import eu.kanade.presentation.theme.paperBackground
 import eu.kanade.presentation.util.formatChapterNumber
@@ -63,13 +69,16 @@ import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.adaptive.AdaptiveContentContainer
+import tachiyomi.presentation.core.components.adaptive.AdaptiveGridMath
 import tachiyomi.presentation.core.i18n.stringResource
 
 /**
  * Get New Stories landing: one glass search pill with the scope line directly under it,
- * All / Manga / Comics scope chips, and — before any search — a discovery state with a
- * "Jump back in" list of recently sampled (read but not kept) titles instead of dead
- * empty space. Results reuse the global-search content list.
+ * All / Manga / Comics scope chips, and — before any search — a discovery state with the
+ * storefront rails plus an adaptive multi-column "Jump back in" cover grid of recently
+ * sampled (read but not kept) titles instead of dead empty space. Results reuse the
+ * global-search content list.
  */
 @Composable
 fun GetNewStoriesScreen(
@@ -89,96 +98,109 @@ fun GetNewStoriesScreen(
     onRetryStorefront: () -> Unit,
 ) {
     var genre by rememberSaveable { mutableStateOf<StorefrontGenre?>(null) }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.paperBackground)
-            .padding(
-                top = contentPadding.calculateTopPadding(),
-                start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
-                end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
-            ),
+    val floatingNavHeight = LocalFloatingNavHeight.current
+    val bottomClearance = contentPadding.calculateBottomPadding() + floatingNavHeight + 16.dp
+
+    AdaptiveContentContainer(
+        modifier = Modifier.background(MaterialTheme.paperBackground),
+        maxContentWidth = 960.dp,
     ) {
-        OutlinedTextField(
-            value = state.searchQuery ?: "",
-            onValueChange = onChangeSearchQuery,
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            placeholder = { Text(text = stringResource(MR.strings.action_global_search_hint)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = MaterialSymbols.Rounded.Search,
-                    contentDescription = null,
-                )
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-            ),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-        )
-
-        val scopeRes = when (state.sourceFilter) {
-            SourceFilter.MangaOnly -> MR.strings.get_new_stories_scope_manga
-            SourceFilter.ComicsOnly -> MR.strings.get_new_stories_scope_comics
-            else -> MR.strings.get_new_stories_scope_all
-        }
-        Text(
-            text = stringResource(scopeRes),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .fillMaxSize()
+                .padding(
+                    top = contentPadding.calculateTopPadding(),
+                    start = contentPadding.calculateStartPadding(LocalLayoutDirection.current),
+                    end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
+                ),
         ) {
-            FilterChip(
-                selected = state.sourceFilter == SourceFilter.All,
-                onClick = { onChangeSearchFilter(SourceFilter.All) },
-                label = { Text(text = stringResource(MR.strings.all)) },
-                colors = inkSelectedChipColors(),
+            OutlinedTextField(
+                value = state.searchQuery ?: "",
+                onValueChange = onChangeSearchQuery,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .glassChrome(RoundedCornerShape(28.dp)),
+                placeholder = { Text(text = stringResource(MR.strings.action_global_search_hint)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = MaterialSymbols.Rounded.Search,
+                        contentDescription = null,
+                    )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedBorderColor = Color.Transparent,
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
             )
-            FilterChip(
-                selected = state.sourceFilter == SourceFilter.MangaOnly,
-                onClick = { onChangeSearchFilter(SourceFilter.MangaOnly) },
-                label = { Text(text = stringResource(MR.strings.label_manga)) },
-                colors = inkSelectedChipColors(),
-            )
-            FilterChip(
-                selected = state.sourceFilter == SourceFilter.ComicsOnly,
-                onClick = { onChangeSearchFilter(SourceFilter.ComicsOnly) },
-                label = { Text(text = stringResource(MR.strings.label_comics)) },
-                colors = inkSelectedChipColors(),
-            )
-        }
 
-        if (state.searchQuery.isNullOrBlank() || state.items.isEmpty()) {
-            // Never searched yet (items only exist once a search runs): discovery state.
-            DiscoveryContent(
-                jumpBackIn = jumpBackIn,
-                storefront = storefront,
-                genre = genre,
-                onGenreChange = { genre = it },
-                onOpenStorefrontTitle = onOpenStorefrontTitle,
-                onRetryStorefront = onRetryStorefront,
-                bottomPadding = contentPadding.calculateBottomPadding(),
-                onClickJumpBackIn = onClickJumpBackIn,
+            val scopeRes = when (state.sourceFilter) {
+                SourceFilter.MangaOnly -> MR.strings.get_new_stories_scope_manga
+                SourceFilter.ComicsOnly -> MR.strings.get_new_stories_scope_comics
+                else -> MR.strings.get_new_stories_scope_all
+            }
+            Text(
+                text = stringResource(scopeRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
-        } else {
-            GlobalSearchContent(
-                items = state.filteredItems,
-                contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
-                getManga = getManga,
-                onClickSource = onClickSource,
-                onClickItem = onClickItem,
-                onLongClickItem = onLongClickItem,
-            )
+
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = state.sourceFilter == SourceFilter.All,
+                    onClick = { onChangeSearchFilter(SourceFilter.All) },
+                    label = { Text(text = stringResource(MR.strings.all)) },
+                    colors = inkSelectedChipColors(),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+                FilterChip(
+                    selected = state.sourceFilter == SourceFilter.MangaOnly,
+                    onClick = { onChangeSearchFilter(SourceFilter.MangaOnly) },
+                    label = { Text(text = stringResource(MR.strings.label_manga)) },
+                    colors = inkSelectedChipColors(),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+                FilterChip(
+                    selected = state.sourceFilter == SourceFilter.ComicsOnly,
+                    onClick = { onChangeSearchFilter(SourceFilter.ComicsOnly) },
+                    label = { Text(text = stringResource(MR.strings.label_comics)) },
+                    colors = inkSelectedChipColors(),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            }
+
+            if (state.searchQuery.isNullOrBlank() || state.items.isEmpty()) {
+                // Never searched yet (items only exist once a search runs): discovery state.
+                DiscoveryContent(
+                    jumpBackIn = jumpBackIn,
+                    storefront = storefront,
+                    genre = genre,
+                    onGenreChange = { genre = it },
+                    onOpenStorefrontTitle = onOpenStorefrontTitle,
+                    onRetryStorefront = onRetryStorefront,
+                    bottomPadding = bottomClearance,
+                    onClickJumpBackIn = onClickJumpBackIn,
+                )
+            } else {
+                GlobalSearchContent(
+                    items = state.filteredItems,
+                    contentPadding = PaddingValues(bottom = bottomClearance),
+                    getManga = getManga,
+                    onClickSource = onClickSource,
+                    onClickItem = onClickItem,
+                    onLongClickItem = onLongClickItem,
+                )
+            }
         }
     }
 }
@@ -191,7 +213,7 @@ private fun DiscoveryContent(
     onGenreChange: (StorefrontGenre?) -> Unit,
     onOpenStorefrontTitle: (Manga) -> Unit,
     onRetryStorefront: () -> Unit,
-    bottomPadding: androidx.compose.ui.unit.Dp,
+    bottomPadding: Dp,
     onClickJumpBackIn: (Long) -> Unit,
 ) {
     val visibleGenres = if (genre == null) StorefrontGenre.entries else listOf(genre)
@@ -261,6 +283,14 @@ private fun DiscoveryContent(
             }
         }
         if (jumpBackIn.isNotEmpty()) {
+            item(key = "discovery_hint") {
+                Text(
+                    text = stringResource(MR.strings.get_new_stories_discovery_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
             item(key = "jump_back_in_header") {
                 Text(
                     text = stringResource(MR.strings.label_jump_back_in),
@@ -271,11 +301,36 @@ private fun DiscoveryContent(
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
                 )
             }
-            items(jumpBackIn, key = { it.mangaId }) { entry ->
-                JumpBackInRow(
-                    entry = entry,
-                    onClick = { onClickJumpBackIn(entry.mangaId) },
-                )
+            item(key = "jump_back_in_grid") {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                ) {
+                    val columns = AdaptiveGridMath.computeColumns(
+                        availableWidthDp = maxWidth.value.coerceAtLeast(1f),
+                        minCardWidthDp = 152f,
+                        minColumns = 2,
+                        maxColumns = 5,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        jumpBackIn.chunked(columns).forEach { rowEntries ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                rowEntries.forEach { entry ->
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        JumpBackInCard(
+                                            entry = entry,
+                                            onClick = { onClickJumpBackIn(entry.mangaId) },
+                                        )
+                                    }
+                                }
+                                repeat(columns - rowEntries.size) {
+                                    Box(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -331,52 +386,48 @@ private fun StorefrontRail(title: String, titles: List<Manga>, onOpen: (Manga) -
 }
 
 @Composable
-private fun JumpBackInRow(
+private fun JumpBackInCard(
     entry: HistoryWithRelations,
     onClick: () -> Unit,
 ) {
     var aspect by remember(entry.mangaId) { mutableFloatStateOf(COVER_PLACEHOLDER_ASPECT) }
+    val readAt = remember(entry.readAt) { entry.readAt?.toTimestampString() ?: "" }
 
-    Row(
+    Column(
         modifier = Modifier
-            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .height(80.dp)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(4.dp),
     ) {
-        MangaCoverNatural(
+        PhysicalBookCover(
             data = entry.coverData,
             aspectRatio = aspect,
-            modifier = Modifier.fillMaxHeight(),
+            format = BookPresentationFormat.BOOK,
+            modifier = Modifier.fillMaxWidth(),
             onAspectLearned = { learned -> aspect = learned },
         )
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 12.dp),
-        ) {
-            Text(
-                text = entry.title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val readAt = remember(entry.readAt) { entry.readAt?.toTimestampString() ?: "" }
-            Text(
-                text = if (entry.chapterNumber > -1) {
-                    stringResource(
-                        MR.strings.recent_manga_time,
-                        formatChapterNumber(entry.chapterNumber),
-                        readAt,
-                    )
-                } else {
-                    stringResource(MR.strings.history_opened_time, readAt)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
+        Text(
+            text = entry.title,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        Text(
+            text = if (entry.chapterNumber > -1) {
+                stringResource(
+                    MR.strings.recent_manga_time,
+                    formatChapterNumber(entry.chapterNumber),
+                    readAt,
+                )
+            } else {
+                stringResource(MR.strings.history_opened_time, readAt)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
     }
 }

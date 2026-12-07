@@ -76,7 +76,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
+import eu.kanade.presentation.manga.components.BookPresentationFormat
 import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
+import eu.kanade.presentation.manga.components.PhysicalBookCover
 import eu.kanade.presentation.theme.glassChrome
 import eu.kanade.presentation.theme.inkSelectedChipColors
 import eu.kanade.presentation.theme.paperBackground
@@ -141,6 +143,7 @@ fun LibraryHomeContent(
     items: List<LibraryItem>,
     magazineItems: List<LibraryItem>,
     magazineIds: Set<Long>,
+    comicsSourceIds: Set<Long> = emptySet(),
     chip: HomeChip,
     chipCounts: Map<HomeChip, Int>,
     totalTitles: Int,
@@ -364,7 +367,13 @@ fun LibraryHomeContent(
                             learnedAspect = getLearnedAspect(item.id),
                             onAspectLearned = { onAspectLearned(item.id, it) },
                             isSelected = item.id in selection,
-                            isMagazine = item.id in magazineIds,
+                            format = if (item.id in magazineIds) {
+                                BookPresentationFormat.MAGAZINE
+                            } else if (item.libraryManga.manga.source in comicsSourceIds) {
+                                BookPresentationFormat.COMIC_FLOPPY
+                            } else {
+                                BookPresentationFormat.BOOK
+                            },
                             coverModifier = if (introActive) {
                                 Modifier.onGloballyPositioned { coords ->
                                     introTargets[item.id] = coords.boundsInRoot()
@@ -417,7 +426,7 @@ fun LibraryHomeContent(
                             learnedAspect = getLearnedAspect(item.id),
                             onAspectLearned = { onAspectLearned(item.id, it) },
                             isSelected = item.id in selection,
-                            isMagazine = true,
+                            format = BookPresentationFormat.MAGAZINE,
                             onClick = {
                                 if (selection.isNotEmpty()) {
                                     onToggleSelection(item.libraryManga)
@@ -683,77 +692,6 @@ private fun HomeCover(
     )
 }
 
-/**
- * Grid-only stacked-book look: two opaque, neutral paper-toned slabs with a
- * visible outline edge peek out behind the front cover's top/right edges, like
- * the next books in a stack. The slabs are plain paper objects — NOT translucent
- * copies of the cover art (duplicated art at partial alpha read as ghosting /
- * double-exposure) — so they cost no extra image draws and the front cover stays
- * fully opaque at its real aspect. Magazine-marked titles stay completely flat:
- * no slabs, no shading — their settled format is a flat magazine.
- */
-@Composable
-private fun StackedHomeCover(
-    data: MangaCoverModel,
-    title: String,
-    aspectRatio: Float,
-    isMagazine: Boolean,
-    isSelected: Boolean,
-    onAspectLearned: ((Float) -> Unit)?,
-    coverModifier: Modifier = Modifier,
-) {
-    if (isMagazine) {
-        HomeCover(
-            data = data,
-            title = title,
-            aspectRatio = aspectRatio,
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(if (isSelected) 0.76f else 1f)
-                .then(coverModifier),
-            onAspectLearned = onAspectLearned,
-        )
-        return
-    }
-    val slabShape = MaterialTheme.shapes.extraSmall
-    val slabBorder = MaterialTheme.colorScheme.outline
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, end = 8.dp),
-    ) {
-        // Back slab, then mid slab, then the front cover — offsets land in the
-        // reserved top/end padding so the stack never covers neighbouring cells.
-        // The reserved padding is only as wide as the two visible slab edges.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(aspectRatio.coerceIn(0.2f, 5f))
-                .offset(x = 8.dp, y = (-4).dp)
-                .background(MaterialTheme.warmProgressTrackColor, slabShape)
-                .border(width = 1.dp, color = slabBorder, shape = slabShape),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(aspectRatio.coerceIn(0.2f, 5f))
-                .offset(x = 4.dp, y = (-2).dp)
-                .background(MaterialTheme.paperElevatedColor, slabShape)
-                .border(width = 1.dp, color = slabBorder, shape = slabShape),
-        )
-        HomeCover(
-            data = data,
-            title = title,
-            aspectRatio = aspectRatio,
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(if (isSelected) 0.76f else 1f)
-                .then(coverModifier),
-            onAspectLearned = onAspectLearned,
-        )
-    }
-}
-
 @Composable
 private fun CoverFallbackCard(title: String) {
     Box(
@@ -933,7 +871,7 @@ private fun HomeGridItem(
     learnedAspect: Float?,
     onAspectLearned: (Float) -> Unit,
     isSelected: Boolean,
-    isMagazine: Boolean,
+    format: BookPresentationFormat,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     coverModifier: Modifier = Modifier,
@@ -956,7 +894,7 @@ private fun HomeGridItem(
             )
             .padding(4.dp),
     ) {
-        StackedHomeCover(
+        PhysicalBookCover(
             data = MangaCoverModel(
                 mangaId = manga.id,
                 sourceId = manga.source,
@@ -964,11 +902,12 @@ private fun HomeGridItem(
                 url = manga.thumbnailUrl,
                 lastModified = manga.coverLastModified,
             ),
-            title = manga.title,
             aspectRatio = aspect,
-            isMagazine = isMagazine,
-            isSelected = isSelected,
-            coverModifier = coverModifier,
+            format = format,
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (isSelected) 0.76f else 1f)
+                .then(coverModifier),
             onAspectLearned = if (learnedAspect == null) {
                 { learned ->
                     aspect = learned

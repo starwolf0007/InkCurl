@@ -49,6 +49,13 @@ import kotlin.math.tanh
 object TransitionCurl : Transition() {
     override val premultipliedOutput = true
 
+    /**
+     * Normalized [0, 1] x-coordinate of a physical foldable hinge centerline, supplied by
+     * the host viewer when unfolded with a vertical FoldingFeature. Null when flat/hingeless.
+     */
+    @Volatile
+    var physicalHingeSpineX: Float? = null
+
     private const val UNIFORM_SIZE = 96
 
     /** Curl radius at its largest, as a fraction of the sheet's width. */
@@ -197,7 +204,10 @@ object TransitionCurl : Transition() {
     private fun sheet(pageA: ImagePage, pageB: ImagePage, dst: GPUTexture, mirror: Boolean): Sheet? {
         val dual = pageA is ImagePage.ImageSpread || pageB is ImagePage.ImageSpread
         if (dual) {
-            val spine = pageA.spineX(dst) ?: pageB.spineX(dst) ?: 0.5f
+            val spine = physicalHingeSpineX?.coerceIn(0.25f, 0.75f)
+                ?: pageA.spineX(dst)
+                ?: pageB.spineX(dst)
+                ?: 0.5f
             val hinge = if (mirror) 1f - spine else spine
             // Canonical right is the side the leaf lies on: the screen's left when mirrored.
             val leaf = (pageA.leafRect(dst, left = mirror) ?: pageB.leafRect(dst, left = mirror))

@@ -258,6 +258,7 @@ data object LibraryTab : Tab {
                         items = state.homeItems,
                         magazineItems = state.magazineItems,
                         magazineIds = state.magazineIds,
+                        comicsSourceIds = state.comicsSourceIds,
                         chip = state.homeChip,
                         chipCounts = state.homeChipCounts,
                         totalTitles = state.homeTotalTitles,

@@ -15,13 +15,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastAny
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
-import eu.kanade.presentation.theme.paperBackground
 import eu.kanade.presentation.manga.components.MangaBottomActionMenu
+import eu.kanade.presentation.theme.paperBackground
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.ui.updates.UpdatesItem
 import eu.kanade.tachiyomi.ui.updates.UpdatesViewModel
@@ -119,20 +120,29 @@ fun UpdateScreen(
                     enabled = !state.selectionMode,
                     indicatorPadding = contentPadding,
                 ) {
-                    FastScrollLazyColumn(
-                        contentPadding = contentPadding,
-                    ) {
-                        updatesLastUpdatedItem(lastUpdated)
+                    tachiyomi.presentation.core.components.adaptive.AdaptiveContentContainer {
+                        val floatingNavHeight = eu.kanade.presentation.theme.LocalFloatingNavHeight.current
+                        val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+                        FastScrollLazyColumn(
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                start = contentPadding.calculateLeftPadding(layoutDirection),
+                                top = contentPadding.calculateTopPadding(),
+                                end = contentPadding.calculateRightPadding(layoutDirection),
+                                bottom = contentPadding.calculateBottomPadding() + floatingNavHeight + 16.dp,
+                            ),
+                        ) {
+                            updatesLastUpdatedItem(lastUpdated)
 
-                        updatesUiItems(
-                            uiModels = state.getUiModel(),
-                            selectionMode = state.selectionMode,
-                            onUpdateSelected = onUpdateSelected,
-                            onClickCover = onClickCover,
-                            onClickUpdate = onOpenChapter,
-                            onDownloadChapter = onDownloadChapter,
-                            onToggleTitleGroup = onToggleTitleGroup,
-                        )
+                            updatesUiItems(
+                                uiModels = state.getUiModel(),
+                                selectionMode = state.selectionMode,
+                                onUpdateSelected = onUpdateSelected,
+                                onClickCover = onClickCover,
+                                onClickUpdate = onOpenChapter,
+                                onDownloadChapter = onDownloadChapter,
+                                onToggleTitleGroup = onToggleTitleGroup,
+                            )
+                        }
                     }
                 }
             }

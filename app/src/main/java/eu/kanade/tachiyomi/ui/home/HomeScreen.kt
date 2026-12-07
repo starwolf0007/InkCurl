@@ -64,6 +64,7 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.TabNavigator
+import eu.kanade.presentation.theme.LocalFloatingNavHeight
 import eu.kanade.presentation.theme.glassChrome
 import eu.kanade.presentation.theme.inkCurlAccent
 import eu.kanade.presentation.util.Screen
@@ -168,6 +169,7 @@ object HomeScreen : Screen() {
             CompositionLocalProvider(
                 LocalNavigator provides navigator,
                 LocalFloatingBottomPadding provides floatingBottomClearance,
+                LocalFloatingNavHeight provides floatingBottomClearance,
                 LocalModalOverlayTracker provides modalOverlayTracker,
             ) {
                 if (useNavigationRail) {

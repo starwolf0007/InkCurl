@@ -348,6 +348,7 @@ class LibraryViewModel(
             homeItems = homeItems,
             magazineItems = magazineItems,
             magazineIds = home.magazineIds,
+            comicsSourceIds = home.comicsSourceIds,
             // The rail is built from history, not the library list, so apply the
             // hidden filter here too: a hidden book must not surface on Library Home
             continueReading = if (library?.data?.showHiddenCategories == true) {
