@@ -1302,4 +1302,23 @@
     <string name="action_apply_and_resume">Apply &amp; resume</string>
     <string name="action_save_page_fit">Save for reader</string>
     <string name="page_fit_saved_snackbar">Page fit settings saved for reader</string>
+    <string name="pref_category_performance">Performance &amp; display profile</string>
+    <string name="pref_performance_summary">Standard, Low RAM / Power, or E-Ink / NXTPAPER</string>
+    <string name="pref_performance_profile">Performance profile</string>
+    <string name="pref_performance_profile_standard">Standard</string>
+    <string name="pref_performance_profile_standard_summary">Balanced rendering using your device’s detected hardware budget</string>
+    <string name="pref_performance_profile_low_ram">Low RAM / Power</string>
+    <string name="pref_performance_profile_low_ram_summary">Caps page cache and preload, disables heavy upscaling, extends battery life</string>
+    <string name="pref_performance_profile_eink">E-Ink / NXTPAPER</string>
+    <string name="pref_performance_profile_eink_summary">Disables page-turn animations and motion for matte &amp; E-Ink screens</string>
+    <string name="pref_performance_detected_hardware">Detected hardware budget</string>
+    <string name="pref_performance_effective_budget">Active profile budget</string>
+    <string name="pref_performance_group_tuning">Profile tuning</string>
+    <string name="pref_reduce_motion">Reduce motion</string>
+    <string name="pref_reduce_motion_summary">Disable page-turn and transition animations</string>
+    <string name="pref_high_quality_renderer">High-quality renderer</string>
+    <string name="pref_high_quality_renderer_summary">Use full-precision page rendering when hardware permits</string>
+    <string name="settings_group_reading_display">Reading &amp; display</string>
+    <string name="settings_group_content_sync">Content &amp; sync</string>
+    <string name="settings_group_system">System &amp; diagnostics</string>
 </resources>
