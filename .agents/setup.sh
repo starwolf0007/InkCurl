@@ -1,10 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}"
+export ANDROID_HOME
+export ANDROID_SDK_ROOT="${ANDROID_HOME}"
+export PATH="${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${PATH}"
+
 if ! command -v sdkmanager >/dev/null 2>&1; then
-    echo "ERROR: sdkmanager not found on PATH. Ensure ANDROID_HOME/cmdline-tools/latest/bin is installed." >&2
-    exit 1
+    echo "sdkmanager not found — downloading Android command-line tools into ${ANDROID_HOME}..."
+    mkdir -p "${ANDROID_HOME}/cmdline-tools"
+    TMP_ZIP="$(mktemp /tmp/android-cmdline-tools.XXXXXX.zip)"
+    curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "${TMP_ZIP}"
+    TMP_DIR="$(mktemp -d /tmp/android-cmdline-tools.XXXXXX)"
+    unzip -q "${TMP_ZIP}" -d "${TMP_DIR}"
+    rm -rf "${ANDROID_HOME}/cmdline-tools/latest"
+    mv "${TMP_DIR}/cmdline-tools" "${ANDROID_HOME}/cmdline-tools/latest"
+    rm -rf "${TMP_ZIP}" "${TMP_DIR}"
 fi
+
+# Ensure Gradle finds the SDK automatically without needing ANDROID_HOME exported in every shell.
+printf 'sdk.dir=%s\n' "${ANDROID_HOME}" > local.properties
 
 # Read Android SDK compile version and NDK version from gradle/mihon.versions.toml
 # so this setup script stays automatically aligned with project version bumps.
