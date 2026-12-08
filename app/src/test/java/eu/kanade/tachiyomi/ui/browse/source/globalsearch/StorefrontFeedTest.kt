@@ -41,6 +41,22 @@ class StorefrontFeedTest {
         assertFalse(StorefrontGenre.Romance.matches(manga.copy(genre = null)))
     }
 
+    @Test
+    fun `for you uses normalized genre overlap and preserves source order on ties`() {
+        val favorite = manga(1, "/owned", "Kept").copy(genre = listOf(" ACTION ", "Action", "Fantasy"))
+        val otherFavorite = manga(1, "/other", "Other").copy(genre = listOf("Fantasy"))
+        val action = manga(1, "/action", "Action row").copy(genre = listOf("action"))
+        val fantasy = manga(2, "/fantasy", "Fantasy row").copy(genre = listOf("FANTASY"))
+        val tied = manga(3, "/tie", "Tie").copy(genre = listOf("fantasy"))
+        val unknown = manga(4, "/unknown", "Fantasy but no tag")
+
+        assertEquals(
+            listOf(fantasy, tied, action),
+            storefrontForYou(listOf(unknown, action, favorite, fantasy, tied), listOf(favorite, otherFavorite)),
+        )
+        assertTrue(storefrontForYou(listOf(fantasy), emptyList()).isEmpty())
+    }
+
     private fun manga(source: Long, url: String, title: String) =
         Manga.create().copy(source = source, url = url, title = title)
 }

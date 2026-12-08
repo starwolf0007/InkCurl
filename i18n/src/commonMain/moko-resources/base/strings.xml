@@ -1275,6 +1275,12 @@
     <string name="reader_profile_no_badges">No badges yet.</string>
     <string name="reader_profile_load_failed">Could not open the local profile.</string>
     <string name="reader_profile_save_failed">Could not save the profile. Try again.</string>
+    <string name="storefront_for_you">For You</string>
+    <string name="storefront_for_you_basis">Genres from your library</string>
+    <string name="storefront_new_and_trending">New &amp; Trending</string>
+    <string name="storefront_latest_basis">Recently updated by your sources</string>
+    <string name="storefront_top_charts">Top Charts</string>
+    <string name="storefront_charts_basis">Popular across your enabled sources, mixed by source</string>
     <string name="storefront_popular">Popular Now</string>
     <string name="storefront_highlights">Genre Highlights</string>
     <string name="storefront_action">Action</string>

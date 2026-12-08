@@ -218,8 +218,9 @@ private fun DiscoveryContent(
     onClickJumpBackIn: (Long) -> Unit,
 ) {
     val visibleGenres = if (genre == null) StorefrontGenre.entries else listOf(genre)
-    val rails = remember(storefront.titles, visibleGenres) {
-        visibleGenres.map { tag -> tag to storefront.titles.filter(tag::matches).take(12) }
+    val rails = remember(storefront.titles, storefront.latest, visibleGenres) {
+        val titles = (storefront.titles + storefront.latest).distinctBy { it.source to it.url }
+        visibleGenres.map { tag -> tag to titles.filter(tag::matches).take(12) }
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -248,7 +249,7 @@ private fun DiscoveryContent(
                     CircularProgressIndicator()
                 }
             }
-        } else if (storefront.offline || storefront.titles.isEmpty()) {
+        } else if (storefront.offline || (!storefront.loadingLatest && storefront.titles.isEmpty() && storefront.latest.isEmpty())) {
             item(key = "storefront_empty") {
                 Text(
                     text = stringResource(
@@ -264,12 +265,41 @@ private fun DiscoveryContent(
             }
         } else {
             if (genre == null) {
-                item(key = "storefront_popular") {
-                    StorefrontRail(
-                        stringResource(MR.strings.storefront_popular),
-                        storefront.titles.take(12),
-                        onOpenStorefrontTitle,
-                    )
+                if (storefront.forYou.isNotEmpty()) {
+                    item(key = "storefront_for_you") {
+                        StorefrontRail(
+                            stringResource(MR.strings.storefront_for_you),
+                            storefront.forYou,
+                            onOpenStorefrontTitle,
+                            subtitle = stringResource(MR.strings.storefront_for_you_basis),
+                        )
+                    }
+                }
+                if (storefront.latest.isNotEmpty()) {
+                    item(key = "storefront_latest") {
+                        StorefrontRail(
+                            stringResource(MR.strings.storefront_new_and_trending),
+                            storefront.latest.take(12),
+                            onOpenStorefrontTitle,
+                            subtitle = stringResource(MR.strings.storefront_latest_basis),
+                        )
+                    }
+                } else if (storefront.loadingLatest) {
+                    item(key = "storefront_latest_loading") {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
+                if (storefront.titles.isNotEmpty()) {
+                    item(key = "storefront_popular") {
+                        StorefrontRail(
+                            stringResource(MR.strings.storefront_top_charts),
+                            storefront.titles.take(12),
+                            onOpenStorefrontTitle,
+                            subtitle = stringResource(MR.strings.storefront_charts_basis),
+                        )
+                    }
                 }
                 item(key = "storefront_genre_heading") {
                     Text(
@@ -344,12 +374,25 @@ private fun StorefrontGenre.labelRes() = when (this) {
 }
 
 @Composable
-private fun StorefrontRail(title: String, titles: List<Manga>, onOpen: (Manga) -> Unit) {
+private fun StorefrontRail(
+    title: String,
+    titles: List<Manga>,
+    onOpen: (Manga) -> Unit,
+    subtitle: String? = null,
+) {
     Text(
         text = title,
         style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 6.dp),
     )
+    if (subtitle != null) {
+        Text(
+            text = subtitle,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     if (titles.isEmpty()) {
         Text(
             text = stringResource(MR.strings.storefront_no_genre_titles),

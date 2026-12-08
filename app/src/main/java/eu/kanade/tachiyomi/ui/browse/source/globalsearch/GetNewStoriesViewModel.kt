@@ -121,12 +121,25 @@ class GetNewStoriesViewModel(
                     .sortedWith(compareBy({ it.id.toString() !in pinnedSources }, { it.id }))
                     .take(8)
                     .toList()
+                val favorites = getFavorites.await()
                 val owned = if (settings.hideOwned) {
-                    getFavorites.await().mapTo(mutableSetOf()) { it.source to it.url }
+                    favorites.mapTo(mutableSetOf()) { it.source to it.url }
                 } else {
                     emptySet()
                 }
-                emit(StorefrontState(titles = storefrontFeed.load(eligible, owned), loading = false))
+                val popular = storefrontFeed.load(eligible, owned)
+                val firstPage = StorefrontState(
+                    titles = popular,
+                    loading = false,
+                    forYou = storefrontForYou(popular, favorites),
+                    loadingLatest = eligible.any { it.supportsLatest },
+                )
+                emit(firstPage)
+                if (firstPage.loadingLatest) {
+                    // Fetch only sources with a real latest endpoint. Popular is already on screen.
+                    val latest = storefrontFeed.load(eligible, owned, latest = true)
+                    emit(firstPage.copy(latest = latest, loadingLatest = false))
+                }
             }.catch {
                 emit(StorefrontState(loading = false))
             }

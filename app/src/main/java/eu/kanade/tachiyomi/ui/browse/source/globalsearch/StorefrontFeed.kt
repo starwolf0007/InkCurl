@@ -20,15 +20,16 @@ class StorefrontFeed {
     suspend fun load(
         sources: List<CatalogueSource>,
         owned: Set<Pair<Long, String>>,
+        latest: Boolean = false,
     ): List<Manga> = coroutineScope {
         val slots = Semaphore(3)
-        val pages = sources.map { source ->
+        val pages = sources.filter { !latest || it.supportsLatest }.map { source ->
             async {
                 slots.withPermit {
                     try {
                         withTimeoutOrNull(8_000) {
-                            source.getPopularManga(1).mangas
-                                .take(30)
+                            val page = if (latest) source.getLatestUpdates(1) else source.getPopularManga(1)
+                            page.mangas.take(30)
                                 .map { it.toDomainManga(source.id) }
                         }.orEmpty()
                     } catch (e: CancellationException) {
@@ -69,6 +70,25 @@ internal fun storefrontCandidates(
     }
 }
 
+/** Uses only explicit source genres and local favorites. Cold starts do not imply personalization. */
+internal fun storefrontForYou(candidates: List<Manga>, favorites: List<Manga>): List<Manga> {
+    fun tags(manga: Manga): Set<String> = manga.genre.orEmpty().asSequence()
+        .map { it.trim().lowercase(Locale.ROOT) }
+        .filter { it.isNotEmpty() }
+        .toSet()
+
+    val weights = favorites.flatMap { tags(it) }.groupingBy { it }.eachCount()
+    val owned = favorites.mapTo(mutableSetOf()) { it.source to it.url }
+    return candidates.asSequence()
+        .filterNot { (it.source to it.url) in owned }
+        .map { it to tags(it).sumOf { tag -> weights[tag] ?: 0 } }
+        .filter { (_, weight) -> weight > 0 }
+        .sortedByDescending { (_, weight) -> weight }
+        .take(12)
+        .map { (manga, _) -> manga }
+        .toList()
+}
+
 enum class StorefrontGenre {
     Action,
     Fantasy,
@@ -82,4 +102,7 @@ data class StorefrontState(
     val titles: List<Manga> = emptyList(),
     val loading: Boolean = true,
     val offline: Boolean = false,
+    val latest: List<Manga> = emptyList(),
+    val forYou: List<Manga> = emptyList(),
+    val loadingLatest: Boolean = false,
 )
