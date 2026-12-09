@@ -1418,4 +1418,7 @@
     <string name="family_mode_title_unavailable">Not available in Family Mode</string>
     <string name="family_mode_title_unavailable_body">This title isn\'t in the parent-approved set, so it stays hidden while Family Mode is on.</string>
     <string name="family_mode_chip">Family</string>
+    <string name="action_mini_boxes">Mini boxes</string>
+    <string name="action_expand">Expand</string>
+    <string name="updates_tap_to_expand">Tap to expand</string>
 </resources>
