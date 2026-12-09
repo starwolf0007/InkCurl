@@ -307,6 +307,11 @@ object SettingsReaderScreen : SearchableSettings {
                     subtitle = stringResource(MR.strings.pref_panel_zoom_summary),
                 ).takeIf { webGpu },
                 Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.janaiPageUpscaling,
+                    title = stringResource(MR.strings.pref_janai_page_upscaling),
+                    subtitle = stringResource(MR.strings.pref_janai_page_upscaling_summary),
+                ).takeIf { webGpu },
+                Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.pageTurnSound,
                     title = stringResource(MR.strings.pref_page_turn_sound),
                     subtitle = stringResource(MR.strings.pref_page_turn_sound_summary),

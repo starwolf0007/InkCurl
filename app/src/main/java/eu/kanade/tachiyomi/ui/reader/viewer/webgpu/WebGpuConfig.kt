@@ -40,6 +40,10 @@ class WebGpuConfig(
     var smartFitFillPercent = 80
         private set
 
+    /** JaNai page-level 2x upscaling spike toggle (default OFF). */
+    var janaiPageUpscaling = false
+        private set
+
     /**
      * Stretch slice 1: the reader window's adaptive state, pushed in by [WebGpuViewer]
      * from the live surface size. Nothing upstream provides the Compose
@@ -141,6 +145,10 @@ class WebGpuConfig(
         readerPreferences.smartFitFillPercent.register(
             { smartFitFillPercent = it },
             { imagePropertyChangedListener?.invoke() },
+        )
+
+        readerPreferences.janaiPageUpscaling.register(
+            { janaiPageUpscaling = it },
         )
 
         readerPreferences.zoomStart.register({ zoomTypeFromPreference(it) }, { imagePropertyChangedListener?.invoke() })

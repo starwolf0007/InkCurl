@@ -2076,7 +2076,19 @@ open class WebGpuViewer(
             }
 
             logcat(LogPriority.INFO) { "Decoding ${pageName(page)}" }
-            ImageDecoder.open(input).use { dec -> buildPage(page, dec, streaming = false) { false } }
+            val decodeStream = if (config.janaiPageUpscaling) {
+                val budget = DevicePerformanceProfile.fromContext(activity)
+                eu.kanade.tachiyomi.ui.reader.upscale.JaNaiPageUpscaler.maybeUpscaleStream(
+                    context = activity,
+                    input = input,
+                    budget = budget,
+                )
+            } else {
+                input
+            }
+            decodeStream.use { readyStream ->
+                ImageDecoder.open(readyStream).use { dec -> buildPage(page, dec, streaming = false) { false } }
+            }
         }
     }
 

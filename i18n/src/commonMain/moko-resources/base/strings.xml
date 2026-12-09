@@ -1321,4 +1321,6 @@
     <string name="settings_group_reading_display">Reading &amp; display</string>
     <string name="settings_group_content_sync">Content &amp; sync</string>
     <string name="settings_group_system">System &amp; diagnostics</string>
+    <string name="pref_janai_page_upscaling">JaNai 2x page upscaling (spike)</string>
+    <string name="pref_janai_page_upscaling_summary">Upscales lower-resolution pages (&lt;1200px wide) on-device using MangaJaNai for B&amp;W and IllustrationJaNai FDAT for color</string>
 </resources>

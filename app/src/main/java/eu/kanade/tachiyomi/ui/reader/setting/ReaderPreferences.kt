@@ -118,6 +118,9 @@ class ReaderPreferences(
     // viewport height on a folded-vertical window. Bryan's prototype pick: 80.
     val smartFitFillPercent: Preference<Int> = preferenceStore.getInt("pref_smart_fit_fill_percent", 80)
 
+    // JaNai page-level 2x upscaling spike toggle (default OFF).
+    val janaiPageUpscaling: Preference<Boolean> = preferenceStore.getBoolean("pref_janai_page_upscaling", false)
+
     val zoomStart: Preference<Int> = preferenceStore.getInt("pref_zoom_start_key", 1)
 
     val readerTheme: Preference<Int> = preferenceStore.getInt("pref_reader_theme_key", 1)
