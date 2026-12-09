@@ -1,7 +1,15 @@
 package eu.kanade.tachiyomi.ui.browse.source.globalsearch
 
+import eu.kanade.tachiyomi.source.CatalogueSource
+import eu.kanade.tachiyomi.source.model.MangasPage
+import eu.kanade.tachiyomi.source.model.SManga
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.manga.model.Manga
@@ -55,6 +63,92 @@ class StorefrontFeedTest {
             storefrontForYou(listOf(unknown, action, favorite, fantasy, tied), listOf(favorite, otherFavorite)),
         )
         assertTrue(storefrontForYou(listOf(fantasy), emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `load with latest true queries only supportsLatest sources and isolates per-source failures`() = runBlocking<Unit> {
+        var noLatestCalled = false
+        val eligible = fakeSource(
+            id = 10L,
+            supportsLatest = true,
+            latest = { MangasPage(listOf(sManga("/l1", "Latest One"), sManga("/l2", "Latest Two")), false) },
+        )
+        val noLatest = fakeSource(
+            id = 20L,
+            supportsLatest = false,
+            latest = {
+                noLatestCalled = true
+                error("must not call getLatestUpdates on supportsLatest=false")
+            },
+        )
+        val failing = fakeSource(
+            id = 30L,
+            supportsLatest = true,
+            latest = { throw RuntimeException("network boom") },
+        )
+
+        val feed = StorefrontFeed()
+        val result = feed.load(listOf(eligible, noLatest, failing), owned = emptySet(), latest = true)
+
+        assertFalse(noLatestCalled)
+        assertEquals(listOf("Latest One", "Latest Two"), result.map { it.title })
+    }
+
+    @Test
+    fun `load filters owned titles on both popular and latest feeds`() = runBlocking<Unit> {
+        val source = fakeSource(
+            id = 11L,
+            supportsLatest = true,
+            popular = { MangasPage(listOf(sManga("/p1", "Kept Popular"), sManga("/p2", "Fresh Popular")), false) },
+            latest = { MangasPage(listOf(sManga("/p1", "Kept Popular"), sManga("/l2", "Fresh Latest")), false) },
+        )
+        val feed = StorefrontFeed()
+        val owned = setOf(11L to "/p1")
+
+        assertEquals(listOf("Fresh Popular"), feed.load(listOf(source), owned, latest = false).map { it.title })
+        assertEquals(listOf("Fresh Latest"), feed.load(listOf(source), owned, latest = true).map { it.title })
+    }
+
+    @Test
+    fun `load rethrows CancellationException for fast source-filter switching`() {
+        runBlocking<Unit> {
+            val started = CompletableDeferred<Unit>()
+            val suspended = CompletableDeferred<MangasPage>()
+            val slowSource = fakeSource(
+                id = 40L,
+                supportsLatest = false,
+                popular = {
+                    started.complete(Unit)
+                    suspended.await()
+                },
+            )
+            val feed = StorefrontFeed()
+            val job = async { feed.load(listOf(slowSource), owned = emptySet(), latest = false) }
+            started.await()
+            job.cancel()
+            assertThrows(CancellationException::class.java) {
+                runBlocking { job.await() }
+            }
+        }
+    }
+
+    private fun fakeSource(
+        id: Long,
+        supportsLatest: Boolean,
+        popular: suspend () -> MangasPage = { MangasPage(emptyList(), false) },
+        latest: suspend () -> MangasPage = { MangasPage(emptyList(), false) },
+    ) = object : CatalogueSource {
+        override val id: Long = id
+        override val name: String = "Fake-$id"
+        override val lang: String = "en"
+        override val supportsLatest: Boolean = supportsLatest
+        override suspend fun getPopularManga(page: Int): MangasPage = popular()
+        override suspend fun getLatestUpdates(page: Int): MangasPage = latest()
+    }
+
+    private fun sManga(url: String, title: String) = SManga.create().apply {
+        this.url = url
+        this.title = title
     }
 
     private fun manga(source: Long, url: String, title: String) =
