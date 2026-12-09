@@ -19,6 +19,12 @@ enum class JaNaiModelPack(
     val upstreamRepo: String,
     val upstreamLicenseUrl: String,
     val variants: List<JaNaiModelVariant>,
+    /**
+     * When set, only bytes [rangeStartBytes, rangeStartBytes + archiveSizeBytes) of [downloadUrl] are
+     * fetched (HTTP Range). That slice is a single raw-DEFLATE zip entry holding exactly one model,
+     * so the SPAN_S color models (~0.8 MB each) are pulled without downloading their 70-140 MB zips.
+     */
+    val rangeStartBytes: Long? = null,
 ) {
     MANGA_BW(
         packId = "manga_bw_v1",
@@ -38,21 +44,35 @@ enum class JaNaiModelPack(
             JaNaiModelVariant.MANGA_1920P,
         ),
     ),
-    COLOR_ILLUSTRATION(
-        packId = "color_illustration_v3",
-        displayTitle = "Color Comics & Illustrations (IllustrationJaNai V3)",
-        archiveFileName = "IllustrationJaNai_V3_ONNX_fp16.7z",
-        downloadUrl = "$JANAI_RELEASES_BASE_URL/3.0.0/IllustrationJaNai_V3_ONNX_fp16.7z",
-        archiveSizeBytes = 112_554_037L,
-        archiveSha256 = "bd7db0632b37b95b06410e99f95347980010b2ccc54730e2d68501f25bae898c",
+    COLOR_DENOISE_SPAN_S(
+        packId = "color_v3_denoise_span_s",
+        displayTitle = "Color Comics - Clean (IllustrationJaNai V3 denoise)",
+        archiveFileName = "IllustrationJaNai_V3denoise_SPAN_S.deflate",
+        downloadUrl = "$JANAI_RELEASES_BASE_URL/3.0.0/IllustrationJaNai_V3denoise_onnx.zip",
+        archiveSizeBytes = 776_000L,
+        archiveSha256 = "a5da92771e51f33700e70c771fc64811f65361504afe1f761cfee81112832623",
         releaseTag = "3.0.0",
         licenseName = JANAI_LICENSE_NAME,
         licenseUrl = JANAI_LICENSE_URL,
         upstreamRepo = JANAI_UPSTREAM_REPO,
         upstreamLicenseUrl = JANAI_UPSTREAM_LICENSE_URL,
-        variants = listOf(
-            JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M,
-        ),
+        variants = listOf(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S),
+        rangeStartBytes = 7_156_715L,
+    ),
+    COLOR_DETAIL_SPAN_S(
+        packId = "color_v3_detail_span_s",
+        displayTitle = "Color Comics - Detail (IllustrationJaNai V3 detail)",
+        archiveFileName = "IllustrationJaNai_V3detail_SPAN_S.deflate",
+        downloadUrl = "$JANAI_RELEASES_BASE_URL/3.0.0/IllustrationJaNai_V3detail_onnx.zip",
+        archiveSizeBytes = 775_895L,
+        archiveSha256 = "04d5bbd656b3deb96f22e34b2474e1151d6ad3d87b705e21a76b7102b1919522",
+        releaseTag = "3.0.0",
+        licenseName = JANAI_LICENSE_NAME,
+        licenseUrl = JANAI_LICENSE_URL,
+        upstreamRepo = JANAI_UPSTREAM_REPO,
+        upstreamLicenseUrl = JANAI_UPSTREAM_LICENSE_URL,
+        variants = listOf(JaNaiModelVariant.ILLUSTRATION_V3_DETAIL_SPAN_S),
+        rangeStartBytes = 7_157_152L,
     ),
 }
 
@@ -74,6 +94,7 @@ data class JaNaiPackSpec(
     val archiveSizeBytes: Long,
     val archiveSha256: String,
     val models: List<JaNaiModelSpec>,
+    val rangeStartBytes: Long? = null,
 ) {
     val installedSizeBytes: Long
         get() = models.sumOf { it.sizeBytes }
@@ -129,11 +150,18 @@ object JaNaiModelCatalog {
             sha256 = "3f9ef3c21c9bf0c44e6521a1f911d8b7ff7b47a72af0ab1012ef3ccc3042bcff",
         ),
         JaNaiModelSpec(
-            variant = JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M,
-            pack = JaNaiModelPack.COLOR_ILLUSTRATION,
-            fileName = JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName,
-            sizeBytes = 8_750_552L,
-            sha256 = "6ddd207c5398287447800583172892d4881825e94b34b00953b8096a244c7d6e",
+            variant = JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S,
+            pack = JaNaiModelPack.COLOR_DENOISE_SPAN_S,
+            fileName = JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S.fileName,
+            sizeBytes = 851_846L,
+            sha256 = "cd0344ebae36281206827954b730e0f944ce961dbbe059a41a083014f3e7c03a",
+        ),
+        JaNaiModelSpec(
+            variant = JaNaiModelVariant.ILLUSTRATION_V3_DETAIL_SPAN_S,
+            pack = JaNaiModelPack.COLOR_DETAIL_SPAN_S,
+            fileName = JaNaiModelVariant.ILLUSTRATION_V3_DETAIL_SPAN_S.fileName,
+            sizeBytes = 851_846L,
+            sha256 = "00b6a70642914371453bec96fbb7087697651c12ae8b0a3dbde5b9b4d82435b1",
         ),
     )
 
@@ -149,6 +177,7 @@ object JaNaiModelCatalog {
             archiveSizeBytes = pack.archiveSizeBytes,
             archiveSha256 = pack.archiveSha256,
             models = specsByPack[pack].orEmpty(),
+            rangeStartBytes = pack.rangeStartBytes,
         )
     }
 

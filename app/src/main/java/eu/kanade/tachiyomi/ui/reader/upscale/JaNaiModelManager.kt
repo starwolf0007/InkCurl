@@ -31,13 +31,17 @@ import kotlinx.coroutines.withContext
 import mihon.core.archive.SinglePassArchiveExtractor
 import mihon.core.metro.AppCoroutineScope
 import okhttp3.CacheControl
+import okhttp3.Headers
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okio.BufferedSource
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.SequenceInputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -45,6 +49,8 @@ import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.Inflater
+import java.util.zip.InflaterInputStream
 
 enum class JaNaiPackStatus {
     NOT_INSTALLED,
@@ -196,6 +202,20 @@ internal fun interface JaNaiPackDownloader {
         maxAllowedBytes: Long,
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
     )
+
+    /**
+     * Fetches exactly [maxAllowedBytes] bytes starting at [rangeStartBytes] (HTTP Range).
+     * Used for single-model packs carved out of a larger upstream zip.
+     */
+    suspend fun downloadRange(
+        url: String,
+        rangeStartBytes: Long,
+        destinationPartFile: File,
+        maxAllowedBytes: Long,
+        onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    ) {
+        throw IOException("Ranged downloads are not supported by this downloader")
+    }
 }
 
 internal data class JaNaiArchiveEntryMeta(
@@ -624,12 +644,24 @@ class JaNaiModelManager internal constructor(
             )
 
             try {
-                packDownloader.download(
-                    url = packSpec.downloadUrl,
-                    destinationPartFile = archivePartFile,
-                    maxAllowedBytes = packSpec.archiveSizeBytes,
-                ) { downloadedBytes, totalBytes ->
-                    updateDownloadProgress(pack, downloadedBytes, totalBytes)
+                val rangeStart = packSpec.rangeStartBytes
+                if (rangeStart != null) {
+                    packDownloader.downloadRange(
+                        url = packSpec.downloadUrl,
+                        rangeStartBytes = rangeStart,
+                        destinationPartFile = archivePartFile,
+                        maxAllowedBytes = packSpec.archiveSizeBytes,
+                    ) { downloadedBytes, totalBytes ->
+                        updateDownloadProgress(pack, downloadedBytes, totalBytes)
+                    }
+                } else {
+                    packDownloader.download(
+                        url = packSpec.downloadUrl,
+                        destinationPartFile = archivePartFile,
+                        maxAllowedBytes = packSpec.archiveSizeBytes,
+                    ) { downloadedBytes, totalBytes ->
+                        updateDownloadProgress(pack, downloadedBytes, totalBytes)
+                    }
                 }
             } catch (e: ArchiveSizeExceededException) {
                 throw ManagedPackFailure(JaNaiModelError.ArchiveVerificationFailed(pack), e)
@@ -746,10 +778,15 @@ class JaNaiModelManager internal constructor(
         val stagedParts = mutableListOf<Pair<JaNaiModelSpec, File>>()
         val seenModels = HashSet<String>(expectedByFileName.size)
         val buffer = ByteArray(STREAM_BUFFER_BYTES)
+        val entrySource = if (packSpec.rangeStartBytes != null) {
+            RawDeflateSingleModelEntrySource(packSpec.models.single())
+        } else {
+            archiveEntrySource
+        }
 
         try {
             try {
-                archiveEntrySource.forEachEntry(archiveFile, onCheckCancelled) { entry, openStream ->
+                entrySource.forEachEntry(archiveFile, onCheckCancelled) { entry, openStream ->
                     onCheckCancelled()
 
                     val safeBasename = validateEntryPathAndBasename(
@@ -1163,7 +1200,30 @@ internal class OkHttpJaNaiPackDownloader internal constructor(
         maxAllowedBytes: Long,
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
     ) {
-        val request = GET(url = url, cache = CacheControl.FORCE_NETWORK)
+        execute(GET(url = url, cache = CacheControl.FORCE_NETWORK), null, destinationPartFile, maxAllowedBytes, onProgress)
+    }
+
+    override suspend fun downloadRange(
+        url: String,
+        rangeStartBytes: Long,
+        destinationPartFile: File,
+        maxAllowedBytes: Long,
+        onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    ) {
+        require(rangeStartBytes >= 0L && maxAllowedBytes > 0L)
+        val rangeEnd = rangeStartBytes + maxAllowedBytes - 1L
+        val headers = Headers.Builder().add("Range", "bytes=$rangeStartBytes-$rangeEnd").build()
+        val request = GET(url = url, headers = headers, cache = CacheControl.FORCE_NETWORK)
+        execute(request, rangeStartBytes, destinationPartFile, maxAllowedBytes, onProgress)
+    }
+
+    private suspend fun execute(
+        request: Request,
+        expectedRangeStart: Long?,
+        destinationPartFile: File,
+        maxAllowedBytes: Long,
+        onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    ) {
         val streamActive = AtomicBoolean(false)
         val progressAdapter = JaNaiProgressAdapter(
             streamActive = streamActive,
@@ -1183,6 +1243,13 @@ internal class OkHttpJaNaiPackDownloader internal constructor(
             call.awaitSuccess().use { response ->
                 val jobContext = currentCoroutineContext()
                 jobContext.ensureActive()
+                if (expectedRangeStart != null) {
+                    // A server that ignores Range would send the whole zip; refuse rather than stream it.
+                    val contentRange = response.header("Content-Range").orEmpty()
+                    if (response.code != 206 || !contentRange.startsWith("bytes $expectedRangeStart-")) {
+                        throw IOException("Server did not honor byte range (HTTP ${response.code})")
+                    }
+                }
                 val safeInitialTotal = response.body.contentLength().takeIf { it > 0L }
                 onProgress(0L, safeInitialTotal)
                 streamActive.set(true)
@@ -1199,6 +1266,46 @@ internal class OkHttpJaNaiPackDownloader internal constructor(
         } finally {
             cancelHandle?.dispose()
         }
+    }
+}
+
+/**
+ * Presents a verified raw-DEFLATE slice (one zip entry body) as a single archive entry named after
+ * the one model in the pack. Size and SHA-256 of the inflated output are still checked by the caller.
+ */
+internal class RawDeflateSingleModelEntrySource(
+    private val model: JaNaiModelSpec,
+) : JaNaiArchiveEntrySource {
+    override fun forEachEntry(
+        archiveFile: File,
+        onCheckCancelled: () -> Unit,
+        onEntry: (entry: JaNaiArchiveEntryMeta, openStream: () -> InputStream) -> Unit,
+    ) {
+        onCheckCancelled()
+        val inflater = Inflater(true)
+        try {
+            onEntry(
+                JaNaiArchiveEntryMeta(
+                    pathname = model.fileName,
+                    isRegularFile = true,
+                    isHardlink = false,
+                    sizeBytes = model.sizeBytes,
+                ),
+            ) {
+                // Trailing zero byte: java.util.zip raw (nowrap) inflate may need one extra input byte.
+                InflaterInputStream(
+                    SequenceInputStream(FileInputStream(archiveFile), ByteArrayInputStream(byteArrayOf(0))),
+                    inflater,
+                    STREAM_BUFFER_BYTES_FOR_INFLATE,
+                )
+            }
+        } finally {
+            inflater.end()
+        }
+    }
+
+    private companion object {
+        const val STREAM_BUFFER_BYTES_FOR_INFLATE = 64 * 1024
     }
 }
 

@@ -13,10 +13,15 @@ enum class JaNaiModelVariant(
     MANGA_1200P("2x_MangaJaNai_1200p_V1_ESRGAN_70k_fp16.onnx", isColorModel = false, approxWeightsMiB = 34),
     MANGA_1600P("2x_MangaJaNai_1600p_V1_ESRGAN_90k_fp16.onnx", isColorModel = false, approxWeightsMiB = 34),
     MANGA_1920P("2x_MangaJaNai_1920p_V1_ESRGAN_70k_fp16.onnx", isColorModel = false, approxWeightsMiB = 34),
-    ILLUSTRATION_V3_FDAT_M(
-        fileName = "2x_IllustrationJaNai_V3denoise_FDAT_M_unshuffle_30k_fp16.onnx",
+    ILLUSTRATION_V3_DENOISE_SPAN_S(
+        fileName = "2x_IllustrationJaNai_V3denoise_SPAN_S_30k_fp16.onnx",
         isColorModel = true,
-        approxWeightsMiB = 9,
+        approxWeightsMiB = 1,
+    ),
+    ILLUSTRATION_V3_DETAIL_SPAN_S(
+        fileName = "2x_IllustrationJaNai_V3detail_SPAN_S_40k_fp16.onnx",
+        isColorModel = true,
+        approxWeightsMiB = 1,
     ),
 }
 
@@ -52,7 +57,7 @@ sealed interface JaNaiUpscaleDecision {
  */
 object JaNaiUpscalePolicy {
 
-    const val POLICY_VERSION = 1
+    const val POLICY_VERSION = 2
     const val SCALE_FACTOR = 2
     const val TILE_OVERLAP_PX = 16
     const val MAX_SOURCE_WIDTH_PX = 1200
@@ -97,8 +102,15 @@ object JaNaiUpscalePolicy {
     fun selectModelVariant(
         height: Int,
         isGrayscale: Boolean,
+        colorDetail: Boolean = false,
     ): JaNaiModelVariant {
-        if (!isGrayscale) return JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M
+        if (!isGrayscale) {
+            return if (colorDetail) {
+                JaNaiModelVariant.ILLUSTRATION_V3_DETAIL_SPAN_S
+            } else {
+                JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S
+            }
+        }
         return when {
             height <= 1400 -> JaNaiModelVariant.MANGA_1200P
             height <= 1760 -> JaNaiModelVariant.MANGA_1600P

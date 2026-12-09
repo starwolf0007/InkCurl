@@ -58,13 +58,22 @@ class JaNaiModelCatalogTest {
         mangaPack.archiveSha256 shouldBe "2c3809d712e3e96d107e2a59802186c284fac49d91a211435c8c896432ba27ab"
         mangaPack.releaseTag shouldBe "1.0.0"
 
-        val colorPack = JaNaiModelPack.COLOR_ILLUSTRATION
-        colorPack.archiveFileName shouldBe "IllustrationJaNai_V3_ONNX_fp16.7z"
+        val colorPack = JaNaiModelPack.COLOR_DENOISE_SPAN_S
+        colorPack.archiveFileName shouldBe "IllustrationJaNai_V3denoise_SPAN_S.deflate"
         colorPack.downloadUrl shouldBe
-            "https://github.com/the-database/MangaJaNai/releases/download/3.0.0/IllustrationJaNai_V3_ONNX_fp16.7z"
-        colorPack.archiveSizeBytes shouldBe 112_554_037L
-        colorPack.archiveSha256 shouldBe "bd7db0632b37b95b06410e99f95347980010b2ccc54730e2d68501f25bae898c"
+            "https://github.com/the-database/MangaJaNai/releases/download/3.0.0/IllustrationJaNai_V3denoise_onnx.zip"
+        colorPack.rangeStartBytes shouldBe 7_156_715L
+        colorPack.archiveSizeBytes shouldBe 776_000L
+        colorPack.archiveSha256 shouldBe "a5da92771e51f33700e70c771fc64811f65361504afe1f761cfee81112832623"
         colorPack.releaseTag shouldBe "3.0.0"
+
+        val detailPack = JaNaiModelPack.COLOR_DETAIL_SPAN_S
+        detailPack.downloadUrl shouldBe
+            "https://github.com/the-database/MangaJaNai/releases/download/3.0.0/IllustrationJaNai_V3detail_onnx.zip"
+        detailPack.rangeStartBytes shouldBe 7_157_152L
+        detailPack.archiveSizeBytes shouldBe 775_895L
+        detailPack.archiveSha256 shouldBe "04d5bbd656b3deb96f22e34b2474e1151d6ad3d87b705e21a76b7102b1919522"
+        mangaPack.rangeStartBytes shouldBe null
 
         val manga1200 = JaNaiModelCatalog.specFor(JaNaiModelVariant.MANGA_1200P)
         manga1200.fileName shouldBe "2x_MangaJaNai_1200p_V1_ESRGAN_70k_fp16.onnx"
@@ -81,17 +90,23 @@ class JaNaiModelCatalogTest {
         manga1920.sizeBytes shouldBe 33_838_648L
         manga1920.sha256 shouldBe "3f9ef3c21c9bf0c44e6521a1f911d8b7ff7b47a72af0ab1012ef3ccc3042bcff"
 
-        val colorV3 = JaNaiModelCatalog.specFor(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)
-        colorV3.fileName shouldBe "2x_IllustrationJaNai_V3denoise_FDAT_M_unshuffle_30k_fp16.onnx"
-        colorV3.sizeBytes shouldBe 8_750_552L
-        colorV3.sha256 shouldBe "6ddd207c5398287447800583172892d4881825e94b34b00953b8096a244c7d6e"
+        val denoise = JaNaiModelCatalog.specFor(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S)
+        denoise.fileName shouldBe "2x_IllustrationJaNai_V3denoise_SPAN_S_30k_fp16.onnx"
+        denoise.sizeBytes shouldBe 851_846L
+        denoise.sha256 shouldBe "cd0344ebae36281206827954b730e0f944ce961dbbe059a41a083014f3e7c03a"
+
+        val detail = JaNaiModelCatalog.specFor(JaNaiModelVariant.ILLUSTRATION_V3_DETAIL_SPAN_S)
+        detail.fileName shouldBe "2x_IllustrationJaNai_V3detail_SPAN_S_40k_fp16.onnx"
+        detail.sizeBytes shouldBe 851_846L
+        detail.sha256 shouldBe "00b6a70642914371453bec96fbb7087697651c12ae8b0a3dbde5b9b4d82435b1"
 
         JaNaiModelCatalog.installedSizeBytesForPack(mangaPack) shouldBe 101_515_944L
-        JaNaiModelCatalog.installedSizeBytesForPack(colorPack) shouldBe 8_750_552L
-        JaNaiModelCatalog.totalInstalledSizeBytes shouldBe 110_266_496L
-        JaNaiModelCatalog.totalArchiveSizeBytes shouldBe 534_266_320L
+        JaNaiModelCatalog.installedSizeBytesForPack(colorPack) shouldBe 851_846L
+        JaNaiModelCatalog.totalInstalledSizeBytes shouldBe 103_219_636L
+        JaNaiModelCatalog.totalArchiveSizeBytes shouldBe 423_264_178L
         JaNaiModelCatalog.requiredDownloadAndExtractBytesForPack(mangaPack) shouldBe 523_228_227L
-        JaNaiModelCatalog.requiredDownloadAndExtractBytesForPack(colorPack) shouldBe 121_304_589L
+        JaNaiModelCatalog.requiredDownloadAndExtractBytesForPack(colorPack) shouldBe 1_627_846L
+        JaNaiModelCatalog.specs.none { it.fileName.contains("FDAT") } shouldBe true
 
         JaNaiModelCatalog.LICENSE_NAME shouldBe "CC BY-NC 4.0"
         JaNaiModelCatalog.UPSTREAM_REPO shouldBe "the-database/MangaJaNai"
@@ -123,10 +138,10 @@ class JaNaiModelCatalogTest {
 
         JaNaiModelCatalog.findByFileNameInPack(
             JaNaiModelPack.MANGA_BW,
-            JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName,
+            JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S.fileName,
         ) shouldBe null
         JaNaiModelCatalog.findByFileNameInPack(
-            JaNaiModelPack.COLOR_ILLUSTRATION,
+            JaNaiModelPack.COLOR_DENOISE_SPAN_S,
             JaNaiModelVariant.MANGA_1200P.fileName,
         ) shouldBe null
     }

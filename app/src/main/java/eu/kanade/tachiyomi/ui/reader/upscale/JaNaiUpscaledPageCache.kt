@@ -573,14 +573,17 @@ class JaNaiUpscaledPageCache internal constructor(
             JaNaiModelVariant.MANGA_1200P -> 1
             JaNaiModelVariant.MANGA_1600P -> 2
             JaNaiModelVariant.MANGA_1920P -> 3
-            JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M -> 4
+            // 4 was the retired FDAT_M color model; never reuse it.
+            JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S -> 5
+            JaNaiModelVariant.ILLUSTRATION_V3_DETAIL_SPAN_S -> 6
         }
 
         internal fun variantFromId(id: Int): JaNaiModelVariant? = when (id) {
             1 -> JaNaiModelVariant.MANGA_1200P
             2 -> JaNaiModelVariant.MANGA_1600P
             3 -> JaNaiModelVariant.MANGA_1920P
-            4 -> JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M
+            5 -> JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S
+            6 -> JaNaiModelVariant.ILLUSTRATION_V3_DETAIL_SPAN_S
             else -> null
         }
     }

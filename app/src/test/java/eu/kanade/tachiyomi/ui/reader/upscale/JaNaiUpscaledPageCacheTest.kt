@@ -292,7 +292,7 @@ class JaNaiUpscaledPageCacheTest {
             identity = identity,
             contentSha256 = contentSha,
             policyVersion = JaNaiUpscalePolicy.POLICY_VERSION,
-            expectedVariant = JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M,
+            expectedVariant = JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S,
         ) shouldBe null
         coldCache.findPreDecodeMatch(
             identity = identity,

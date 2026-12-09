@@ -36,12 +36,14 @@ class JaNaiUpscalePolicyTest {
     }
 
     @Test
-    fun `selects MangaJaNai height variant for B&W and IllustrationJaNai V3 FDAT M for color`() {
+    fun `selects MangaJaNai height variant for B&W and IllustrationJaNai V3 SPAN S for color`() {
         JaNaiUpscalePolicy.selectModelVariant(1145, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1200P
         JaNaiUpscalePolicy.selectModelVariant(1600, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1600P
         JaNaiUpscalePolicy.selectModelVariant(1920, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1920P
         JaNaiUpscalePolicy.selectModelVariant(1145, isGrayscale = false) shouldBe
-            JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M
+            JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S
+        JaNaiUpscalePolicy.selectModelVariant(1145, isGrayscale = false, colorDetail = true) shouldBe
+            JaNaiModelVariant.ILLUSTRATION_V3_DETAIL_SPAN_S
     }
 
     @Test
@@ -75,14 +77,14 @@ class JaNaiUpscalePolicyTest {
     }
 
     @Test
-    fun `color page below threshold evaluates to Upscale with ILLUSTRATION_V3_FDAT_M and 9 MiB weight estimate`() {
+    fun `color page below threshold evaluates to Upscale with denoise SPAN_S and 1 MiB weight estimate`() {
         val decision = JaNaiUpscalePolicy.evaluatePage(784, 1145, isGrayscale = false, budget = constrainedTcl)
             .shouldBeInstanceOf<JaNaiUpscaleDecision.Upscale>()
-        decision.variant shouldBe JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M
+        decision.variant shouldBe JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S
         decision.tileSize shouldBe 256
         decision.overlapPx shouldBe JaNaiUpscalePolicy.TILE_OVERLAP_PX
-        JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.isColorModel shouldBe true
-        JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.approxWeightsMiB shouldBe 9
+        JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S.isColorModel shouldBe true
+        JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S.approxWeightsMiB shouldBe 1
     }
 
     @Test

@@ -142,7 +142,7 @@ class JaNaiPageUpscalerPipelineTest {
             )
             val codec = FakeBitmapCodec(width = width, height = height, pixels = srcPixels)
             val upscaler = JaNaiPageUpscaler(
-                modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)),
+                modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S)),
                 upscaledPageCache = null,
                 coordinator = null,
                 bitmapCodec = codec,
@@ -477,7 +477,7 @@ class JaNaiPageUpscalerPipelineTest {
             boundsQueue = ArrayDeque(),
             decodedQueue = ArrayDeque(
                 listOf(
-                    // 1st: Color -> ILLUSTRATION_V3_FDAT_M
+                    // 1st: Color -> ILLUSTRATION_V3_DENOISE_SPAN_S
                     JaNaiDecodedRgba(64, 64, IntArray(64 * 64) { (0xFF shl 24) or (200 shl 16) }),
                     // 2nd: B&W -> MANGA_1200P
                     JaNaiDecodedRgba(64, 64, IntArray(64 * 64) { (0xFF shl 24) or (128 shl 16) or (128 shl 8) or 128 }),
@@ -661,7 +661,7 @@ class JaNaiPageUpscalerPipelineTest {
         val bwCodec = FakeBitmapCodec(64, 64, bwPixels)
         val bwRuntime = FakeOrtRuntime(OnnxJavaType.FLOAT16, OnnxJavaType.FLOAT16, Nearest2xVerifier(false))
         val colorOnlyUpscaler = JaNaiPageUpscaler(
-            modelLookup = FakeModelLookup(colorOnlyDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)),
+            modelLookup = FakeModelLookup(colorOnlyDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S)),
             upscaledPageCache = null,
             coordinator = null,
             bitmapCodec = bwCodec,
@@ -674,7 +674,7 @@ class JaNaiPageUpscalerPipelineTest {
         // High-res bounds check stops before decodeRgba
         val hiResCodec = FakeBitmapCodec(1200, 1600, IntArray(1))
         val hiResUpscaler = JaNaiPageUpscaler(
-            modelLookup = FakeModelLookup(colorOnlyDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)),
+            modelLookup = FakeModelLookup(colorOnlyDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S)),
             upscaledPageCache = null,
             coordinator = null,
             bitmapCodec = hiResCodec,
@@ -702,7 +702,7 @@ class JaNaiPageUpscalerPipelineTest {
             onRun = { eventLog += "sessionRun" },
         )
         val orderedUpscaler = JaNaiPageUpscaler(
-            modelLookup = FakeModelLookup(colorOnlyDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)),
+            modelLookup = FakeModelLookup(colorOnlyDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S)),
             upscaledPageCache = null,
             coordinator = null,
             bitmapCodec = orderedCodec,
@@ -730,7 +730,7 @@ class JaNaiPageUpscalerPipelineTest {
         // Pre-cancelled before start
         val preCancelRuntime = FakeOrtRuntime(OnnxJavaType.FLOAT16, OnnxJavaType.FLOAT16, Nearest2xVerifier(false))
         val preCancelUpscaler = JaNaiPageUpscaler(
-            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)),
+            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S)),
             upscaledPageCache = null,
             coordinator = null,
             bitmapCodec = codec,
@@ -755,7 +755,7 @@ class JaNaiPageUpscalerPipelineTest {
             },
         )
         val betweenTileUpscaler = JaNaiPageUpscaler(
-            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)),
+            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S)),
             upscaledPageCache = null,
             coordinator = null,
             bitmapCodec = codec,
@@ -786,7 +786,7 @@ class JaNaiPageUpscalerPipelineTest {
             },
         )
         val blockingUpscaler = JaNaiPageUpscaler(
-            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)),
+            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S)),
             upscaledPageCache = null,
             coordinator = null,
             bitmapCodec = codec,
@@ -837,7 +837,7 @@ class JaNaiPageUpscalerPipelineTest {
             onRun = { throw OutOfMemoryError("simulated OOM") },
         )
         val oomUpscaler = JaNaiPageUpscaler(
-            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)),
+            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S)),
             upscaledPageCache = null,
             coordinator = null,
             bitmapCodec = codec,
@@ -857,7 +857,7 @@ class JaNaiPageUpscalerPipelineTest {
             onRun = { throw IllegalStateException("onnx error") },
         )
         val errUpscaler = JaNaiPageUpscaler(
-            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)),
+            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S)),
             upscaledPageCache = null,
             coordinator = null,
             bitmapCodec = codec,
@@ -871,7 +871,7 @@ class JaNaiPageUpscalerPipelineTest {
         // Refcounted viewer tokens: closing 1 of 2 keeps session alive; closing 2nd releases it
         val refRuntime = FakeOrtRuntime(OnnxJavaType.FLOAT16, OnnxJavaType.FLOAT16, Nearest2xVerifier(false))
         val refUpscaler = JaNaiPageUpscaler(
-            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)),
+            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S)),
             upscaledPageCache = null,
             coordinator = null,
             bitmapCodec = codec,
@@ -899,7 +899,7 @@ class JaNaiPageUpscalerPipelineTest {
             },
         )
         val drainUpscaler = JaNaiPageUpscaler(
-            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)),
+            modelLookup = FakeModelLookup(modelDir, setOf(JaNaiModelVariant.ILLUSTRATION_V3_DENOISE_SPAN_S)),
             upscaledPageCache = null,
             coordinator = null,
             bitmapCodec = codec,
