@@ -1321,4 +1321,7 @@
     <string name="settings_group_reading_display">Reading &amp; display</string>
     <string name="settings_group_content_sync">Content &amp; sync</string>
     <string name="settings_group_system">System &amp; diagnostics</string>
+    <string name="action_mini_boxes">Mini boxes</string>
+    <string name="action_expand">Expand</string>
+    <string name="updates_tap_to_expand">Tap to expand</string>
 </resources>
