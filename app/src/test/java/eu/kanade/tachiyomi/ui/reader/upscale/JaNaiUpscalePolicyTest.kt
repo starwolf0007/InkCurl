@@ -36,11 +36,12 @@ class JaNaiUpscalePolicyTest {
     }
 
     @Test
-    fun `selects MangaJaNai height variant for B&W and IllustrationJaNai FDAT M for color`() {
+    fun `selects MangaJaNai height variant for B&W and IllustrationJaNai V3 FDAT M for color`() {
         JaNaiUpscalePolicy.selectModelVariant(1145, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1200P
         JaNaiUpscalePolicy.selectModelVariant(1600, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1600P
         JaNaiUpscalePolicy.selectModelVariant(1920, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1920P
-        JaNaiUpscalePolicy.selectModelVariant(1145, isGrayscale = false) shouldBe JaNaiModelVariant.ILLUSTRATION_DEJPEG_FDAT_M
+        JaNaiUpscalePolicy.selectModelVariant(1145, isGrayscale = false) shouldBe
+            JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M
     }
 
     @Test
@@ -71,5 +72,67 @@ class JaNaiUpscalePolicyTest {
         val smallTiles = JaNaiUpscalePolicy.estimateTileCount(784, 1145, tileSize = 256)
         val hugeTiles = JaNaiUpscalePolicy.estimateTileCount(1988, 3057, tileSize = 256)
         (hugeTiles > smallTiles * 5) shouldBe true
+    }
+
+    @Test
+    fun `color page below threshold evaluates to Upscale with ILLUSTRATION_V3_FDAT_M and 9 MiB weight estimate`() {
+        val decision = JaNaiUpscalePolicy.evaluatePage(784, 1145, isGrayscale = false, budget = constrainedTcl)
+            .shouldBeInstanceOf<JaNaiUpscaleDecision.Upscale>()
+        decision.variant shouldBe JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M
+        decision.tileSize shouldBe 256
+        decision.overlapPx shouldBe JaNaiUpscalePolicy.TILE_OVERLAP_PX
+        JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.isColorModel shouldBe true
+        JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.approxWeightsMiB shouldBe 9
+    }
+
+    @Test
+    fun `B&W height cutoffs select exact MangaJaNai variant at boundaries 1400 1401 1760 1761`() {
+        JaNaiUpscalePolicy.selectModelVariant(1400, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1200P
+        JaNaiUpscalePolicy.selectModelVariant(1401, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1600P
+        JaNaiUpscalePolicy.selectModelVariant(1760, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1600P
+        JaNaiUpscalePolicy.selectModelVariant(1761, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1920P
+    }
+
+    @Test
+    fun `pixel and width cutoff boundaries enforce under 1200px width and under 1_850_000 pixels`() {
+        JaNaiUpscalePolicy.evaluatePage(1199, 1542, isGrayscale = true, budget = flagship)
+            .shouldBeInstanceOf<JaNaiUpscaleDecision.Upscale>()
+
+        val atPixelLimit = JaNaiUpscalePolicy.evaluatePage(1199, 1543, isGrayscale = true, budget = flagship)
+            .shouldBeInstanceOf<JaNaiUpscaleDecision.Skip>()
+        atPixelLimit.reason shouldBe JaNaiSkipReason.ALREADY_HIGH_RES
+
+        val atWidthLimit = JaNaiUpscalePolicy.evaluatePage(1200, 1000, isGrayscale = true, budget = flagship)
+            .shouldBeInstanceOf<JaNaiUpscaleDecision.Skip>()
+        atWidthLimit.reason shouldBe JaNaiSkipReason.ALREADY_HIGH_RES
+    }
+
+    @Test
+    fun `invalid dimensions skip cleanly`() {
+        val zeroWidth = JaNaiUpscalePolicy.evaluatePage(0, 1000, isGrayscale = true, budget = flagship)
+            .shouldBeInstanceOf<JaNaiUpscaleDecision.Skip>()
+        zeroWidth.reason shouldBe JaNaiSkipReason.INVALID_DIMENSIONS
+
+        val negativeHeight = JaNaiUpscalePolicy.evaluatePage(800, -1, isGrayscale = false, budget = flagship)
+            .shouldBeInstanceOf<JaNaiUpscaleDecision.Skip>()
+        negativeHeight.reason shouldBe JaNaiSkipReason.INVALID_DIMENSIONS
+    }
+
+    @Test
+    fun `grayscale chroma tolerance respects 14 threshold and 1_5 percent ratio`() {
+        val atTolerance = IntArray(32 * 32) { (0xFF shl 24) or (128 shl 16) or (142 shl 8) or 128 }
+        JaNaiUpscalePolicy.isGrayscaleArgb(atTolerance, 32, 32, sampleStride = 1) shouldBe true
+
+        val aboveTolerance = IntArray(32 * 32) { (0xFF shl 24) or (128 shl 16) or (143 shl 8) or 128 }
+        JaNaiUpscalePolicy.isGrayscaleArgb(aboveTolerance, 32, 32, sampleStride = 1) shouldBe false
+
+        // 100 sampled pixels: 1 colorful pixel (1.0% <= 1.5%) stays grayscale; 2 colorful pixels (2.0% > 1.5%) is color
+        val gray = (0xFF shl 24) or (128 shl 16) or (128 shl 8) or 128
+        val red = (0xFF shl 24) or (200 shl 16) or (50 shl 8) or 50
+        val onePercentColor = IntArray(100) { idx -> if (idx == 0) red else gray }
+        JaNaiUpscalePolicy.isGrayscaleArgb(onePercentColor, 10, 10, sampleStride = 1) shouldBe true
+
+        val twoPercentColor = IntArray(100) { idx -> if (idx < 2) red else gray }
+        JaNaiUpscalePolicy.isGrayscaleArgb(twoPercentColor, 10, 10, sampleStride = 1) shouldBe false
     }
 }
