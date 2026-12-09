@@ -54,7 +54,8 @@ class JaNaiModelManagerTest {
         val m1200 = "manga-1200p-weights-data".repeat(64).encodeToByteArray()
         val m1600 = "manga-1600p-weights-data".repeat(64).encodeToByteArray()
         val m1920 = "manga-1920p-weights-data".repeat(64).encodeToByteArray()
-        val colorV3 = "illustration-v3-fdat-m-weights".repeat(48).encodeToByteArray()
+        val colorDenoise = "illustration-v3-span-s-denoise-weights".repeat(48).encodeToByteArray()
+        val colorDetail = "illustration-v3-span-s-detail-weights".repeat(48).encodeToByteArray()
 
         val bwArchiveBytes = "manga-bw-archive-container-bytes".repeat(80).encodeToByteArray()
         val colorArchiveBytes = "color-illustration-archive-bytes".repeat(40).encodeToByteArray()
@@ -84,11 +85,18 @@ class JaNaiModelManagerTest {
         )
         val colorModels = listOf(
             JaNaiModelSpec(
-                variant = JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M,
+                variant = JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE,
                 pack = JaNaiModelPack.COLOR_ILLUSTRATION,
-                fileName = JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName,
-                sizeBytes = colorV3.size.toLong(),
-                sha256 = sha256Hex(colorV3),
+                fileName = JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.fileName,
+                sizeBytes = colorDenoise.size.toLong(),
+                sha256 = sha256Hex(colorDenoise),
+            ),
+            JaNaiModelSpec(
+                variant = JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DETAIL,
+                pack = JaNaiModelPack.COLOR_ILLUSTRATION,
+                fileName = JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DETAIL.fileName,
+                sizeBytes = colorDetail.size.toLong(),
+                sha256 = sha256Hex(colorDetail),
             ),
         )
 
@@ -133,7 +141,8 @@ class JaNaiModelManagerTest {
                 FakeArchiveEntry(JaNaiModelVariant.MANGA_1920P.fileName, m1920),
             ),
             colorPackSpec.archiveFileName to listOf(
-                FakeArchiveEntry(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName, colorV3),
+                FakeArchiveEntry(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.fileName, colorDenoise),
+                FakeArchiveEntry(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DETAIL.fileName, colorDetail),
             ),
         )
 
@@ -145,7 +154,8 @@ class JaNaiModelManagerTest {
                 JaNaiModelVariant.MANGA_1200P to m1200,
                 JaNaiModelVariant.MANGA_1600P to m1600,
                 JaNaiModelVariant.MANGA_1920P to m1920,
-                JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M to colorV3,
+                JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE to colorDenoise,
+                JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DETAIL to colorDetail,
             ),
             archivesByUrl = archivesByUrl,
             entriesByArchiveName = entriesByArchiveName,
@@ -205,11 +215,11 @@ class JaNaiModelManagerTest {
 
         modelsDir.mkdirs()
         manager.modelFileFor(JaNaiModelVariant.MANGA_1200P).writeBytes(ByteArray(0))
-        manager.modelFileFor(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M).writeBytes(byteArrayOf(1, 2, 3))
+        manager.modelFileFor(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE).writeBytes(byteArrayOf(1, 2, 3))
         manager.refreshStatus()
 
         manager.isModelInstalled(JaNaiModelVariant.MANGA_1200P) shouldBe false
-        manager.isModelInstalled(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M) shouldBe false
+        manager.isModelInstalled(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE) shouldBe false
         manager.hasAnyInstalledModel() shouldBe false
         manager.state.value.packs[JaNaiModelPack.MANGA_BW]?.status shouldBe JaNaiPackStatus.NOT_INSTALLED
         manager.state.value.packs[JaNaiModelPack.COLOR_ILLUSTRATION]?.status shouldBe JaNaiPackStatus.NOT_INSTALLED
@@ -529,15 +539,15 @@ class JaNaiModelManagerTest {
     fun `downloadPack rejects path traversal, absolute paths, Windows drives, null bytes, and symlink spoofing`() =
         runTest {
             val fixtures = syntheticFixtures()
-            val colorPayload = fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)
+            val colorPayload = fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE)
             val maliciousPaths = listOf(
                 FakeArchiveEntry("../evil.onnx", colorPayload),
-                FakeArchiveEntry("sub/../../${JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName}", colorPayload),
+                FakeArchiveEntry("sub/../../${JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.fileName}", colorPayload),
                 FakeArchiveEntry("/etc/passwd", colorPayload),
                 FakeArchiveEntry("C:\\evil.onnx", colorPayload),
                 FakeArchiveEntry("foo\u0000bar.onnx", colorPayload),
                 FakeArchiveEntry(
-                    pathname = JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName,
+                    pathname = JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.fileName,
                     bytes = colorPayload,
                     isRegularFile = false,
                 ),
@@ -567,14 +577,15 @@ class JaNaiModelManagerTest {
 
                 val error = manager.state.value.lastError.shouldBeInstanceOf<JaNaiModelError.UnsafeArchiveEntry>()
                 error.failedPack shouldBe JaNaiModelPack.COLOR_ILLUSTRATION
-                manager.isModelInstalled(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M) shouldBe false
+                manager.isModelInstalled(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE) shouldBe false
             }
         }
 
     @Test
     fun `downloadPack ignores non-cataloged files and directories while extracting cataloged models`() = runTest {
         val fixtures = syntheticFixtures()
-        val colorPayload = fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)
+        val colorPayload = fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE)
+        val colorDetailPayload = fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DETAIL)
         val manager = createManager(
             fixtures = fixtures,
             extractor = { _, _, onEntry ->
@@ -602,12 +613,20 @@ class JaNaiModelManagerTest {
                 ) { ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)) }
                 onEntry(
                     JaNaiArchiveEntryMeta(
-                        "IllustrationJaNai_V3/${JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName}",
+                        "IllustrationJaNai_V3/${JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.fileName}",
                         isRegularFile = true,
                         isHardlink = false,
                         sizeBytes = colorPayload.size.toLong(),
                     ),
                 ) { ByteArrayInputStream(colorPayload) }
+                onEntry(
+                    JaNaiArchiveEntryMeta(
+                        "IllustrationJaNai_V3/${JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DETAIL.fileName}",
+                        isRegularFile = true,
+                        isHardlink = false,
+                        sizeBytes = colorDetailPayload.size.toLong(),
+                    ),
+                ) { ByteArrayInputStream(colorDetailPayload) }
             },
         )
 
@@ -615,7 +634,7 @@ class JaNaiModelManagerTest {
         advanceUntilIdle()
 
         manager.state.value.lastError shouldBe null
-        manager.isModelInstalled(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M) shouldBe true
+        manager.isModelInstalled(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE) shouldBe true
         File(tempDir, "models/janai/README.md").exists() shouldBe false
         File(tempDir, "models/janai/4x_extra_model.onnx").exists() shouldBe false
     }
@@ -701,13 +720,13 @@ class JaNaiModelManagerTest {
     @Test
     fun `downloadPack fails with ExtractionFailed when expected model entry is duplicated in archive`() = runTest {
         val fixtures = syntheticFixtures()
-        val validColor = fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)
+        val validColor = fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE)
         val manager = createManager(
             fixtures = fixtures,
             extractor = { _, _, onEntry ->
                 onEntry(
                     JaNaiArchiveEntryMeta(
-                        JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName,
+                        JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.fileName,
                         isRegularFile = true,
                         isHardlink = false,
                         sizeBytes = validColor.size.toLong(),
@@ -715,7 +734,7 @@ class JaNaiModelManagerTest {
                 ) { ByteArrayInputStream(validColor) }
                 onEntry(
                     JaNaiArchiveEntryMeta(
-                        "subdir/${JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName}",
+                        "subdir/${JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.fileName}",
                         isRegularFile = true,
                         isHardlink = false,
                         sizeBytes = validColor.size.toLong(),
@@ -831,8 +850,10 @@ class JaNaiModelManagerTest {
         )
 
         // Pre-install COLOR_ILLUSTRATION
-        manager.modelFileFor(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)
-            .writeBytes(fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M))
+        manager.modelFileFor(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE)
+            .writeBytes(fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE))
+        manager.modelFileFor(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DETAIL)
+            .writeBytes(fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DETAIL))
         manager.refreshStatus()
 
         manager.downloadAll()
@@ -904,8 +925,8 @@ class JaNaiModelManagerTest {
 
         // Pre-install one valid model so clearModels also deletes existing weights
         modelsDir.mkdirs()
-        manager.modelFileFor(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)
-            .writeBytes(fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M))
+        manager.modelFileFor(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE)
+            .writeBytes(fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE))
         manager.refreshStatus()
 
         manager.downloadPack(JaNaiModelPack.MANGA_BW)
@@ -928,7 +949,7 @@ class JaNaiModelManagerTest {
     fun `downloadPack rejects trailing slash on regular archive entry and hardlink spoofing`() = runTest {
         val fixtures = syntheticFixtures()
         val bwPayload1200 = fixtures.modelPayloads.getValue(JaNaiModelVariant.MANGA_1200P)
-        val colorPayload = fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)
+        val colorPayload = fixtures.modelPayloads.getValue(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE)
 
         val unsafeCases = listOf(
             Triple(
@@ -944,22 +965,22 @@ class JaNaiModelManagerTest {
             Triple(
                 JaNaiModelPack.COLOR_ILLUSTRATION,
                 FakeArchiveEntry(
-                    pathname = "${JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName}/",
+                    pathname = "${JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.fileName}/",
                     bytes = colorPayload,
                     isRegularFile = true,
                     isHardlink = false,
                 ),
-                JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M,
+                JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE,
             ),
             Triple(
                 JaNaiModelPack.COLOR_ILLUSTRATION,
                 FakeArchiveEntry(
-                    pathname = JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName,
+                    pathname = JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.fileName,
                     bytes = colorPayload,
                     isRegularFile = true,
                     isHardlink = true,
                 ),
-                JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M,
+                JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE,
             ),
             Triple(
                 JaNaiModelPack.MANGA_BW,

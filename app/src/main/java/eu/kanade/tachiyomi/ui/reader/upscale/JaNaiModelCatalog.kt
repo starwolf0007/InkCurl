@@ -51,7 +51,8 @@ enum class JaNaiModelPack(
         upstreamRepo = JANAI_UPSTREAM_REPO,
         upstreamLicenseUrl = JANAI_UPSTREAM_LICENSE_URL,
         variants = listOf(
-            JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M,
+            JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE,
+            JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DETAIL,
         ),
     ),
 }
@@ -129,11 +130,18 @@ object JaNaiModelCatalog {
             sha256 = "3f9ef3c21c9bf0c44e6521a1f911d8b7ff7b47a72af0ab1012ef3ccc3042bcff",
         ),
         JaNaiModelSpec(
-            variant = JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M,
+            variant = JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE,
             pack = JaNaiModelPack.COLOR_ILLUSTRATION,
-            fileName = JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName,
-            sizeBytes = 8_750_552L,
-            sha256 = "6ddd207c5398287447800583172892d4881825e94b34b00953b8096a244c7d6e",
+            fileName = JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.fileName,
+            sizeBytes = 852_236L,
+            sha256 = "732cad426902ba3542e24c2fced545b0deca7dc663ccc2b19f35155a074bcd73",
+        ),
+        JaNaiModelSpec(
+            variant = JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DETAIL,
+            pack = JaNaiModelPack.COLOR_ILLUSTRATION,
+            fileName = JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DETAIL.fileName,
+            sizeBytes = 852_236L,
+            sha256 = "5a6a6ce471d2c5a1e6aa0eb62dcec26f32a70250d093b886d2bb0af368f0cfbe",
         ),
     )
 

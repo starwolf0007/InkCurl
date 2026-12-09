@@ -13,10 +13,15 @@ enum class JaNaiModelVariant(
     MANGA_1200P("2x_MangaJaNai_1200p_V1_ESRGAN_70k_fp16.onnx", isColorModel = false, approxWeightsMiB = 34),
     MANGA_1600P("2x_MangaJaNai_1600p_V1_ESRGAN_90k_fp16.onnx", isColorModel = false, approxWeightsMiB = 34),
     MANGA_1920P("2x_MangaJaNai_1920p_V1_ESRGAN_70k_fp16.onnx", isColorModel = false, approxWeightsMiB = 34),
-    ILLUSTRATION_V3_FDAT_M(
-        fileName = "2x_IllustrationJaNai_V3denoise_FDAT_M_unshuffle_30k_fp16.onnx",
+    ILLUSTRATION_V3_SPAN_S_DENOISE(
+        fileName = "2x_IllustrationJaNai_V3denoise_SPAN_S_30k_fp16.onnx",
         isColorModel = true,
-        approxWeightsMiB = 9,
+        approxWeightsMiB = 1,
+    ),
+    ILLUSTRATION_V3_SPAN_S_DETAIL(
+        fileName = "2x_IllustrationJaNai_V3detail_SPAN_S_40k_fp16.onnx",
+        isColorModel = true,
+        approxWeightsMiB = 1,
     ),
 }
 
@@ -98,7 +103,7 @@ object JaNaiUpscalePolicy {
         height: Int,
         isGrayscale: Boolean,
     ): JaNaiModelVariant {
-        if (!isGrayscale) return JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M
+        if (!isGrayscale) return JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE
         return when {
             height <= 1400 -> JaNaiModelVariant.MANGA_1200P
             height <= 1760 -> JaNaiModelVariant.MANGA_1600P

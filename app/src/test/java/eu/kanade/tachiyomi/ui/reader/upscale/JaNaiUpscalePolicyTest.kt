@@ -36,12 +36,12 @@ class JaNaiUpscalePolicyTest {
     }
 
     @Test
-    fun `selects MangaJaNai height variant for B&W and IllustrationJaNai V3 FDAT M for color`() {
+    fun `selects MangaJaNai height variant for B&W and IllustrationJaNai V3 SPAN S denoise for color`() {
         JaNaiUpscalePolicy.selectModelVariant(1145, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1200P
         JaNaiUpscalePolicy.selectModelVariant(1600, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1600P
         JaNaiUpscalePolicy.selectModelVariant(1920, isGrayscale = true) shouldBe JaNaiModelVariant.MANGA_1920P
         JaNaiUpscalePolicy.selectModelVariant(1145, isGrayscale = false) shouldBe
-            JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M
+            JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE
     }
 
     @Test
@@ -75,14 +75,14 @@ class JaNaiUpscalePolicyTest {
     }
 
     @Test
-    fun `color page below threshold evaluates to Upscale with ILLUSTRATION_V3_FDAT_M and 9 MiB weight estimate`() {
+    fun `color page below threshold evaluates to Upscale with ILLUSTRATION_V3_SPAN_S_DENOISE and 1 MiB weight estimate`() {
         val decision = JaNaiUpscalePolicy.evaluatePage(784, 1145, isGrayscale = false, budget = constrainedTcl)
             .shouldBeInstanceOf<JaNaiUpscaleDecision.Upscale>()
-        decision.variant shouldBe JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M
+        decision.variant shouldBe JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE
         decision.tileSize shouldBe 256
         decision.overlapPx shouldBe JaNaiUpscalePolicy.TILE_OVERLAP_PX
-        JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.isColorModel shouldBe true
-        JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.approxWeightsMiB shouldBe 9
+        JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.isColorModel shouldBe true
+        JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.approxWeightsMiB shouldBe 1
     }
 
     @Test

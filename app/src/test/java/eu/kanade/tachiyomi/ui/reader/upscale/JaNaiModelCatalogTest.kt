@@ -81,17 +81,22 @@ class JaNaiModelCatalogTest {
         manga1920.sizeBytes shouldBe 33_838_648L
         manga1920.sha256 shouldBe "3f9ef3c21c9bf0c44e6521a1f911d8b7ff7b47a72af0ab1012ef3ccc3042bcff"
 
-        val colorV3 = JaNaiModelCatalog.specFor(JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M)
-        colorV3.fileName shouldBe "2x_IllustrationJaNai_V3denoise_FDAT_M_unshuffle_30k_fp16.onnx"
-        colorV3.sizeBytes shouldBe 8_750_552L
-        colorV3.sha256 shouldBe "6ddd207c5398287447800583172892d4881825e94b34b00953b8096a244c7d6e"
+        val colorDenoise = JaNaiModelCatalog.specFor(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE)
+        colorDenoise.fileName shouldBe "2x_IllustrationJaNai_V3denoise_SPAN_S_30k_fp16.onnx"
+        colorDenoise.sizeBytes shouldBe 852_236L
+        colorDenoise.sha256 shouldBe "732cad426902ba3542e24c2fced545b0deca7dc663ccc2b19f35155a074bcd73"
+
+        val colorDetail = JaNaiModelCatalog.specFor(JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DETAIL)
+        colorDetail.fileName shouldBe "2x_IllustrationJaNai_V3detail_SPAN_S_40k_fp16.onnx"
+        colorDetail.sizeBytes shouldBe 852_236L
+        colorDetail.sha256 shouldBe "5a6a6ce471d2c5a1e6aa0eb62dcec26f32a70250d093b886d2bb0af368f0cfbe"
 
         JaNaiModelCatalog.installedSizeBytesForPack(mangaPack) shouldBe 101_515_944L
-        JaNaiModelCatalog.installedSizeBytesForPack(colorPack) shouldBe 8_750_552L
-        JaNaiModelCatalog.totalInstalledSizeBytes shouldBe 110_266_496L
+        JaNaiModelCatalog.installedSizeBytesForPack(colorPack) shouldBe 1_704_472L
+        JaNaiModelCatalog.totalInstalledSizeBytes shouldBe 103_220_416L
         JaNaiModelCatalog.totalArchiveSizeBytes shouldBe 534_266_320L
         JaNaiModelCatalog.requiredDownloadAndExtractBytesForPack(mangaPack) shouldBe 523_228_227L
-        JaNaiModelCatalog.requiredDownloadAndExtractBytesForPack(colorPack) shouldBe 121_304_589L
+        JaNaiModelCatalog.requiredDownloadAndExtractBytesForPack(colorPack) shouldBe 114_258_509L
 
         JaNaiModelCatalog.LICENSE_NAME shouldBe "CC BY-NC 4.0"
         JaNaiModelCatalog.UPSTREAM_REPO shouldBe "the-database/MangaJaNai"
@@ -123,7 +128,7 @@ class JaNaiModelCatalogTest {
 
         JaNaiModelCatalog.findByFileNameInPack(
             JaNaiModelPack.MANGA_BW,
-            JaNaiModelVariant.ILLUSTRATION_V3_FDAT_M.fileName,
+            JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE.fileName,
         ) shouldBe null
         JaNaiModelCatalog.findByFileNameInPack(
             JaNaiModelPack.COLOR_ILLUSTRATION,
