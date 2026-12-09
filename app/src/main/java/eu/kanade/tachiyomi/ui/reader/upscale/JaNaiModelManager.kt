@@ -235,6 +235,8 @@ class JaNaiModelManager internal constructor(
         context: Context,
         networkHelper: NetworkHelper,
         @AppCoroutineScope scope: CoroutineScope,
+        upscaledPageCache: Lazy<JaNaiUpscaledPageCache>,
+        coordinator: JaNaiUpscaleCoordinator,
     ) : this(
         modelsDir = File(context.filesDir, JaNaiModelCatalog.MODELS_SUBDIR),
         packDownloader = OkHttpJaNaiPackDownloader(networkHelper),
@@ -244,7 +246,12 @@ class JaNaiModelManager internal constructor(
         ioDispatcher = Dispatchers.IO,
         catalog = DefaultJaNaiModelCatalogProvider,
         storageSafetyMarginBytes = DEFAULT_STORAGE_SAFETY_MARGIN_BYTES,
-    )
+    ) {
+        registerCleanupHook {
+            coordinator.releaseUpscaler()
+            upscaledPageCache.value.clear()
+        }
+    }
 
     private class HookEntry(val action: () -> Unit)
 

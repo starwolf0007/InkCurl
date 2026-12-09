@@ -1323,4 +1323,5 @@
     <string name="settings_group_system">System &amp; diagnostics</string>
     <string name="pref_janai_page_upscaling">JaNai 2x page upscaling (spike)</string>
     <string name="pref_janai_page_upscaling_summary">Upscales lower-resolution pages (&lt;1200px wide) on-device using MangaJaNai for B&amp;W and IllustrationJaNai FDAT for color</string>
+    <string name="pref_janai_missing_weights_notice">Upscaler models aren\'t downloaded yet. Download them in Reader settings to sharpen smaller pages.</string>
 </resources>

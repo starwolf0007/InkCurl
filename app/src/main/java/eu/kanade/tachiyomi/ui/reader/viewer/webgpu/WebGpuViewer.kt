@@ -11,13 +11,13 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.widget.Toast
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import tachiyomi.presentation.core.components.adaptive.InkCurlWindowState
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.webgpu.GPUTexture
 import ca.mpreg.imagedecoder.ImageDecoder
@@ -61,6 +61,12 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences.TransitionAnimation
+import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiMissingWeightsNotice
+import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiPageUpscaler
+import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiSourceMetadataHint
+import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiUpscaleOutcome
+import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiUpscalePolicy
+import eu.kanade.tachiyomi.ui.reader.upscale.buildJaNaiPageIdentity
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView.ZoomStartPosition
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation.NavigationRegion
@@ -82,7 +88,9 @@ import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.adaptive.InkCurlWindowState
 import tachiyomi.source.local.isLocal
+import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.lang.ref.WeakReference
 import java.util.IdentityHashMap
@@ -157,6 +165,17 @@ open class WebGpuViewer(
     val readerPreferences by lazy { activity.appGraph.readerPreferences }
 
     private val downloadManager by lazy { activity.appGraph.downloadManager }
+
+    private val basePreferences by lazy { activity.appGraph.basePreferences }
+
+    private val jaNaiUpscaler by lazy { activity.appGraph.jaNaiPageUpscaler }
+
+    private val jaNaiMissingWeightsNotice = JaNaiMissingWeightsNotice()
+
+    private val jaNaiLeaseLock = Any()
+
+    @Volatile
+    private var jaNaiViewerLease: JaNaiPageUpscaler.JaNaiViewerToken? = null
 
     /** Resolved once: render() asks per frame, and createReaderThemeContext builds a Resources. */
     @Volatile
@@ -1750,7 +1769,17 @@ open class WebGpuViewer(
             if (!isContinuous && !activity.isScrollingThroughPages) pageTurnSound?.play()
         }
 
+        if (config.janaiPageUpscaling) {
+            ensureJaNaiViewerLease()
+        }
+
         config.imagePropertyChangedListener = {
+            if (config.janaiPageUpscaling) {
+                ensureJaNaiViewerLease()
+            } else {
+                releaseJaNaiViewerLease()
+            }
+
             // A theme change comes through here.
             cachedBackgroundColor = null
             cachedOnBackgroundColor = null
@@ -1846,6 +1875,109 @@ open class WebGpuViewer(
         activity.toast(MR.strings.bubble_zoom_unavailable_on_stretched_page)
     }
 
+    private fun ensureJaNaiViewerLease(): JaNaiPageUpscaler.JaNaiViewerToken? {
+        if (destroyed) return null
+        val token = synchronized(jaNaiLeaseLock) {
+            if (destroyed) {
+                null
+            } else {
+                jaNaiViewerLease ?: jaNaiUpscaler.acquireViewer().also { jaNaiViewerLease = it }
+            }
+        }
+        if (destroyed) {
+            releaseJaNaiViewerLease()
+            return null
+        }
+        return token
+    }
+
+    private fun releaseJaNaiViewerLease() {
+        val lease = synchronized(jaNaiLeaseLock) {
+            jaNaiViewerLease.also { jaNaiViewerLease = null }
+        }
+        lease?.close()
+    }
+
+    private fun notifyJaNaiMissingWeights() {
+        if (!jaNaiMissingWeightsNotice.claim(missingWeights = true)) return
+        scope.launch(Dispatchers.Main) {
+            if (!destroyed) {
+                activity.toast(MR.strings.pref_janai_missing_weights_notice, Toast.LENGTH_LONG)
+            }
+        }
+    }
+
+    private fun resolvePerformanceBudget(): DevicePerformanceBudget {
+        return PerformanceProfileResolver.resolve(
+            basePreferences.performanceProfile.get(),
+            DevicePerformanceProfile.fromContext(activity),
+        ).effectiveBudget
+    }
+
+    private data class JaNaiSourceMetadata(
+        val width: Int,
+        val height: Int,
+        val isAnimated: Boolean,
+        val isHdrOrGainmap: Boolean,
+        val isBitmapFactorySupported: Boolean,
+        val pageNameTag: String?,
+    )
+
+    private fun inspectSourceMetadata(rawBytes: ByteArray): JaNaiSourceMetadata? {
+        return try {
+            ImageDecoder.open(ByteArrayInputStream(rawBytes)).use { dec ->
+                val format = dec.format
+                val frameCount = runCatching { dec.pages }.getOrDefault(1)
+                val isAnimated = frameCount > 1 || format == ImageDecoder.Format.GIF
+                val isHdrOrGainmap = dec.isHdr || dec.hdrKind != ImageDecoder.HdrKind.NONE
+                val bitmapSupported = when (format) {
+                    ImageDecoder.Format.PNG,
+                    ImageDecoder.Format.JPEG,
+                    ImageDecoder.Format.WEBP,
+                    -> true
+                    ImageDecoder.Format.HEIF -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ImageDecoder.Format.AVIF -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    ImageDecoder.Format.GIF,
+                    ImageDecoder.Format.JXL,
+                    ImageDecoder.Format.TIFF,
+                    ImageDecoder.Format.JP2,
+                    ImageDecoder.Format.UNKNOWN,
+                    -> false
+                }
+                val pageNameTag = runCatching { dec.getTag("PageName") }.getOrNull()
+                JaNaiSourceMetadata(
+                    width = dec.width,
+                    height = dec.height,
+                    isAnimated = isAnimated,
+                    isHdrOrGainmap = isHdrOrGainmap,
+                    isBitmapFactorySupported = bitmapSupported,
+                    pageNameTag = pageNameTag,
+                )
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun isEligibleJaNaiDimensions(
+        width: Int,
+        height: Int,
+        budget: DevicePerformanceBudget,
+    ): Boolean {
+        if (width <= 0 || height <= 0) return false
+        val pixels = width.toLong() * height.toLong()
+        if (width >= JaNaiUpscalePolicy.MAX_SOURCE_WIDTH_PX || pixels >= JaNaiUpscalePolicy.MAX_SOURCE_PIXELS) {
+            return false
+        }
+        val outputPixels = pixels * JaNaiUpscalePolicy.SCALE_FACTOR * JaNaiUpscalePolicy.SCALE_FACTOR
+        if (budget.tier == DevicePerformanceTier.CONSTRAINED &&
+            outputPixels > JaNaiUpscalePolicy.CONSTRAINED_MAX_OUTPUT_PIXELS
+        ) {
+            return false
+        }
+        return true
+    }
+
     override fun destroy() {
         // Before the interrupt: taken mid-decode, only the flag stops the worker parking.
         destroyed = true
@@ -1854,6 +1986,7 @@ open class WebGpuViewer(
         // No Phase 2 after this: drop the record and the resize hook that would run it.
         pager.state.onResized = null
         scope.cancel()
+        releaseJaNaiViewerLease()
         pageTurnSound?.release()
         pageTurnSound = null
 
@@ -1912,7 +2045,9 @@ open class WebGpuViewer(
      */
     private fun requestDownload(page: ViewerReaderPage) {
         val loader = page.page.chapter.pageLoader ?: return
-        if (page.page.downloadStream == null) page.page.downloadStream = DownloadStream()
+        if (!config.janaiPageUpscaling && page.page.downloadStream == null) {
+            page.page.downloadStream = DownloadStream()
+        }
         synchronized(lock) {
             loadJobs.remove(pageKey(page))?.cancel()
             // Undispatched for the HTTP loader, which queues before suspending, so requests queue in
@@ -1971,7 +2106,9 @@ open class WebGpuViewer(
                     when (state) {
                         Page.State.Queue, Page.State.LoadPage -> true
                         Page.State.DownloadImage -> {
-                            page.page.downloadStream?.let { startStreamDecode(page, it) }
+                            if (!config.janaiPageUpscaling) {
+                                page.page.downloadStream?.let { startStreamDecode(page, it) }
+                            }
                             true
                         }
                         is Page.State.Error -> {
@@ -2076,18 +2213,129 @@ open class WebGpuViewer(
             }
 
             logcat(LogPriority.INFO) { "Decoding ${pageName(page)}" }
-            val decodeStream = if (config.janaiPageUpscaling) {
-                val budget = DevicePerformanceProfile.fromContext(activity)
-                eu.kanade.tachiyomi.ui.reader.upscale.JaNaiPageUpscaler.maybeUpscaleStream(
-                    context = activity,
-                    input = input,
-                    budget = budget,
-                )
-            } else {
-                input
+            if (!config.janaiPageUpscaling) {
+                ImageDecoder.open(input).use { dec -> buildPage(page, dec, streaming = false) { false } }
+                return
             }
-            decodeStream.use { readyStream ->
-                ImageDecoder.open(readyStream).use { dec -> buildPage(page, dec, streaming = false) { false } }
+
+            val rawBytes = input.readBytes()
+            if (destroyed || !synchronized(lock) { pageInCache(page) }) {
+                synchronized(lock) { if (pageInCache(page)) page.state = PageState.IDLE }
+                return
+            }
+
+            val budget = resolvePerformanceBudget()
+            val meta = if (rawBytes.isNotEmpty()) inspectSourceMetadata(rawBytes) else null
+            val eligibleByMeta = meta != null &&
+                !meta.isAnimated &&
+                !meta.isHdrOrGainmap &&
+                meta.isBitmapFactorySupported &&
+                isEligibleJaNaiDimensions(meta.width, meta.height, budget)
+
+            if (!eligibleByMeta) {
+                ByteArrayInputStream(rawBytes).use { originalStream ->
+                    ImageDecoder.open(originalStream).use { dec ->
+                        buildPage(
+                            page = page,
+                            dec = dec,
+                            streaming = false,
+                            overridePageName = meta?.pageNameTag,
+                        ) { false }
+                    }
+                }
+                return
+            }
+
+            val viewerToken = ensureJaNaiViewerLease()
+            val pageIdentity = buildJaNaiPageIdentity(activity.viewModel.manga, page.page)
+            val isCancelled = {
+                destroyed ||
+                    !config.janaiPageUpscaling ||
+                    Thread.currentThread().isInterrupted ||
+                    synchronized(lock) { !pageInCache(page) || page.isDecoded || page.streaming }
+            }
+            val sourceHint = JaNaiSourceMetadataHint(
+                width = meta.width,
+                height = meta.height,
+                isAnimated = meta.isAnimated,
+                isHdrOrGainmap = meta.isHdrOrGainmap,
+                isBitmapFactorySupported = meta.isBitmapFactorySupported,
+            )
+            val outcome = jaNaiUpscaler.maybeUpscaleBytes(
+                pageIdentity = pageIdentity,
+                rawBytes = rawBytes,
+                budget = budget,
+                sourceHint = sourceHint,
+                viewerToken = viewerToken,
+                isCancelled = isCancelled,
+            )
+
+            when (outcome) {
+                is JaNaiUpscaleOutcome.Upscaled -> {
+                    ByteArrayInputStream(outcome.bytes).use { upscaledStream ->
+                        ImageDecoder.open(upscaledStream).use { dec ->
+                            buildPage(
+                                page = page,
+                                dec = dec,
+                                streaming = false,
+                                overridePageName = meta.pageNameTag,
+                            ) { false }
+                        }
+                    }
+                }
+
+                is JaNaiUpscaleOutcome.MissingWeights -> {
+                    notifyJaNaiMissingWeights()
+                    ByteArrayInputStream(rawBytes).use { originalStream ->
+                        ImageDecoder.open(originalStream).use { dec ->
+                            buildPage(
+                                page = page,
+                                dec = dec,
+                                streaming = false,
+                                overridePageName = meta.pageNameTag,
+                            ) { false }
+                        }
+                    }
+                }
+
+                JaNaiUpscaleOutcome.Cancelled -> {
+                    val stillNeeded = !destroyed &&
+                        !Thread.currentThread().isInterrupted &&
+                        synchronized(lock) {
+                            pageInCache(page) && !page.isDecoded && !page.streaming
+                        }
+                    if (stillNeeded && !config.janaiPageUpscaling) {
+                        ByteArrayInputStream(rawBytes).use { originalStream ->
+                            ImageDecoder.open(originalStream).use { dec ->
+                                buildPage(
+                                    page = page,
+                                    dec = dec,
+                                    streaming = false,
+                                    overridePageName = meta.pageNameTag,
+                                ) { false }
+                            }
+                        }
+                    } else {
+                        synchronized(lock) {
+                            if (pageInCache(page)) page.state = PageState.IDLE
+                        }
+                    }
+                }
+
+                is JaNaiUpscaleOutcome.Skipped,
+                is JaNaiUpscaleOutcome.Failed,
+                -> {
+                    ByteArrayInputStream(rawBytes).use { originalStream ->
+                        ImageDecoder.open(originalStream).use { dec ->
+                            buildPage(
+                                page = page,
+                                dec = dec,
+                                streaming = false,
+                                overridePageName = meta.pageNameTag,
+                            ) { false }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2101,6 +2349,7 @@ open class WebGpuViewer(
 
     /** Decodes [page] while it downloads; on failure the whole-file decode takes over. */
     private fun startStreamDecode(page: ViewerReaderPage, live: DownloadStream) {
+        if (config.janaiPageUpscaling) return
         synchronized(lock) {
             if (!pageInCache(page) || page.isDecoded || page.streamedFrom?.get() === live) return
             page.streamedFrom = WeakReference(live)
@@ -2174,6 +2423,7 @@ open class WebGpuViewer(
         page: ViewerReaderPage,
         dec: ImageDecoder,
         streaming: Boolean,
+        overridePageName: String? = null,
         feed: () -> Boolean,
     ) {
         // The decoder hands the map over unapplied - see ImageDecoder.Gainmap - because how
@@ -2193,7 +2443,8 @@ open class WebGpuViewer(
         }
 
         if (isDualPageMode()) {
-            page.taggedSpreadPosition = when (dec.getTag("PageName")) {
+            val pageName = overridePageName ?: dec.getTag("PageName")
+            page.taggedSpreadPosition = when (pageName) {
                 "Left" -> SpreadPosition.LEFT
                 "Right" -> SpreadPosition.RIGHT
                 null -> null
@@ -2621,7 +2872,11 @@ open class WebGpuViewer(
             else -> {
                 page.homeScale = SmartFitMath.fitWidthScale(w, screenW.toFloat())
                 page.homeStretchY = SmartFitMath.smartStretchY(
-                    w, h, screenW.toFloat(), screenH, config.smartFitFillPercent,
+                    w,
+                    h,
+                    screenW.toFloat(),
+                    screenH,
+                    config.smartFitFillPercent,
                 )
             }
         }

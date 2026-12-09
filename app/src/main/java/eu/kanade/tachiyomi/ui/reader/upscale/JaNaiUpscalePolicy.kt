@@ -52,6 +52,7 @@ sealed interface JaNaiUpscaleDecision {
  */
 object JaNaiUpscalePolicy {
 
+    const val POLICY_VERSION = 1
     const val SCALE_FACTOR = 2
     const val TILE_OVERLAP_PX = 16
     const val MAX_SOURCE_WIDTH_PX = 1200
