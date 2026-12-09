@@ -2299,12 +2299,16 @@ open class WebGpuViewer(
                 }
 
                 JaNaiUpscaleOutcome.Cancelled -> {
+                    // Cancellation (e.g. a memory trim terminating the run) must not
+                    // strand a still-needed page on its placeholder: decode the
+                    // original bytes. Only pages that are gone, decoded, or no
+                    // longer wanted take the discard path below.
                     val stillNeeded = !destroyed &&
                         !Thread.currentThread().isInterrupted &&
                         synchronized(lock) {
                             pageInCache(page) && !page.isDecoded && !page.streaming
                         }
-                    if (stillNeeded && !config.janaiPageUpscaling) {
+                    if (stillNeeded) {
                         ByteArrayInputStream(rawBytes).use { originalStream ->
                             ImageDecoder.open(originalStream).use { dec ->
                                 buildPage(

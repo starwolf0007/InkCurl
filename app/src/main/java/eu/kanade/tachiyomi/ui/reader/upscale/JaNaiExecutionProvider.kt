@@ -59,6 +59,18 @@ internal interface JaNaiSessionOptionsTarget {
     fun addQnn(options: Map<String, String>)
 }
 
+/**
+ * A successfully created session plus the backend it runs on and the session options it
+ * was created from. Ownership of [options] transfers to the caller: ONNX Runtime requires
+ * `SessionOptions` to outlive the session created from them, so the owner must close the
+ * session first and [options] only after it.
+ */
+internal data class JaNaiCreatedSession<T>(
+    val session: T,
+    val backend: JaNaiExecutionBackend,
+    val options: JaNaiClosableSessionOptions,
+)
+
 internal interface JaNaiClosableSessionOptions : JaNaiSessionOptionsTarget, AutoCloseable
 
 private class OrtSessionOptionsAdapter(
@@ -354,16 +366,22 @@ internal object JaNaiExecutionProvider {
         cpuFallbackPlan: JaNaiSessionPlan,
         optionsFactory: () -> JaNaiClosableSessionOptions,
         sessionCreator: (modelPath: String, options: JaNaiClosableSessionOptions) -> T,
-    ): Pair<T, JaNaiExecutionBackend> {
+    ): JaNaiCreatedSession<T> {
         var appliedBackend = JaNaiExecutionBackend.CPU
+        val primaryOptions = optionsFactory()
         val primaryAttempt = runCatching {
-            optionsFactory().use { opts ->
-                appliedBackend = applyPlan(opts, plan)
-                sessionCreator(modelPath, opts) to appliedBackend
-            }
+            appliedBackend = applyPlan(primaryOptions, plan)
+            sessionCreator(modelPath, primaryOptions)
         }
-        primaryAttempt.onSuccess { return it }
+        primaryAttempt.onSuccess { session ->
+            // Success: options ownership transfers to the session owner, which closes
+            // them only after the session itself has been closed.
+            return JaNaiCreatedSession(session, appliedBackend, primaryOptions)
+        }
 
+        // The primary attempt failed, so its options own nothing: close them before
+        // propagating the error or starting the CPU retry.
+        runCatching { primaryOptions.close() }
         val primaryError = primaryAttempt.exceptionOrNull()!!
         if (primaryError is Error || appliedBackend == JaNaiExecutionBackend.CPU) {
             throw primaryError
@@ -371,10 +389,14 @@ internal object JaNaiExecutionProvider {
         logcat(LogPriority.WARN, primaryError) {
             "JaNai ORT session creation failed on $appliedBackend; retrying CPU-only"
         }
-        return optionsFactory().use { cpuOpts ->
-            val fallbackBackend = applyPlan(cpuOpts, cpuFallbackPlan)
-            sessionCreator(modelPath, cpuOpts) to fallbackBackend
-        }
+        val cpuOptions = optionsFactory()
+        return runCatching {
+            val fallbackBackend = applyPlan(cpuOptions, cpuFallbackPlan)
+            val session = sessionCreator(modelPath, cpuOptions)
+            JaNaiCreatedSession(session, fallbackBackend, cpuOptions)
+        }.onFailure {
+            runCatching { cpuOptions.close() }
+        }.getOrThrow()
     }
 
     fun detectAvailableProviders(): Set<OrtProvider> =
@@ -391,7 +413,7 @@ internal object JaNaiExecutionProvider {
         variant: JaNaiModelVariant,
         budget: DevicePerformanceBudget,
         nativeLibraryDir: String?,
-    ): Pair<OrtSession, JaNaiExecutionBackend> {
+    ): JaNaiCreatedSession<OrtSession> {
         val availableProviders = detectAvailableProviders()
         val isArmAbi = detectIsArmAbi()
         val precision = inferPrecision(modelFile, variant)

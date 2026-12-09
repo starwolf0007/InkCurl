@@ -782,52 +782,57 @@ class JaNaiPageUpscaler internal constructor(
 
         if (isCancelled()) return JaNaiUpscaleOutcome.Cancelled
 
-        // 4. Bounds-only pre-check BEFORE allocating full ARGB_8888 Bitmap.
-        val bounds = bitmapCodec.decodeBounds(rawBytes)
-            ?: return JaNaiUpscaleOutcome.Skipped(JaNaiUpscaleSkipReason.INVALID_DIMENSIONS)
-        checkDimensionLimits(bounds.width, bounds.height, budget)?.let { skipReason ->
-            return JaNaiUpscaleOutcome.Skipped(skipReason)
-        }
-        if (isCancelled()) return JaNaiUpscaleOutcome.Cancelled
-
-        // 5. Full pixel decode (Bitmap is recycled immediately inside bitmapCodec.decodeRgba).
-        val decoded = bitmapCodec.decodeRgba(rawBytes)
-            ?: return JaNaiUpscaleOutcome.Skipped(JaNaiUpscaleSkipReason.INVALID_DIMENSIONS)
-        checkDimensionLimits(decoded.width, decoded.height, budget)?.let { skipReason ->
-            return JaNaiUpscaleOutcome.Skipped(skipReason)
-        }
-        if (isCancelled()) return JaNaiUpscaleOutcome.Cancelled
-
-        val isGrayscale = JaNaiUpscalePolicy.isGrayscaleArgb(decoded.pixels, decoded.width, decoded.height)
-        val decision = when (
-            val policy = JaNaiUpscalePolicy.evaluatePage(
-                width = decoded.width,
-                height = decoded.height,
-                isGrayscale = isGrayscale,
-                budget = budget,
-            )
-        ) {
-            is JaNaiUpscaleDecision.Skip -> {
-                return JaNaiUpscaleOutcome.Skipped(policy.reason.toUpscaleSkipReason())
-            }
-            is JaNaiUpscaleDecision.Upscale -> policy
-        }
-
-        // 6. Per-variant weights check BEFORE ORT session creation.
-        if (!modelLookup.isModelInstalled(decision.variant)) {
-            return JaNaiUpscaleOutcome.MissingWeights(decision.variant)
-        }
-        val modelFile = modelLookup.modelFileFor(decision.variant)
-        if (!modelFile.isFile || modelFile.length() <= 0L) {
-            return JaNaiUpscaleOutcome.MissingWeights(decision.variant)
-        }
-        if (isCancelled()) return JaNaiUpscaleOutcome.Cancelled
-
-        val viewerId = (viewerToken as? IdentifiedViewerToken)?.viewerId
-        val runHandle = ActiveRunHandle(ortRuntime.createRunOptions(), viewerId)
-        registerActiveRun(runHandle)
-
+        // Setup (decode + run-options allocation) lives inside the same failure
+        // boundary as the tiled run: a setup failure returns Failed so the reader
+        // falls back to the original page instead of surfacing an error page.
+        var runHandle: ActiveRunHandle? = null
         return try {
+            // 4. Bounds-only pre-check BEFORE allocating full ARGB_8888 Bitmap.
+            val bounds = bitmapCodec.decodeBounds(rawBytes)
+                ?: return JaNaiUpscaleOutcome.Skipped(JaNaiUpscaleSkipReason.INVALID_DIMENSIONS)
+            checkDimensionLimits(bounds.width, bounds.height, budget)?.let { skipReason ->
+                return JaNaiUpscaleOutcome.Skipped(skipReason)
+            }
+            if (isCancelled()) return JaNaiUpscaleOutcome.Cancelled
+
+            // 5. Full pixel decode (Bitmap is recycled immediately inside bitmapCodec.decodeRgba).
+            val decoded = bitmapCodec.decodeRgba(rawBytes)
+                ?: return JaNaiUpscaleOutcome.Skipped(JaNaiUpscaleSkipReason.INVALID_DIMENSIONS)
+            checkDimensionLimits(decoded.width, decoded.height, budget)?.let { skipReason ->
+                return JaNaiUpscaleOutcome.Skipped(skipReason)
+            }
+            if (isCancelled()) return JaNaiUpscaleOutcome.Cancelled
+
+            val isGrayscale = JaNaiUpscalePolicy.isGrayscaleArgb(decoded.pixels, decoded.width, decoded.height)
+            val decision = when (
+                val policy = JaNaiUpscalePolicy.evaluatePage(
+                    width = decoded.width,
+                    height = decoded.height,
+                    isGrayscale = isGrayscale,
+                    budget = budget,
+                )
+            ) {
+                is JaNaiUpscaleDecision.Skip -> {
+                    return JaNaiUpscaleOutcome.Skipped(policy.reason.toUpscaleSkipReason())
+                }
+                is JaNaiUpscaleDecision.Upscale -> policy
+            }
+
+            // 6. Per-variant weights check BEFORE ORT session creation.
+            if (!modelLookup.isModelInstalled(decision.variant)) {
+                return JaNaiUpscaleOutcome.MissingWeights(decision.variant)
+            }
+            val modelFile = modelLookup.modelFileFor(decision.variant)
+            if (!modelFile.isFile || modelFile.length() <= 0L) {
+                return JaNaiUpscaleOutcome.MissingWeights(decision.variant)
+            }
+            if (isCancelled()) return JaNaiUpscaleOutcome.Cancelled
+
+            val viewerId = (viewerToken as? IdentifiedViewerToken)?.viewerId
+            val activeRunHandle = ActiveRunHandle(ortRuntime.createRunOptions(), viewerId)
+            runHandle = activeRunHandle
+            registerActiveRun(activeRunHandle)
+
             val outPixels = upscaleTiled(
                 modelFile = modelFile,
                 variant = decision.variant,
@@ -837,11 +842,11 @@ class JaNaiPageUpscaler internal constructor(
                 height = decoded.height,
                 tileSize = decision.tileSize,
                 overlap = decision.overlapPx,
-                runHandle = runHandle,
+                runHandle = activeRunHandle,
                 isCancelled = isCancelled,
             ) ?: return JaNaiUpscaleOutcome.Cancelled
 
-            if (isCancelled() || runHandle.terminated) {
+            if (isCancelled() || activeRunHandle.terminated) {
                 return JaNaiUpscaleOutcome.Cancelled
             }
 
@@ -849,7 +854,7 @@ class JaNaiPageUpscaler internal constructor(
             val outHeight = decoded.height * JaNaiUpscalePolicy.SCALE_FACTOR
             val encodedBytes = bitmapCodec.encodePng(outPixels, outWidth, outHeight)
 
-            if (isCancelled() || runHandle.terminated) {
+            if (isCancelled() || activeRunHandle.terminated) {
                 return JaNaiUpscaleOutcome.Cancelled
             }
 
@@ -896,15 +901,17 @@ class JaNaiPageUpscaler internal constructor(
             release(waitForActiveRuns = false)
             JaNaiUpscaleOutcome.Failed(cause = oom, isOutOfMemory = true)
         } catch (t: Throwable) {
-            if (isCancelled() || runHandle.terminated) {
+            if (isCancelled() || runHandle?.terminated == true) {
                 JaNaiUpscaleOutcome.Cancelled
             } else {
                 logcat(LogPriority.WARN, t) { "JaNai upscale failed; falling back to original page" }
                 JaNaiUpscaleOutcome.Failed(cause = t, isOutOfMemory = false)
             }
         } finally {
-            unregisterActiveRun(runHandle)
-            runHandle.close()
+            runHandle?.let {
+                unregisterActiveRun(it)
+                it.close()
+            }
         }
     }
 
@@ -1038,12 +1045,15 @@ class JaNaiPageUpscaler internal constructor(
         val step = (tileSize - overlap * 2).coerceAtLeast(64)
 
         val managed = acquireSession(modelFile, variant, budget)
-        val (borrowEpoch, workspace) = borrowWorkspace(
-            initialCapacityBytes = 3 * padToMultipleOf16(min(tileSize, width)) *
-                padToMultipleOf16(min(tileSize, height)) * 4,
-        )
-
+        var borrowEpoch = 0L
+        var borrowedWorkspace: TileInputWorkspace? = null
         try {
+            val (epoch, workspace) = borrowWorkspace(
+                initialCapacityBytes = 3 * padToMultipleOf16(min(tileSize, width)) *
+                    padToMultipleOf16(min(tileSize, height)) * 4,
+            )
+            borrowEpoch = epoch
+            borrowedWorkspace = workspace
             val inputMeta = managed.session.inputMeta
             val outputMeta = managed.session.outputMeta
             if (inputMeta.type != OnnxJavaType.FLOAT16 && inputMeta.type != OnnxJavaType.FLOAT) {
@@ -1177,7 +1187,7 @@ class JaNaiPageUpscaler internal constructor(
 
             return outPixels
         } finally {
-            returnWorkspace(borrowEpoch, workspace)
+            borrowedWorkspace?.let { returnWorkspace(borrowEpoch, it) }
             releaseManagedSession(managed)
         }
     }
@@ -1588,13 +1598,14 @@ private class AndroidJaNaiOrtRuntime(
         budget: DevicePerformanceBudget,
     ): JaNaiOrtSessionHandle {
         val env = OrtEnvironment.getEnvironment()
-        val (session, _) = JaNaiExecutionProvider.createSession(
+        val created = JaNaiExecutionProvider.createSession(
             env = env,
             modelFile = modelFile,
             variant = variant,
             budget = budget,
             nativeLibraryDir = nativeLibraryDir,
         )
+        val session = created.session
         return try {
             val inputEntry = session.inputInfo.entries.firstOrNull()
                 ?: throw IllegalStateException("ONNX model ${modelFile.name} has no inputs")
@@ -1606,11 +1617,13 @@ private class AndroidJaNaiOrtRuntime(
             AndroidSessionHandle(
                 env = env,
                 session = session,
+                sessionOptions = created.options,
                 inputMeta = JaNaiTensorMeta(name = inputEntry.key, type = inputType),
                 outputMeta = JaNaiTensorMeta(name = outputEntry.key, type = outputType),
             )
         } catch (t: Throwable) {
             runCatching { session.close() }
+            runCatching { created.options.close() }
             throw t
         }
     }
@@ -1630,6 +1643,7 @@ private class AndroidJaNaiOrtRuntime(
     private class AndroidSessionHandle(
         private val env: OrtEnvironment,
         private val session: OrtSession,
+        private val sessionOptions: JaNaiClosableSessionOptions,
         override val inputMeta: JaNaiTensorMeta,
         override val outputMeta: JaNaiTensorMeta,
     ) : JaNaiOrtSessionHandle {
@@ -1677,7 +1691,13 @@ private class AndroidJaNaiOrtRuntime(
         }
 
         override fun close() {
-            session.close()
+            // The session must close before the SessionOptions it was created from:
+            // ONNX Runtime requires the options to outlive their session.
+            try {
+                session.close()
+            } finally {
+                runCatching { sessionOptions.close() }
+            }
         }
     }
 }

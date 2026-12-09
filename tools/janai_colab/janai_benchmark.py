@@ -17,7 +17,9 @@ for name, (url, sha) in PACKS.items():
     if not os.path.exists(f):
         open(f, "wb").write(requests.get(url).content)
     got = hashlib.sha256(open(f, "rb").read()).hexdigest()
-    print(name, "SHA256", "OK" if got == sha else f"MISMATCH {got}")
+    if got != sha:
+        raise SystemExit(f"{name} SHA256 MISMATCH: got {got}, expected {sha} — refusing to extract an unverified pack")
+    print(name, "SHA256 OK")
     py7zr.SevenZipFile(f).extractall(name)
     for onnx in sorted(glob.glob(f"{name}/**/*.onnx", recursive=True)):
         print(" model", onnx, hashlib.sha256(open(onnx, "rb").read()).hexdigest())

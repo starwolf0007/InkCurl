@@ -427,7 +427,7 @@ class JaNaiPageUpscalerPipelineTest {
     }
 
     @Test
-    fun `createSessionWithFactory always closes SessionOptions and retries CPU-only when EP session creation fails`() {
+    fun `createSessionWithFactory closes failed attempt SessionOptions keeps successful ones open and retries CPU-only when EP session creation fails`() {
         val providers = EnumSet.of(OrtProvider.CPU, OrtProvider.NNAPI, OrtProvider.XNNPACK)
         val plan = JaNaiExecutionProvider.buildSessionPlan(
             precision = JaNaiTensorPrecision.FP16,
@@ -447,7 +447,7 @@ class JaNaiPageUpscalerPipelineTest {
 
         val createdOpts = mutableListOf<RecordingSessionOptions>()
         val attempts = AtomicInteger(0)
-        val (sessionTag, finalBackend) = JaNaiExecutionProvider.createSessionWithFactory(
+        val created = JaNaiExecutionProvider.createSessionWithFactory(
             modelPath = "/tmp/model.onnx",
             plan = plan,
             cpuFallbackPlan = cpuPlan,
@@ -460,11 +460,15 @@ class JaNaiPageUpscalerPipelineTest {
             },
         )
 
-        sessionTag shouldBe "cpu-session"
-        finalBackend shouldBe JaNaiExecutionBackend.CPU
+        created.session shouldBe "cpu-session"
+        created.backend shouldBe JaNaiExecutionBackend.CPU
         createdOpts.size shouldBe 2
+        // The failed attempt's options own nothing and are closed before the retry.
         createdOpts[0].closed shouldBe true
-        createdOpts[1].closed shouldBe true
+        // The successful attempt's options must outlive the session: ownership moved
+        // to the returned handle, so they are still open here.
+        createdOpts[1].closed shouldBe false
+        created.options shouldBe createdOpts[1]
         createdOpts[0].xnnpackCalls.size shouldBe 1
         createdOpts[1].xnnpackCalls.size shouldBe 0
     }
