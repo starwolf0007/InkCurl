@@ -2,7 +2,6 @@ package eu.kanade.tachiyomi.ui.reader.viewer.webgpu
 
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
-import tachiyomi.presentation.core.components.adaptive.InkCurlWindowState
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerConfig
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation
 import eu.kanade.tachiyomi.ui.reader.viewer.navigation.BottomMenuNavigation
@@ -15,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import tachiyomi.presentation.core.components.adaptive.InkCurlWindowState
 
 /**
  * Configuration used by pager viewers.
@@ -38,6 +38,11 @@ class WebGpuConfig(
 
     /** Stretch slice 1: Smart fit's fill target, percent of viewport height (default 80). */
     var smartFitFillPercent = 80
+        private set
+
+    /** JaNai page-level 2x upscaling toggle (default OFF). */
+    @Volatile
+    var janaiPageUpscaling = false
         private set
 
     /**
@@ -143,6 +148,11 @@ class WebGpuConfig(
             { imagePropertyChangedListener?.invoke() },
         )
 
+        readerPreferences.janaiPageUpscaling.register(
+            { janaiPageUpscaling = it },
+            { imagePropertyChangedListener?.invoke() },
+        )
+
         readerPreferences.zoomStart.register({ zoomTypeFromPreference(it) }, { imagePropertyChangedListener?.invoke() })
 
         if (continuous) {
@@ -161,7 +171,8 @@ class WebGpuConfig(
             if (continuous) readerPreferences.navigationModeWebtoon else readerPreferences.navigationModePager
         navigationModePref.register({ navigationMode = it }, { updateNavigation(navigationMode) })
 
-        val navInvertedPref = if (continuous) readerPreferences.webtoonNavInverted else readerPreferences.pagerNavInverted
+        val navInvertedPref =
+            if (continuous) readerPreferences.webtoonNavInverted else readerPreferences.pagerNavInverted
         navInvertedPref.register({ tappingInverted = it }, { navigator.invertMode = it })
         navInvertedPref.changes().drop(1).onEach { navigationModeChangedListener?.invoke() }
             .launchIn(scope)

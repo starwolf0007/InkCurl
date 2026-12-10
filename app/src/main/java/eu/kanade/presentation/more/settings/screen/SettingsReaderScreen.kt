@@ -1,16 +1,22 @@
 package eu.kanade.presentation.more.settings.screen
 
+import android.text.format.Formatter
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState as collectFlowAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiModelCatalog
+import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiOperationPhase
 import eu.kanade.tachiyomi.util.system.hasDisplayCutout
+import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.pluralStringResource
@@ -220,6 +226,37 @@ object SettingsReaderScreen : SearchableSettings {
         val webGpu by LocalContext.current.appGraph.basePreferences.highQualityRenderer.collectAsState()
         val bubbleZoom by readerPreferences.bubbleZoom.collectAsState()
 
+        val context = LocalContext.current
+        val jaNaiModelManager = remember { context.appGraph.jaNaiModelManager }
+        val jaNaiState by jaNaiModelManager.state.collectFlowAsState()
+        val scope = rememberCoroutineScope()
+        val jaNaiOperation = jaNaiState.activeOperation
+        val jaNaiDownloadSubtitle = when {
+            jaNaiOperation?.phase == JaNaiOperationPhase.DOWNLOADING -> {
+                val percent = jaNaiOperation.progressFraction?.let { (it * 100).toInt() }
+                if (percent != null) {
+                    stringResource(MR.strings.pref_janai_models_downloading, percent)
+                } else {
+                    stringResource(MR.strings.pref_janai_models_downloading_indeterminate)
+                }
+            }
+            jaNaiOperation?.phase == JaNaiOperationPhase.VERIFYING_ARCHIVE ->
+                stringResource(MR.strings.pref_janai_models_verifying)
+            jaNaiOperation?.phase == JaNaiOperationPhase.EXTRACTING ->
+                stringResource(MR.strings.pref_janai_models_extracting)
+            jaNaiOperation?.phase == JaNaiOperationPhase.CLEARING ->
+                stringResource(MR.strings.pref_janai_models_clearing)
+            jaNaiState.areAllModelsInstalled -> stringResource(
+                MR.strings.pref_janai_models_installed,
+                Formatter.formatFileSize(context, jaNaiState.totalInstalledBytes),
+            )
+            jaNaiState.lastError != null -> stringResource(MR.strings.pref_janai_models_error)
+            else -> stringResource(
+                MR.strings.pref_janai_models_not_downloaded,
+                Formatter.formatFileSize(context, JaNaiModelCatalog.totalArchiveSizeBytes),
+            )
+        }
+
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pager_viewer),
             preferenceItems = listOfNotNull(
@@ -305,6 +342,42 @@ object SettingsReaderScreen : SearchableSettings {
                     preference = readerPreferences.panelZoom,
                     title = stringResource(MR.strings.pref_panel_zoom),
                     subtitle = stringResource(MR.strings.pref_panel_zoom_summary),
+                ).takeIf { webGpu },
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.janaiPageUpscaling,
+                    title = stringResource(MR.strings.pref_janai_page_upscaling),
+                    subtitle = stringResource(MR.strings.pref_janai_page_upscaling_summary),
+                ).takeIf { webGpu },
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.pref_janai_download_models),
+                    subtitle = jaNaiDownloadSubtitle,
+                    enabled = when {
+                        jaNaiOperation?.phase == JaNaiOperationPhase.DOWNLOADING -> true
+                        jaNaiState.isBusy -> false
+                        else -> !jaNaiState.areAllModelsInstalled
+                    },
+                    onClick = {
+                        if (jaNaiOperation?.phase == JaNaiOperationPhase.DOWNLOADING) {
+                            jaNaiModelManager.cancelDownload()
+                        } else if (!jaNaiState.isBusy && !jaNaiState.areAllModelsInstalled) {
+                            scope.launch { jaNaiModelManager.downloadAll() }
+                        }
+                    },
+                ).takeIf { webGpu },
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.pref_janai_clear_models),
+                    subtitle = if (jaNaiState.totalInstalledBytes > 0L) {
+                        stringResource(
+                            MR.strings.pref_janai_models_clear_summary,
+                            Formatter.formatFileSize(context, jaNaiState.totalInstalledBytes),
+                        )
+                    } else {
+                        stringResource(MR.strings.pref_janai_models_none)
+                    },
+                    enabled = jaNaiState.hasAnyInstalledModel && !jaNaiState.isBusy,
+                    onClick = {
+                        scope.launch { jaNaiModelManager.clearModels() }
+                    },
                 ).takeIf { webGpu },
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.pageTurnSound,

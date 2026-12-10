@@ -39,6 +39,10 @@ import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegateImpl
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiModelManager
+import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiPageUpscaler
+import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiUpscaleCoordinator
+import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiUpscaledPageCache
 import eu.kanade.tachiyomi.ui.setting.track.BaseOAuthLoginActivity
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.CrashLogUtil
@@ -113,6 +117,10 @@ interface AppGraph : ViewModelGraph {
     val chapterCache: ChapterCache
     val coverCache: CoverCache
     val downloadCache: DownloadCache
+    val jaNaiModelManager: JaNaiModelManager
+    val jaNaiUpscaledPageCache: JaNaiUpscaledPageCache
+    val jaNaiPageUpscaler: JaNaiPageUpscaler
+    val jaNaiUpscaleCoordinator: JaNaiUpscaleCoordinator
 
     val json: Json
     val protoBuf: ProtoBuf

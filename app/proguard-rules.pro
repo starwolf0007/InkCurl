@@ -95,3 +95,6 @@
     public <init>();
     public void destroy();
 }
+
+# ONNX Runtime Android (AAR ships no consumer ProGuard rules; JNI invokes Java classes reflectively)
+-keep class ai.onnxruntime.** { *; }

@@ -1321,4 +1321,19 @@
     <string name="settings_group_reading_display">Reading &amp; display</string>
     <string name="settings_group_content_sync">Content &amp; sync</string>
     <string name="settings_group_system">System &amp; diagnostics</string>
+    <string name="pref_janai_page_upscaling">JaNai 2x page upscaling</string>
+    <string name="pref_janai_page_upscaling_summary">Upscales lower-resolution pages (&lt;1200px wide) on-device using MangaJaNai for B&amp;W and IllustrationJaNai SPAN for color</string>
+    <string name="pref_janai_missing_weights_notice">Upscaler models aren\'t downloaded yet. Download them in Reader settings to sharpen smaller pages.</string>
+    <string name="pref_janai_download_models">Download JaNai models</string>
+    <string name="pref_janai_clear_models">Clear JaNai models</string>
+    <string name="pref_janai_models_downloading">Downloading… %1$d%% — tap to cancel</string>
+    <string name="pref_janai_models_downloading_indeterminate">Downloading… — tap to cancel</string>
+    <string name="pref_janai_models_verifying">Verifying download…</string>
+    <string name="pref_janai_models_extracting">Extracting models…</string>
+    <string name="pref_janai_models_clearing">Clearing models…</string>
+    <string name="pref_janai_models_installed">Installed · %1$s on disk</string>
+    <string name="pref_janai_models_not_downloaded">Not downloaded · %1$s download</string>
+    <string name="pref_janai_models_error">Download failed — tap to retry</string>
+    <string name="pref_janai_models_clear_summary">Frees %1$s of storage</string>
+    <string name="pref_janai_models_none">No models downloaded</string>
 </resources>
