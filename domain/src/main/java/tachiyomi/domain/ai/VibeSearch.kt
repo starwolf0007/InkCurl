@@ -9,6 +9,9 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import java.util.Collections
 
 /**
@@ -76,8 +79,12 @@ class VibeSearch(
         val end = text.lastIndexOf(']') + 1
         if (start == -1 || end <= start) return emptyList()
         return try {
-            json.decodeFromString<List<String>>(text.substring(start, end))
-                .map { it.trim() }
+            // Decode as elements and require actual JSON strings: the lenient
+            // parser would otherwise coerce numbers/booleans into "titles".
+            val elements = json.parseToJsonElement(text.substring(start, end)).jsonArray
+            if (elements.any { (it as? JsonPrimitive)?.isString != true }) return emptyList()
+            elements
+                .map { it.jsonPrimitive.content.trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()
                 .take(MAX_TITLES)
