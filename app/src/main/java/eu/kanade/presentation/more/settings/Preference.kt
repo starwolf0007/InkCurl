@@ -139,6 +139,8 @@ sealed class Preference {
             override val title: String,
             override val subtitle: String? = "%s",
             override val enabled: Boolean = true,
+            /** Sensitive values (e.g. API keys) are masked in the edit dialog. */
+            val isSensitive: Boolean = false,
             override val onValueChanged: suspend (value: String) -> Boolean = { true },
         ) : PreferenceItem<String, Boolean>() {
             override val icon: ImageVector? = null
