@@ -15,16 +15,19 @@ class BackupFileValidator(
     /**
      * Checks for critical backup file data.
      *
+     * Streams the backup via [BackupDecoder.inspect] instead of fully decoding it, so
+     * validation no longer loads the whole backup into memory (ShinKu fix #40).
+     *
      * @return List of missing sources or missing trackers.
      */
     suspend fun validate(uri: Uri): Results {
-        val backup = try {
-            backupDecoder.decode(uri)
+        val inspection = try {
+            backupDecoder.inspect(uri)
         } catch (e: Exception) {
             throw IllegalStateException(e)
         }
 
-        val sources = backup.backupSources.associate { it.sourceId to it.name }
+        val sources = inspection.sources.associate { it.sourceId to it.name }
         val missingSources = sources
             .filterKeys { sourceManager.get(it) == null }
             .values.map {
@@ -38,21 +41,18 @@ class BackupFileValidator(
             .distinct()
             .sorted()
 
-        val trackers = backup.backupManga
-            .flatMap { it.tracking }
-            .map { it.syncId }
-            .distinct()
-        val missingTrackers = trackers
+        val missingTrackers = inspection.trackerIds
             .mapNotNull { trackerManager.get(it.toLong()) }
             .filter { !it.isLoggedIn }
             .map { it.name }
             .sorted()
 
-        return Results(missingSources, missingTrackers)
+        return Results(missingSources, missingTrackers, inspection.summary)
     }
 
     data class Results(
         val missingSources: List<String>,
         val missingTrackers: List<String>,
+        val contents: BackupContentsSummary? = null,
     )
 }
