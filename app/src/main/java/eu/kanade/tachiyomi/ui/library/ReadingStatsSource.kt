@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.transformLatest
 import logcat.LogPriority
 import logcat.asLog
 import logcat.logcat
@@ -39,8 +41,9 @@ import java.util.Date
  * is restricted to gate-visible titles while the mode is on, so a blocked
  * title contributes nothing — no cover, no title, no count, no genre.
  * A Family Mode policy change invalidates results computed under the old
- * policy: the card is withheld (null) until stats for the current policy
- * land, and a result whose policy was superseded mid-computation is dropped.
+ * policy immediately: the in-flight computation is cancelled, the card is
+ * withheld (null) until stats for the current policy land, and a result
+ * whose policy was superseded mid-computation is dropped.
  *
  * Enrichment failures are contained here: the library metadata comes from
  * [GetLibraryManga.subscribe] (which retries/catches internally), per-chapter
@@ -67,16 +70,23 @@ fun readingStatsFlow(
         }
     }.distinctUntilChanged()
 
-    return flow {
-        var lastSnapshot: FamilyModeGate.Snapshot? = null
-        combine(
-            getHistory.subscribeAll(""),
-            familyModeGate.snapshot,
-            getLibraryManga.subscribe(),
-            dateTicks,
-        ) { history, snapshot, libraryManga, _ ->
-            StatsInputs(history, snapshot, libraryManga)
-        }.collect { inputs ->
+    var lastSnapshot: FamilyModeGate.Snapshot? = null
+    return combine(
+        getHistory.subscribeAll(""),
+        familyModeGate.snapshot,
+        // onStart: GetLibraryManga.subscribe() logs and completes without a
+        // value when its first query fails with a non-retried error; without
+        // a seed value combine could never emit at all.
+        getLibraryManga.subscribe().onStart { emit(emptyList()) },
+        dateTicks,
+    ) { history, snapshot, libraryManga, _ ->
+        StatsInputs(history, snapshot, libraryManga)
+    }
+        // transformLatest: a new input set cancels the in-flight
+        // computation, so a Family Mode policy change invalidates the
+        // published stats immediately (the null below), instead of waiting
+        // for a suspended chapter lookup to return under the old policy.
+        .transformLatest { inputs ->
             if (inputs.snapshot != lastSnapshot) {
                 emit(null)
                 lastSnapshot = inputs.snapshot
@@ -93,7 +103,9 @@ fun readingStatsFlow(
             }
             emit(if (familyModeGate.snapshot.value == inputs.snapshot) result else null)
         }
-    }
+        // The withheld state comes first: consumers leave their loading
+        // state even if every upstream input stalls.
+        .onStart { emit(null) }
         .catch { e ->
             if (e is CancellationException) throw e
             logcat(LogPriority.ERROR) { "Reading stats pipeline failed; withholding the card\n${e.asLog()}" }

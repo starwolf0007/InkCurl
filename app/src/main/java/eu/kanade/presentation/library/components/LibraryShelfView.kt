@@ -183,16 +183,22 @@ fun LibraryShelfView(
     onDismissExtensionTrackPromo: () -> Unit = {},
 ) {
     if (items.isEmpty()) {
-        Box(
+        // The empty message replaces the deck and metadata, but the global
+        // cards are not title-dependent: the Extension Track way in and the
+        // reading stats stay visible for an empty filter too, as in Grid.
+        Column(
             modifier = modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(contentPadding)
-                .padding(horizontal = 32.dp),
-            contentAlignment = Alignment.Center,
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(top = 48.dp),
             ) {
                 Icon(
                     imageVector = MaterialSymbols.Rounded.CollectionsBookmark,
@@ -214,6 +220,12 @@ fun LibraryShelfView(
                     textAlign = TextAlign.Center,
                 )
             }
+            ShelfGlobalCards(
+                readingStats = readingStats,
+                showExtensionTrackPromo = showExtensionTrackPromo,
+                onClickExtensionTrack = onClickExtensionTrack,
+                onDismissExtensionTrackPromo = onDismissExtensionTrackPromo,
+            )
         }
         return
     }
@@ -280,22 +292,42 @@ fun LibraryShelfView(
             )
 
             // The Library Home cards live in Shelf mode too, below the
-            // metadata card in the same scroll: the Extension Track way in
-            // (promo until dismissed, then the permanent entry row) and the
-            // "Your reading, gently" stats card when there are stats.
-            if (showExtensionTrackPromo) {
-                ExtensionTrackPromoCard(
-                    onClick = onClickExtensionTrack,
-                    onDismiss = onDismissExtensionTrackPromo,
-                )
-            } else {
-                ExtensionTrackEntryRow(onClick = onClickExtensionTrack)
-            }
-
-            if (readingStats != null) {
-                ReadingGentlyCard(stats = readingStats)
-            }
+            // metadata card in the same scroll.
+            ShelfGlobalCards(
+                readingStats = readingStats,
+                showExtensionTrackPromo = showExtensionTrackPromo,
+                onClickExtensionTrack = onClickExtensionTrack,
+                onDismissExtensionTrackPromo = onDismissExtensionTrackPromo,
+            )
         }
+    }
+}
+
+/**
+ * The global (not title-dependent) Library Home cards as they appear in
+ * Shelf mode: the Extension Track way in — promo until dismissed, then the
+ * permanent entry row — and the "Your reading, gently" stats card when
+ * there are stats. Rendered under the shelf content and in the empty
+ * state alike.
+ */
+@Composable
+private fun ShelfGlobalCards(
+    readingStats: ReadingStats?,
+    showExtensionTrackPromo: Boolean,
+    onClickExtensionTrack: () -> Unit,
+    onDismissExtensionTrackPromo: () -> Unit,
+) {
+    if (showExtensionTrackPromo) {
+        ExtensionTrackPromoCard(
+            onClick = onClickExtensionTrack,
+            onDismiss = onDismissExtensionTrackPromo,
+        )
+    } else {
+        ExtensionTrackEntryRow(onClick = onClickExtensionTrack)
+    }
+
+    if (readingStats != null) {
+        ReadingGentlyCard(stats = readingStats)
     }
 }
 
