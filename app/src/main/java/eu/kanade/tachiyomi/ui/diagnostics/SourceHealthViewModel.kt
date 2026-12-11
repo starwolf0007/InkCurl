@@ -10,6 +10,7 @@ import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.tachiyomi.data.diagnostics.AppDiagnosticsCollector
 import eu.kanade.tachiyomi.data.diagnostics.SourceHealthProber
+import eu.kanade.tachiyomi.data.diagnostics.SourceHealthResultsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +52,7 @@ class SourceHealthViewModel(
     private val sourceHealthProber: SourceHealthProber,
     private val appDiagnosticsCollector: AppDiagnosticsCollector,
     private val getFavorites: GetFavorites,
+    private val sourceHealthResultsStore: SourceHealthResultsStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SourceHealthState())
@@ -72,6 +74,7 @@ class SourceHealthViewModel(
                 affectedLibraryCounts = favoritesBySource,
                 offlineDetected = false,
             )
+            sourceHealthResultsStore.clear()
 
             if (sources.isEmpty()) return@launch
 
@@ -79,6 +82,9 @@ class SourceHealthViewModel(
                 val results = sourceHealthProber.probeSources(sources) { completed, total, latest ->
                     _state.update { current ->
                         val updated = (current.outcomes + latest).distinctBy { it.sourceId }
+                        // Share progress so the Diagnostics hub report can
+                        // include this scan without re-probing.
+                        sourceHealthResultsStore.update(updated)
                         current.copy(
                             completed = completed,
                             total = total,
@@ -88,6 +94,7 @@ class SourceHealthViewModel(
                     }
                 }
                 _state.update { current ->
+                    sourceHealthResultsStore.update(results)
                     current.copy(
                         isScanning = false,
                         completed = results.size,

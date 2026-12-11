@@ -15,6 +15,7 @@ enum class RemoteAiContext {
     SERIES_DETAILS,
     READING_HISTORY,
     GENRE_PREFERENCES,
+    DIAGNOSTICS_REPORT,
 }
 
 /**

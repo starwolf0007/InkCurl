@@ -163,6 +163,7 @@ private fun SelectRemoteAiContextDialog(
                                     RemoteAiContext.SERIES_DETAILS -> MR.strings.remote_ai_context_series
                                     RemoteAiContext.READING_HISTORY -> MR.strings.remote_ai_context_history
                                     RemoteAiContext.GENRE_PREFERENCES -> MR.strings.remote_ai_context_genres
+                                    RemoteAiContext.DIAGNOSTICS_REPORT -> MR.strings.remote_ai_context_diagnostics
                                 },
                             ),
                         )
