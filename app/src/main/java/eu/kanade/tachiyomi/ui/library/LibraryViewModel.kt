@@ -127,7 +127,7 @@ class LibraryViewModel(
     /** Live Family Mode state for the Library header chip. */
     val familyModeEnabled: StateFlow<Boolean> = familyModeGate.snapshot
         .map { it.config.enabled }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), familyModeGate.isEnabled())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), familyModeGate.isEnabled())
 
     private val subscriberGate = SubscriberGate()
 

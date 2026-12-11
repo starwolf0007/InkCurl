@@ -8,6 +8,7 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
+import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.domain.source.interactor.GetSourceTags
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.components.RemoteAiConsent
@@ -66,7 +67,7 @@ class GetNewStoriesViewModel(
     private val context: Context,
     private val vibeSearch: VibeSearch,
     private val remoteAiConsent: RemoteAiConsent,
-    private val familyModeGate: FamilyModeGate,
+    familyModeGate: FamilyModeGate,
 ) : SearchViewModel(
     initialState = State(sourceFilter = SourceFilter.All),
     sourcePreferences = sourcePreferences,
@@ -78,6 +79,9 @@ class GetNewStoriesViewModel(
     familyModeGate = familyModeGate,
 ) {
 
+    /** Non-null view of the base class's gate for this screen's own flows. */
+    private val gate: FamilyModeGate = familyModeGate
+
     /**
      * "Jump back in": recently read titles that were sampled but never kept — the
      * discovery screen's bridge to History. Local data only; tapping one opens its
@@ -85,11 +89,11 @@ class GetNewStoriesViewModel(
      */
     val jumpBackIn: StateFlow<List<HistoryWithRelations>> = combine(
         getHistory.subscribe(""),
-        familyModeGate.snapshot,
+        gate.snapshot,
     ) { history, _ -> history }
         .map { history ->
             // Family Mode: blocked titles never resurface as "jump back in".
-            familyModeGate.filterHistory(history)
+            gate.filterHistory(history)
                 .filterNot { it.coverData.isMangaFavorite }
                 .distinctBy { it.mangaId }
                 .sortedByDescending { it.readAt }
@@ -111,7 +115,7 @@ class GetNewStoriesViewModel(
         state.map { it.sourceFilter }.distinctUntilChanged(),
         sourceSettings,
         storefrontRefresh,
-        familyModeGate.snapshot,
+        gate.snapshot,
     ) { extensions, scope, settings, _, _ ->
         Triple(extensions.flatMap { it.sources }.filterIsInstance<CatalogueSource>(), scope, settings)
     }
@@ -126,7 +130,7 @@ class GetNewStoriesViewModel(
                 val eligible = installed.asSequence()
                     .filter { it.lang in settings.languages && it.id.toString() !in settings.disabled }
                     // Family Mode: the storefront only draws from approved sources.
-                    .filter { familyModeGate.isSourceApproved(it.id) }
+                    .filter { gate.isSourceApproved(it.id) }
                     .filter {
                         when (scope) {
                             SourceFilter.All -> true
@@ -147,7 +151,7 @@ class GetNewStoriesViewModel(
                 emit(
                     StorefrontState(
                         // Family Mode: per-title filter on top of the approved-source gate.
-                        titles = familyModeGate.filterNetworkVisible(storefrontFeed.load(eligible, owned)),
+                        titles = gate.filterNetworkVisible(storefrontFeed.load(eligible, owned)),
                         loading = false,
                     ),
                 )

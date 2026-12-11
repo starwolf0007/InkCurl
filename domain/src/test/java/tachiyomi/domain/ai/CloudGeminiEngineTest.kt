@@ -31,8 +31,8 @@ class CloudGeminiEngineTest {
         }
     }
 
-    private fun familyPreferences(enabled: Boolean): FamilyModePreferences {
-        val pref = mockk<Preference<Boolean>> { every { get() } returns enabled }
+    private fun familyPreferences(familyEnabled: Boolean): FamilyModePreferences {
+        val pref = mockk<Preference<Boolean>> { every { get() } returns familyEnabled }
         return mockk { every { enabled } returns pref }
     }
 
