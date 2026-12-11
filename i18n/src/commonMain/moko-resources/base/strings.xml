@@ -283,6 +283,12 @@
     <string name="action_dock_nav_right">Dock navigation to right side</string>
     <string name="action_collapse_nav_pill">Collapse navigation pill</string>
     <string name="action_expand_nav_pill">Expand navigation bar</string>
+    <string name="action_show_full_navigation">Show full navigation</string>
+    <string name="action_show_thumb_deck">Show Thumb Deck</string>
+    <string name="pref_thumb_deck">Thumb Deck</string>
+    <string name="pref_thumb_deck_summary">On unfolded and tablet screens, dock Library, Search and Resume in the bottom corner on your holding side for one-handed use</string>
+    <string name="pref_thumb_deck_auto_hide">Auto-hide Thumb Deck</string>
+    <string name="pref_thumb_deck_auto_hide_summary">Hide the Thumb Deck while scrolling; scroll up or tap the corner handle to bring it back</string>
     <string name="theme_catppuccin">Catppuccin</string>
     <string name="theme_tokyonight">Tokyo Night</string>
     <string name="theme_greenapple">Green Apple</string>
@@ -1224,6 +1230,10 @@
     <string name="label_chip_update_soon">Update soon</string>
     <string name="home_chip_label">%1$s %2$d</string>
     <string name="home_percent_through">%1$d%% through</string>
+    <string name="home_deck_position">%1$d of %2$d</string>
+    <string name="home_deck_previous_cover">Previous cover</string>
+    <string name="home_deck_next_cover">Next cover</string>
+    <string name="home_deck_open_title">Open %1$s</string>
     <string name="home_percent">%1$d%%</string>
     <string name="home_section_manga_comics">Manga &amp; Comics</string>
     <string name="home_opened">Opened</string>
@@ -1418,4 +1428,7 @@
     <string name="family_mode_title_unavailable">Not available in Family Mode</string>
     <string name="family_mode_title_unavailable_body">This title isn\'t in the parent-approved set, so it stays hidden while Family Mode is on.</string>
     <string name="family_mode_chip">Family</string>
+    <string name="action_mini_boxes">Mini boxes</string>
+    <string name="action_expand">Expand</string>
+    <string name="updates_tap_to_expand">Tap to expand</string>
 </resources>

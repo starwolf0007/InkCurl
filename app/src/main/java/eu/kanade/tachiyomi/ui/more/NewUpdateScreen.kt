@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.more
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
@@ -10,6 +11,8 @@ import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.more.NewUpdateScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.util.system.openInBrowser
+import mihon.app.di.appGraph
+import tachiyomi.presentation.core.util.collectAsState
 
 class NewUpdateScreen(
     private val versionName: String,
@@ -29,6 +32,9 @@ class NewUpdateScreen(
 
         val state by viewModel.state.collectAsState()
 
+        val basePreferences = remember { context.appGraph.basePreferences }
+        val reduceMotion by basePreferences.reduceMotion.collectAsState()
+
         NewUpdateScreen(
             versionName = versionName,
             stage = state.stage,
@@ -43,6 +49,7 @@ class NewUpdateScreen(
                 }
             },
             onRejectUpdate = navigator::pop,
+            reduceMotion = reduceMotion,
         )
     }
 }
