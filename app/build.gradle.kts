@@ -214,6 +214,12 @@ dependencies {
 
     // Compose
     implementation(libs.androidx.activity.compose)
+    // Pin navigationevent 1.2.0: <=1.1.2 throws IllegalStateException
+    // ("This input is not added to any dispatcher.") when a predictive-back
+    // progress event arrives after the input was detached mid-gesture;
+    // 1.2.0 makes detached dispatch a no-op.
+    implementation(libs.androidx.navigationevent)
+    implementation(libs.androidx.navigationevent.compose)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.animation)
