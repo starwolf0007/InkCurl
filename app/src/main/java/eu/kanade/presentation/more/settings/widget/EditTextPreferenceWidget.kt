@@ -32,6 +32,7 @@ fun EditTextPreferenceWidget(
     icon: ImageVector?,
     value: String,
     onConfirm: suspend (String) -> Boolean,
+    isSensitive: Boolean = false,
 ) {
     var isDialogShown by remember { mutableStateOf(false) }
 
@@ -55,6 +56,11 @@ fun EditTextPreferenceWidget(
                 OutlinedTextField(
                     value = textFieldValue,
                     onValueChange = { textFieldValue = it },
+                    visualTransformation = if (isSensitive) {
+                        androidx.compose.ui.text.input.PasswordVisualTransformation()
+                    } else {
+                        androidx.compose.ui.text.input.VisualTransformation.None
+                    },
                     trailingIcon = {
                         if (textFieldValue.text.isBlank()) {
                             Icon(imageVector = MaterialSymbols.Rounded.Error, contentDescription = null)
