@@ -493,24 +493,6 @@ fun LibraryHomeContent(
                         horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
                         verticalItemSpacing = CommonMangaItemDefaults.GridVerticalSpacer,
                     ) {
-                // The promo is dismissible; the way into Extension Track is
-                // not. Once the promo is dismissed a slim permanent entry
-                // row takes its place.
-                item(key = "home_extension_track_entry", span = StaggeredGridItemSpan.FullLine) {
-                    if (showExtensionTrackPromo) {
-                        ExtensionTrackPromoCard(
-                            onClick = onClickExtensionTrack,
-                            onDismiss = onDismissExtensionTrackPromo,
-                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-                        )
-                    } else {
-                        ExtensionTrackEntryRow(
-                            onClick = onClickExtensionTrack,
-                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-                        )
-                    }
-                }
-
                         if (continueReading.isNotEmpty() && manualCollapseOverride != true) {
                             item(key = "home_continue_reading", span = StaggeredGridItemSpan.FullLine) {
                                 ContinueReadingRail(
@@ -527,6 +509,25 @@ fun LibraryHomeContent(
                                 )
                             }
                         }
+
+                // The promo is dismissible; the way into Extension Track is
+                // not. Once the promo is dismissed a slim permanent entry
+                // row takes its place. Below Continue Reading, so the
+                // collapse calculation stays keyed to the rail's position.
+                item(key = "home_extension_track_entry", span = StaggeredGridItemSpan.FullLine) {
+                    if (showExtensionTrackPromo) {
+                        ExtensionTrackPromoCard(
+                            onClick = onClickExtensionTrack,
+                            onDismiss = onDismissExtensionTrackPromo,
+                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                        )
+                    } else {
+                        ExtensionTrackEntryRow(
+                            onClick = onClickExtensionTrack,
+                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                        )
+                    }
+                }
 
                 if (readingStats != null) {
                     item(key = "home_reading_gently", span = StaggeredGridItemSpan.FullLine) {
