@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import mihon.domain.extension.model.ContentWarning
+import tachiyomi.domain.family.CoverSplashContent
+import tachiyomi.domain.family.CoverSplashPolicy
 import tachiyomi.domain.family.FamilyContentFilter
 import tachiyomi.domain.family.FamilyFilterConfig
 import tachiyomi.domain.family.FamilyModePreferences
@@ -104,6 +106,21 @@ class FamilyModeGate(
             snap.config,
             classificationOf(manga.source),
             manga.toFamilyInput(metadataExpected),
+        )
+    }
+
+    /**
+     * What the cover splash may show for this title. The gate runs before
+     * the cover model is composed: a title that is not [FamilyVerdict.Visible]
+     * yields [CoverSplashContent.NEUTRAL], so its cover never appears —
+     * including in the splash or the first frame.
+     */
+    fun splashContent(manga: Manga): CoverSplashContent {
+        val snap = current()
+        return CoverSplashPolicy.contentFor(
+            snap.config,
+            classificationOf(manga.source),
+            manga.toFamilyInput(),
         )
     }
 

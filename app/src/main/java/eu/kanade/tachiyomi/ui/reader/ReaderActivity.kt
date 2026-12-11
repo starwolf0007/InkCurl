@@ -407,6 +407,16 @@ class ReaderActivity : BaseActivity() {
             ContentOverlay(state = state)
 
             AppBars(state = state)
+
+            // Cover splash while the reader prepares: the opened book's
+            // cover over a warm-paper surface, cross-fading out when the
+            // first chapters land (Family Mode gated — a blocked title
+            // never shows its cover here either).
+            eu.kanade.presentation.components.ReaderCoverSplash(
+                manga = state.manga,
+                chaptersReady = state.viewerChapters != null,
+                gate = graph.familyModeGate,
+            )
         }
 
         val onDismissRequest = viewModel::closeDialog
