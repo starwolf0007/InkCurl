@@ -3,6 +3,7 @@ package tachiyomi.presentation.core.components
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRowScope
@@ -245,22 +246,48 @@ fun BaseSliderItem(
                     modifier = Modifier.secondaryItemAlpha(),
                 )
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
-            ) {
-                Slider(
-                    value = value,
-                    onValueChange = onSliderChange,
-                    valueRange = valueRange,
-                    steps = steps,
-                    modifier = Modifier.weight(1f),
-                )
-                Pill(
-                    text = valueString,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = pillColor,
-                )
+            // The value pill holds a full sentence for some rows (Smart fit
+            // fill) and measures at its single-line width before the
+            // weighted slider, so in a narrow pane it could take the whole
+            // row and leave the slider zero width. Below the wide threshold
+            // the pill moves onto its own line under the slider instead;
+            // the slider always keeps the full row width there.
+            BoxWithConstraints {
+                if (maxWidth >= 480.dp) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+                    ) {
+                        Slider(
+                            value = value,
+                            onValueChange = onSliderChange,
+                            valueRange = valueRange,
+                            steps = steps,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Pill(
+                            text = valueString,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = pillColor,
+                        )
+                    }
+                } else {
+                    Column {
+                        Slider(
+                            value = value,
+                            onValueChange = onSliderChange,
+                            valueRange = valueRange,
+                            steps = steps,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Pill(
+                            text = valueString,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = pillColor,
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
+                }
             }
         } else {
             Row(

@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,17 +74,28 @@ fun BookCoverSplash(
 }
 
 private data class CoverSplashState(
-    val cover: MangaCover?,
-    val content: CoverSplashContent,
+    val manga: Manga?,
 )
 
 /**
  * Navigation-layer host: watches the root [Navigator] and splashes the
  * cover of a book whose [MangaScreen] was just pushed (Library grid /
  * Shelf / deck, title card, History, Updates, browse — every push lands
- * here). Back-navigation (stack shrink) never splashes, and the
- * [CoverSplashController] suppresses the immediate re-fire that a
- * configuration-change recreation would otherwise cause.
+ * here). Back-navigation (stack shrink) never splashes.
+ *
+ * Restored screens are distinguished from new opens by saveable state:
+ * after a configuration-change recreation the navigator replays the same
+ * top screen, but [previousStackSize] and [lastSplashedMangaId] survive,
+ * so the replay is recognised as a restore — the [CoverSplashController]'s
+ * time window alone cannot tell a restore from a genuine re-open once the
+ * window lapses. The splash state is keyed to the current destination:
+ * a new push clears the previous book's state before its lookup starts,
+ * so the old cover can never render over the new book's screen.
+ *
+ * The gate is live, not sampled once: collecting [FamilyModeGate.snapshot]
+ * recomposes this host whenever the policy or source classifications
+ * change, and the content decision is re-derived on every recomposition —
+ * a title that loses eligibility mid-splash drops its cover immediately.
  */
 @Composable
 fun CoverSplashHost(
@@ -93,16 +107,19 @@ fun CoverSplashHost(
 ) {
     var state by remember { mutableStateOf<CoverSplashState?>(null) }
     var visible by remember { mutableStateOf(false) }
-    var previousStackSize by remember { mutableIntStateOf(navigator.items.size) }
+    var previousStackSize by rememberSaveable { mutableIntStateOf(navigator.items.size) }
+    var lastSplashedMangaId by rememberSaveable { mutableLongStateOf(-1L) }
+    val gateSnapshot by gate.snapshot.collectAsState()
 
     val lastItem = navigator.lastItem
     LaunchedEffect(lastItem) {
         val stackSize = navigator.items.size
-        val isPush = stackSize >= previousStackSize
+        val screen = lastItem as? MangaScreen
+        val isNewOpen = screen != null &&
+            (stackSize > previousStackSize || screen.mangaId != lastSplashedMangaId)
         previousStackSize = stackSize
 
-        val screen = lastItem as? MangaScreen
-        if (screen == null || !isPush) {
+        if (screen == null || !isNewOpen) {
             visible = false
             return@LaunchedEffect
         }
@@ -111,14 +128,14 @@ fun CoverSplashHost(
             return@LaunchedEffect
         }
 
+        // Clear the previous destination's splash before the lookup: while
+        // the new title loads, nothing of the old one may render.
+        state = null
+        visible = false
+
         val manga = getManga.await(screen.mangaId)
-        // The gate decides before any cover is composed; an unresolvable
-        // title (not in the database yet) gets the neutral surface too.
-        val content = manga?.let(gate::splashContent) ?: CoverSplashContent.NEUTRAL
-        state = CoverSplashState(
-            cover = manga?.asMangaCover(),
-            content = content,
-        )
+        state = CoverSplashState(manga = manga)
+        lastSplashedMangaId = screen.mangaId
         visible = true
         delay(SPLASH_DURATION_MS)
         visible = false
@@ -130,7 +147,23 @@ fun CoverSplashHost(
         exit = fadeOut(tween(SPLASH_FADE_OUT_MS)),
         modifier = modifier,
     ) {
-        state?.let { BookCoverSplash(cover = it.cover, content = it.content) }
+        val current = state
+        if (current != null) {
+            // Re-derived against the live gate on every recomposition (the
+            // collected snapshot above is the recomposition trigger); an
+            // unresolvable title gets the neutral surface too.
+            val content = current.manga?.let { manga ->
+                gateSnapshot.let { gate.splashContent(manga) }
+            } ?: CoverSplashContent.NEUTRAL
+            BookCoverSplash(
+                cover = if (content == CoverSplashContent.COVER) {
+                    current.manga?.asMangaCover()
+                } else {
+                    null
+                },
+                content = content,
+            )
+        }
     }
 }
 
@@ -148,7 +181,11 @@ fun ReaderCoverSplash(
     gate: FamilyModeGate,
     modifier: Modifier = Modifier,
 ) {
-    var dismissed by remember { mutableStateOf(false) }
+    // Saveable, not plain remember: an activity recreation (e.g. a night
+    // mode change — ReaderActivity does not handle uiMode) must not bring
+    // the splash back over the loaded reader. A new reader session starts
+    // with no saved state, so its splash still shows.
+    var dismissed by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         delay(SPLASH_READER_HARD_CAP_MS)
@@ -161,8 +198,14 @@ fun ReaderCoverSplash(
         }
     }
 
-    // Gate check first: the cover model is only built for a cleared title.
-    val content = manga?.let(gate::splashContent) ?: CoverSplashContent.NEUTRAL
+    // Gate check first, and live: collecting the snapshot recomposes this
+    // splash when the Family Mode policy changes, so a title denied
+    // mid-splash drops its cover instead of riding out the timer. The
+    // cover model is only built for a cleared title.
+    val gateSnapshot by gate.snapshot.collectAsState()
+    val content = manga?.let { manga ->
+        gateSnapshot.let { gate.splashContent(manga) }
+    } ?: CoverSplashContent.NEUTRAL
     val cover = if (content == CoverSplashContent.COVER) manga?.asMangaCover() else null
 
     AnimatedVisibility(

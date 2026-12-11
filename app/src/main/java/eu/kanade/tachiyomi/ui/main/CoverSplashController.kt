@@ -8,11 +8,12 @@ import dev.zacsweers.metro.SingleIn
 /**
  * Duplicate suppression for the cover splash (gap round 2, item 4).
  *
- * A configuration change (fold/unfold, rotation) recreates MainActivity
- * and replays the navigator's top screen; without this, an already-open
- * book would splash again. The controller remembers the last title shown
- * in this process and suppresses an immediate repeat of the same title,
- * while a genuine re-open later in the session still splashes.
+ * Remembers the last title shown in this process and suppresses an
+ * immediate repeat of the same title. This short window is only a
+ * backstop: telling a configuration-change replay apart from a genuine
+ * re-open is the host's job (CoverSplashHost tracks the splashed entry
+ * in saveable state, which survives recreation and never expires),
+ * because a time window cannot make that distinction once it lapses.
  */
 @Inject
 @SingleIn(AppScope::class)
