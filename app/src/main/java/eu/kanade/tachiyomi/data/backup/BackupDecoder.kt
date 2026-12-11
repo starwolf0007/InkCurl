@@ -6,6 +6,7 @@ import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.protobuf.ProtoBuf
+import okio.BufferedSource
 import okio.buffer
 import okio.gzip
 import okio.source
@@ -42,6 +43,52 @@ class BackupDecoder(
             } catch (_: SerializationException) {
                 throw IOException(context.stringResource(MR.strings.invalid_backup_file_unknown))
             }
+        }
+    }
+
+    /**
+     * Stream-inspect backup contents for validation without buffering the full payload in memory.
+     *
+     * Adapted from ShinKu (https://github.com/Harrys-HQ/ShinKu), fix #40,
+     * licensed under the Apache License, Version 2.0.
+     */
+    internal fun inspect(uri: Uri): BackupProtoStream.InspectionResult {
+        return usePayloadSource(uri) { payloadSource ->
+            BackupProtoStream.inspect(
+                source = payloadSource,
+                parser = parser,
+                unknownErrorMessage = context.stringResource(MR.strings.invalid_backup_file_unknown),
+            )
+        }
+    }
+
+    /**
+     * Stream-decode non-manga metadata and count manga entries without materializing
+     * [eu.kanade.tachiyomi.data.backup.models.BackupManga]s.
+     */
+    internal fun decodeMetadata(uri: Uri): BackupProtoStream.MetadataResult {
+        return usePayloadSource(uri) { payloadSource ->
+            BackupProtoStream.decodeMetadata(
+                source = payloadSource,
+                parser = parser,
+                unknownErrorMessage = context.stringResource(MR.strings.invalid_backup_file_unknown),
+            )
+        }
+    }
+
+    private fun <T> usePayloadSource(
+        uri: Uri,
+        block: (BufferedSource) -> T,
+    ): T {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: throw IOException(context.stringResource(MR.strings.invalid_backup_file_unknown))
+        return stream.use { inputStream ->
+            val rawSource = inputStream.source().buffer()
+            BackupProtoStream.openPayloadSource(
+                rawSource = rawSource,
+                jsonErrorMessage = context.stringResource(MR.strings.invalid_backup_file_json),
+                unknownErrorMessage = context.stringResource(MR.strings.invalid_backup_file_unknown),
+            ).use(block)
         }
     }
 
