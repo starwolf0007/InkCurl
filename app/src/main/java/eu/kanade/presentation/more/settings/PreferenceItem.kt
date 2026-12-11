@@ -100,6 +100,7 @@ internal fun PreferenceItem(
                             item.onValueChanged(it)
                         }
                     },
+                    titleAboveSlider = item.titleAboveSlider,
                     titleStyle = MaterialTheme.typography.titleLarge.copy(fontSize = TitleFontSize),
                     modifier = Modifier.padding(
                         horizontal = PrefsHorizontalPadding,

@@ -57,6 +57,13 @@ sealed class Preference {
             @IntRange(from = 0) val steps: Int = with(valueRange) { (last - first) - 1 },
             override val enabled: Boolean = true,
             override val onValueChanged: suspend (value: Int) -> Unit = {},
+            /**
+             * Layout variant: title on its own full-width line, value pill
+             * moved onto the slider line. For rows whose title gets squeezed
+             * beside the pill in narrow settings panes (the "Smart fit fill"
+             * row rendered one letter per line on the unfolded Fold).
+             */
+            val titleAboveSlider: Boolean = false,
         ) : PreferenceItem<Int, Unit>() {
             override val icon: ImageVector? = null
         }
