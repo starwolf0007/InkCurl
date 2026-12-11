@@ -34,6 +34,8 @@ import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
+import logcat.LogPriority
+import logcat.logcat
 import tachiyomi.domain.family.CoverSplashContent
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
@@ -173,6 +175,7 @@ fun CoverSplashHost(
             // copy for its remaining moments instead of crashing.
             .catch { e ->
                 if (e is CancellationException) throw e
+                logcat(LogPriority.WARN) { "Cover splash title observer stopped: ${e.message}" }
             }
             .collect { fresh ->
                 if (state?.manga?.id == id) {
