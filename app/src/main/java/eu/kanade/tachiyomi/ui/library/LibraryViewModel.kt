@@ -14,6 +14,7 @@ import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.util.fastFilterNot
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.SetReadStatus
+import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.source.interactor.GetSourceTags
 import eu.kanade.domain.source.interactor.SourceTags
@@ -120,7 +121,13 @@ class LibraryViewModel(
     private val getChapter: GetChapter,
     private val uiPreferences: UiPreferences,
     private val getSourceTags: GetSourceTags,
+    private val familyModeGate: FamilyModeGate,
 ) : ViewModel() {
+
+    /** Live Family Mode state for the Library header chip. */
+    val familyModeEnabled: StateFlow<Boolean> = familyModeGate.snapshot
+        .map { it.config.enabled }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), familyModeGate.isEnabled())
 
     private val subscriberGate = SubscriberGate()
 
@@ -149,12 +156,24 @@ class LibraryViewModel(
 
     private var detailLoadJob: Job? = null
 
+    /**
+     * Continue Reading history, Family-Mode filtered before it can reach the
+     * home surface: blocked titles never appear (cover, title, or count).
+     * Re-emits whenever the gate snapshot changes, so toggling Family Mode
+     * while the Library is open re-filters immediately.
+     */
+    private val continueReadingHistory = combine(
+        getHistory.subscribe(""),
+        familyModeGate.snapshot,
+    ) { history, _ -> history }
+        .map { familyModeGate.filterHistory(it) }
+
     private val homeData = combine(
         uiPreferences.libraryHomeEnabled.changes(),
         homeChip,
         getSourceTags.subscribe(),
         libraryPreferences.magazineMangaIds.changes(),
-        getHistory.subscribe(""),
+        continueReadingHistory,
     ) { enabled, chip, tags, magazineIds, history ->
         HomeData(
             enabled = enabled,
@@ -652,10 +671,22 @@ class LibraryViewModel(
 
     private fun getFavoritesFlow(): Flow<List<LibraryItem>> {
         return combine(
-            getLibraryManga.subscribe(),
+            // Family Mode: ineligible titles are removed completely at this
+            // funnel, so Library, Shelf, home grid, and counts never see them.
+            // The gate snapshot is a combine input so toggling the mode
+            // re-filters the already-loaded library immediately.
+            getLibraryManga.subscribe()
+                .map { list ->
+                    if (familyModeGate.isEnabled()) {
+                        list.filter { familyModeGate.isVisible(it.manga) }
+                    } else {
+                        list
+                    }
+                },
             getLibraryItemPreferencesFlow(),
             downloadCache.changes.pausedWhileUnsubscribed(),
-        ) { libraryManga, preferences, _ ->
+            familyModeGate.snapshot,
+        ) { libraryManga, preferences, _, _ ->
             val sources = libraryManga
                 .mapTo(mutableSetOf()) { it.manga.source }
                 .associateWith { sourceManager.getOrStub(it) }

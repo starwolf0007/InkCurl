@@ -289,6 +289,19 @@ class ReaderActivity : BaseActivity() {
             .onEach { if (!it) finish() }
             .launchIn(lifecycleScope)
 
+        // Finish if Family Mode turns on and the open title becomes
+        // ineligible: the reader is replaced by nothing — the activity
+        // closes and the title's state goes with it.
+        graph.familyModeGate.snapshot
+            .drop(1)
+            .onEach {
+                val manga = viewModel.state.value.manga
+                if (manga != null && !graph.familyModeGate.isVisible(manga)) {
+                    finish()
+                }
+            }
+            .launchIn(lifecycleScope)
+
         viewModel.state
             .map { it.initError }
             .distinctUntilChanged()

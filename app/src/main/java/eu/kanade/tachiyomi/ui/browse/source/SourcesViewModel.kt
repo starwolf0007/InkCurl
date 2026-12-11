@@ -8,6 +8,7 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
+import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.domain.source.interactor.GetEnabledSources
 import eu.kanade.domain.source.interactor.ToggleSource
 import eu.kanade.domain.source.interactor.ToggleSourceComics
@@ -31,6 +32,7 @@ import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.Pin
 import tachiyomi.domain.source.model.Source
+import tachiyomi.source.local.LocalSource
 import java.util.TreeMap
 import kotlin.time.Duration.Companion.seconds
 
@@ -43,6 +45,7 @@ class SourcesViewModel(
     private val toggleSourcePin: ToggleSourcePin,
     private val toggleSourceComics: ToggleSourceComics,
     sourcePreferences: SourcePreferences,
+    private val familyModeGate: FamilyModeGate,
 ) : ViewModel() {
 
     private val _events = Channel<Event>(Int.MAX_VALUE)
@@ -50,7 +53,24 @@ class SourcesViewModel(
 
     private val dialog = MutableStateFlow<Dialog?>(null)
 
-    private val enabledSources = getEnabledSources.subscribe()
+    private val enabledSources = combine(
+        getEnabledSources.subscribe(),
+        familyModeGate.snapshot,
+    ) { sources, snapshot ->
+        // Family Mode: only approved sources exist. The local source shows
+        // only when at least one local title is parent-approved.
+        if (!snapshot.config.enabled) {
+            sources
+        } else {
+            sources.filter { source ->
+                if (source.id == LocalSource.ID) {
+                    snapshot.config.approvedLocalTitleIds.isNotEmpty()
+                } else {
+                    familyModeGate.isSourceApproved(source.id)
+                }
+            }
+        }
+    }
         .catch {
             logcat(LogPriority.ERROR, it)
             _events.send(Event.FailedFetchingSources)

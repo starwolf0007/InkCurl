@@ -21,6 +21,7 @@ import eu.kanade.core.util.addOrRemove
 import eu.kanade.core.util.insertSeparators
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.GetAvailableScanlators
+import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
 import eu.kanade.domain.manga.interactor.SetExcludedScanlators
@@ -52,6 +53,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -149,7 +151,18 @@ class MangaViewModel(
     private val keepPreferences: KeepPreferences,
     private val keepDownloads: KeepDownloads,
     private val downloadPreferences: DownloadPreferences,
+    private val familyModeGate: FamilyModeGate,
 ) : ViewModel() {
+
+    /**
+     * Family Mode: true when this title is ineligible while the mode is on.
+     * The screen renders a neutral unavailable surface instead of the title —
+     * no cover, title, chapters, or actions — and the reader refuses to open.
+     * Decided before [State.Success] is ever set on a cold open, and kept
+     * live so turning the mode on while this screen is open swaps it too.
+     */
+    private val _familyBlocked = MutableStateFlow(false)
+    val familyBlocked: StateFlow<Boolean> = _familyBlocked.asStateFlow()
 
     val state: StateFlow<MangaViewModel.State>
         field = MutableStateFlow<MangaViewModel.State>(State.Loading)
@@ -205,6 +218,14 @@ class MangaViewModel(
         }
     }
     init {
+        viewModelScope.launch {
+            familyModeGate.snapshot.collectLatest {
+                successState?.manga?.let { manga ->
+                    _familyBlocked.value = !familyModeGate.isVisible(manga)
+                }
+            }
+        }
+
         viewModelScope.launch(Dispatchers.IO) {
             combine(
                 getMangaAndChapters.subscribe(mangaId, applyScanlatorFilter = true).distinctUntilChanged(),
@@ -262,6 +283,16 @@ class MangaViewModel(
 
         viewModelScope.launch(Dispatchers.IO) {
             val manga = getMangaAndChapters.awaitManga(mangaId)
+
+            // Family Mode gate runs before any title state is published:
+            // a blocked title never reaches State.Success, so its cover,
+            // title, and chapters never render — including via deep links
+            // and notification taps that land directly on this screen.
+            if (!familyModeGate.isVisible(manga)) {
+                _familyBlocked.value = true
+                return@launch
+            }
+
             val storedChapters = getMangaAndChapters.awaitChapters(mangaId, applyScanlatorFilter = true)
             val chapters = storedChapters.toChapterListItems(manga)
             val anchor = resolveLastReadChapter(getHistory.await(mangaId), storedChapters)

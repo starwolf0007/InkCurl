@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.produceState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.Source
@@ -37,6 +38,7 @@ abstract class SearchViewModel(
     private val networkToLocalManga: NetworkToLocalManga,
     private val getManga: GetManga,
     private val preferences: SourcePreferences,
+    protected val familyModeGate: FamilyModeGate? = null,
 ) : ViewModel() {
 
     val state: StateFlow<State>
@@ -90,6 +92,8 @@ abstract class SearchViewModel(
     open suspend fun getEnabledSources(): List<Source> {
         return sourceManager.getAll()
             .filter { it.lang in enabledLanguages && "${it.id}" !in disabledSources }
+            // Family Mode: search only exists inside approved sources.
+            .filter { familyModeGate == null || familyModeGate.isSourceApproved(it.id) }
             .sortedWith(
                 compareBy(
                     { "${it.id}" !in pinnedSources },
@@ -171,6 +175,8 @@ abstract class SearchViewModel(
                             .map { it.toDomainManga(source.id) }
                             .distinctBy { it.url }
                             .let { networkToLocalManga(it) }
+                            // Family Mode: filtered before the result can render.
+                            .let { familyModeGate?.filterNetworkVisible(it) ?: it }
 
                         if (isActive) {
                             updateItem(source, SearchItemResult.Success(titles))
@@ -235,6 +241,8 @@ abstract class SearchViewModel(
                         val merged = titles
                             .distinctBy { it.url }
                             .let { networkToLocalManga(it) }
+                            // Family Mode: filtered before the result can render.
+                            .let { familyModeGate?.filterNetworkVisible(it) ?: it }
                         updateItem(
                             source,
                             if (merged.isEmpty() && failure != null) {

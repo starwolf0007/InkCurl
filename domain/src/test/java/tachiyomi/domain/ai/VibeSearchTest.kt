@@ -22,10 +22,17 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.Preference
+import tachiyomi.domain.family.FamilyModePreferences
 
 class VibeSearchTest {
 
     private val requests = mutableListOf<Request>()
+
+
+    private fun familyModeOff(): FamilyModePreferences {
+        val pref = mockk<Preference<Boolean>> { every { get() } returns false }
+        return mockk { every { enabled } returns pref }
+    }
 
     private fun preferences(enabled: Boolean, key: String): AiPreferences {
         fun <T> pref(value: T): Preference<T> = mockk { every { get() } returns value }
@@ -54,7 +61,7 @@ class VibeSearchTest {
             }
             .build()
         val network = mockk<NetworkHelper> { every { client } returns OkHttpClient() }
-        val engine = CloudGeminiEngine(network, preferences).apply {
+        val engine = CloudGeminiEngine(network, preferences, familyModeOff()).apply {
             apiFactory = { GeminiApi(transport) }
         }
         return VibeSearch(engine)

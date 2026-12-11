@@ -18,6 +18,7 @@ import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactory
 import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactoryKey
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.model.toDbChapter
+import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.domain.manga.interactor.SetMangaViewerFlags
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.readerOrientation
@@ -135,6 +136,7 @@ class ReaderViewModel(
     private val chapterCache: ChapterCache,
     private val downloadCache: DownloadCache,
     private val syncManager: SyncManager,
+    private val familyModeGate: FamilyModeGate,
 ) : ViewModel() {
 
     @AssistedFactory
@@ -356,6 +358,15 @@ class ReaderViewModel(
         withContext(Dispatchers.IO) {
             try {
                 val manga = getManga.await(mangaId) ?: error("Requested manga of id $mangaId not found")
+
+                // Family Mode: a blocked title never opens in the reader,
+                // however it was launched (resume, deep link, notification).
+                // The failure surfaces via State.initError and the activity
+                // finishes with a toast — no page of it is ever loaded.
+                if (!familyModeGate.isVisible(manga)) {
+                    error("This title isn't available in Family Mode")
+                }
+
                 val source = sourceManager.getOrStub(manga.source)
                 incognitoMode = getIncognitoState.await(manga.source)
                 mutableState.update { it.copy(manga = manga, source = source) }
