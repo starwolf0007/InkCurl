@@ -155,6 +155,16 @@ object SettingsAppearanceScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_library_home),
                     subtitle = stringResource(MR.strings.pref_library_home_summary),
                 ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = uiPreferences.thumbDeckEnabled,
+                    title = stringResource(MR.strings.pref_thumb_deck),
+                    subtitle = stringResource(MR.strings.pref_thumb_deck_summary),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = uiPreferences.thumbDeckAutoHide,
+                    title = stringResource(MR.strings.pref_thumb_deck_auto_hide),
+                    subtitle = stringResource(MR.strings.pref_thumb_deck_auto_hide_summary),
+                ),
             ),
         )
     }

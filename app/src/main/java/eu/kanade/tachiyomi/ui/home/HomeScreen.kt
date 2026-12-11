@@ -50,6 +50,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -74,6 +78,7 @@ import eu.kanade.tachiyomi.ui.history.HistoryTab
 import eu.kanade.tachiyomi.ui.library.LibraryTab
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.more.MoreTab
+import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.updates.UpdatesTab
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
@@ -87,6 +92,7 @@ import mihon.icons.materialsymbols.rounded.KeyboardArrowRight
 import mihon.icons.materialsymbols.rounded.SwapCalls
 import soup.compose.material.motion.animation.materialFadeThroughIn
 import soup.compose.material.motion.animation.materialFadeThroughOut
+import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.LocalModalOverlayTracker
 import tachiyomi.presentation.core.components.ModalOverlayTracker
@@ -131,6 +137,41 @@ object HomeScreen : Screen() {
         }
         val collapsedPref by produceState(initialValue = uiPreferences.floatingNavCollapsed.get(), uiPreferences) {
             uiPreferences.floatingNavCollapsed.changes().collectLatest { value = it }
+        }
+        val thumbDeckEnabled by produceState(initialValue = uiPreferences.thumbDeckEnabled.get(), uiPreferences) {
+            uiPreferences.thumbDeckEnabled.changes().collectLatest { value = it }
+        }
+        val thumbDeckAutoHide by produceState(initialValue = uiPreferences.thumbDeckAutoHide.get(), uiPreferences) {
+            uiPreferences.thumbDeckAutoHide.changes().collectLatest { value = it }
+        }
+
+        // Thumb Deck Resume target: the most recent history entry that clears
+        // the Family Mode gate. filterHistory is fail-closed, so a blocked or
+        // unresolvable title simply yields no Resume action.
+        val resumeTarget by produceState<HistoryWithRelations?>(initialValue = null, context) {
+            val graph = context.appGraph
+            graph.getHistory.subscribe("").collectLatest { entries ->
+                value = graph.familyModeGate.filterHistory(entries).firstOrNull()
+            }
+        }
+
+        var showFullNav by remember { mutableStateOf(false) }
+        var deckScrollHidden by remember { mutableStateOf(false) }
+        val deckScrollTracker = remember { ThumbDeckScrollTracker() }
+        val deckNestedScroll = object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (thumbDeckEnabled && thumbDeckAutoHide) {
+                    val deltaDp = with(density) { -consumed.y.toDp().value }
+                    if (deltaDp != 0f && deckScrollTracker.onScroll(deltaDp)) {
+                        deckScrollHidden = deckScrollTracker.hidden
+                    }
+                }
+                return Offset.Zero
+            }
         }
 
         var requestedVisible by remember { mutableStateOf(true) }
@@ -240,13 +281,32 @@ object HomeScreen : Screen() {
                         }
                     }
                 } else {
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(deckNestedScroll),
+                    ) {
+                        val scope = rememberCoroutineScope()
                         val navState = FloatingNavPolicy.resolve(
                             availableWidthDp = maxWidth.value,
                             dockEnd = dockEnd,
                             collapsedPreference = collapsedPref,
                             requestedVisible = requestedVisible,
                         )
+                        val deckState = ThumbDeckPolicy.resolve(
+                            availableWidthDp = maxWidth.value,
+                            enabled = thumbDeckEnabled,
+                            dockEnd = dockEnd,
+                            requestedVisible = requestedVisible && !showFullNav,
+                            scrollHidden = deckScrollHidden,
+                            hasResumeTarget = resumeTarget != null,
+                        )
+
+                        LaunchedEffect(tabNavigator.current) {
+                            showFullNav = false
+                            deckScrollTracker.reveal()
+                            deckScrollHidden = false
+                        }
 
                         AnimatedContent(
                             targetState = tabNavigator.current,
@@ -265,7 +325,7 @@ object HomeScreen : Screen() {
                         }
 
                         AnimatedVisibility(
-                            visible = navState.isVisible && !modalOverlayVisible,
+                            visible = navState.isVisible && !modalOverlayVisible && !deckState.isVisible,
                             enter = fadeIn() + slideInVertically { it / 2 },
                             exit = fadeOut() + slideOutVertically { it / 2 },
                             modifier = Modifier
@@ -281,6 +341,73 @@ object HomeScreen : Screen() {
                                 dockEnd = dockEnd,
                                 onFlipDock = { uiPreferences.floatingNavDockEnd.set(!dockEnd) },
                                 onToggleCollapsed = { uiPreferences.floatingNavCollapsed.set(!collapsedPref) },
+                                modifier = Modifier.onSizeChanged { measuredPillHeightPx = it.height },
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = deckState.isVisible && !deckState.isScrollHidden && !modalOverlayVisible,
+                            enter = fadeIn() + slideInVertically { it / 2 },
+                            exit = fadeOut() + slideOutVertically { it / 2 },
+                            modifier = Modifier
+                                .align(deckState.alignment)
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                                .padding(horizontal = 20.dp, vertical = PillOuterVerticalMargin),
+                        ) {
+                            ThumbDeckDock(
+                                actions = deckState.actions,
+                                selectedAction = when (tabNavigator.current) {
+                                    LibraryTab -> ThumbDeckAction.LIBRARY
+                                    BrowseTab -> ThumbDeckAction.SEARCH
+                                    else -> null
+                                },
+                                resumeTitle = resumeTarget?.title,
+                                onAction = { action ->
+                                    when (action) {
+                                        ThumbDeckAction.LIBRARY -> {
+                                            if (tabNavigator.current != LibraryTab) {
+                                                tabNavigator.current = LibraryTab
+                                            } else {
+                                                scope.launch { LibraryTab.onReselect(navigator) }
+                                            }
+                                        }
+                                        ThumbDeckAction.SEARCH -> {
+                                            if (tabNavigator.current != BrowseTab) {
+                                                tabNavigator.current = BrowseTab
+                                            } else {
+                                                scope.launch { BrowseTab.onReselect(navigator) }
+                                            }
+                                        }
+                                        ThumbDeckAction.RESUME -> resumeTarget?.let { target ->
+                                            context.startActivity(
+                                                ReaderActivity.newIntent(
+                                                    context,
+                                                    target.mangaId,
+                                                    target.chapterId,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                },
+                                onExpandToFullNav = { showFullNav = true },
+                                modifier = Modifier.onSizeChanged { measuredPillHeightPx = it.height },
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = deckState.isScrollHidden && !modalOverlayVisible,
+                            enter = fadeIn() + slideInVertically { it / 2 },
+                            exit = fadeOut() + slideOutVertically { it / 2 },
+                            modifier = Modifier
+                                .align(deckState.alignment)
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                                .padding(horizontal = 20.dp, vertical = PillOuterVerticalMargin),
+                        ) {
+                            ThumbDeckRevealHandle(
+                                onReveal = {
+                                    deckScrollTracker.reveal()
+                                    deckScrollHidden = false
+                                },
                                 modifier = Modifier.onSizeChanged { measuredPillHeightPx = it.height },
                             )
                         }
