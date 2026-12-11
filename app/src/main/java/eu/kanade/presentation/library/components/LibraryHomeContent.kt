@@ -517,6 +517,10 @@ fun LibraryHomeContent(
                                     onAspectLearned = onAspectLearned,
                                     onClickEntry = onContinueReadingClicked,
                                     onOpenTitle = onClickManga,
+                                    onMiniBoxesClick = {
+                                        wasScrolledAwayDuringManualCollapse = false
+                                        manualCollapseOverride = true
+                                    },
                                 )
                             }
                         }
@@ -966,6 +970,7 @@ private fun ContinueReadingDeck(
     onAspectLearned: (Long, Float) -> Unit,
     onClickEntry: (HistoryWithRelations) -> Unit,
     onOpenTitle: (Long) -> Unit,
+    onMiniBoxesClick: () -> Unit,
 ) {
     if (entries.isEmpty()) return
     val context = LocalContext.current
@@ -1096,11 +1101,34 @@ private fun ContinueReadingDeck(
     }
 
     Column(modifier = Modifier.padding(bottom = 24.dp)) {
-        Text(
-            text = stringResource(MR.strings.label_continue_reading),
-            style = SectionHeaderStyle,
-            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-        )
+        // Section header with the Mini boxes action, as the rail had it:
+        // collapse Continue Reading to the compact strip from the top of
+        // Library Home, without scrolling first.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 4.dp, bottom = 6.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(MR.strings.label_continue_reading),
+                style = SectionHeaderStyle,
+            )
+            Surface(
+                onClick = onMiniBoxesClick,
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.paperElevatedColor,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Text(
+                    text = stringResource(MR.strings.action_mini_boxes),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1322,10 +1350,11 @@ private fun ContinueReadingDeck(
             // deck (prototype deck-arrow buttons, disabled at the ends).
             // CenterStart/CenterEnd already follow the layout direction, so
             // placement mirrors itself in RTL; only the chevrons swap
-            // explicitly. Hidden while a cover is moving (drag or flight):
-            // the moving cover passes the arrow zone, and its glass backing
-            // must never paint over cover art in transit either.
-            if (entries.size > 1 && !isFlying && !isDragging) {
+            // explicitly. Hidden while a cover is moving (drag, flight, or
+            // the spring back to rest after a released drag): the moving
+            // cover passes the arrow zone, and its glass backing must never
+            // paint over cover art in transit either.
+            if (entries.size > 1 && !isFlying && !isDragging && dragX.value == 0f) {
                 IconButton(
                     onClick = { advance(-1, fly = true) },
                     enabled = index > 0,
@@ -1670,118 +1699,6 @@ private fun ContinueReadingMiniBoxCard(
                     trackColor = MaterialTheme.warmProgressTrackColor,
                 )
             }
-        }
-    }
-}
-
-    lastPageRead: Long,
-    progressPercent: Int?,
-    learnedAspect: Float?,
-    onAspectLearned: (Float) -> Unit,
-    onClick: () -> Unit,
-) {
-    var aspect by remember(entry.mangaId) {
-        mutableFloatStateOf(learnedAspect ?: COVER_PLACEHOLDER_ASPECT)
-    }
-
-    Column(
-        modifier = Modifier
-            .width(150.dp)
-            .clip(MaterialTheme.shapes.small)
-            .combinedClickable(onClick = onClick)
-            .padding(4.dp),
-    ) {
-        HomeCover(
-            data = entry.coverData,
-            title = entry.title,
-            aspectRatio = aspect,
-            modifier = Modifier.fillMaxWidth(),
-            onAspectLearned = if (learnedAspect == null) {
-                { learned ->
-                    aspect = learned
-                    onAspectLearned(learned)
-                }
-            } else {
-                null
-            },
-        )
-        Text(
-            text = entry.title,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        // Mirror HistoryItem's guard: -1 is the "no recognised number" marker for
-        // special/unparsed chapters and must never print as "Ch. -1". Unrecognised
-        // cards fold the time into the meta line itself via history_opened_time
-        // ("Opened · %1$s"), using the same relative-time value the standalone
-        // line below uses — and that standalone line is suppressed for these
-        // cards only, so the time never prints twice. Normal cards keep their
-        // two-part layout (meta line, then the time line).
-        // The meta line wraps to two lines instead of ellipsising the page number away.
-        val recognisedChapter = hasRecognisedChapterNumber(entry.chapterNumber)
-        if (recognisedChapter) {
-            val chapterText = formatChapterNumber(entry.chapterNumber)
-            Text(
-                text = if (lastPageRead > 0L) {
-                    stringResource(
-                        MR.strings.home_you_left_off_page,
-                        chapterText,
-                        (lastPageRead + 1).toInt(),
-                    )
-                } else {
-                    stringResource(MR.strings.home_you_left_off, chapterText)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        } else {
-            Text(
-                text = if (entry.readAt != null) {
-                    stringResource(
-                        MR.strings.history_opened_time,
-                        relativeTimeSpanString(entry.readAt!!.time),
-                    )
-                } else {
-                    stringResource(MR.strings.home_opened)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (recognisedChapter) {
-            entry.readAt?.let { readAt ->
-                Text(
-                    text = relativeTimeSpanString(readAt.time),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-        }
-        // Series-level progress, library titles only: sampled titles have no
-        // totals and get no entry in the map, so they show no bar.
-        progressPercent?.let { percent ->
-            Text(
-                text = stringResource(MR.strings.home_percent_through, percent),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-            LinearProgressIndicator(
-                progress = { percent / 100f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.warmProgressTrackColor,
-            )
         }
     }
 }
