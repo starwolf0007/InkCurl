@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,13 +35,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import eu.kanade.presentation.theme.paperBackground
 import eu.kanade.presentation.util.formatChapterNumber
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Bookmark
@@ -194,34 +195,71 @@ fun SeriesDetailPaneContent(
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 1. Split top banner
-        Row(
+        // 1. Split top banner. The cover keeps its true shape (standing rule:
+        // covers are never cropped) — it renders at its learned aspect, height-
+        // capped at the banner height and width-capped at ~55% of the banner,
+        // letterboxed on the paper background; the text panel takes the rest.
+        // Unknown aspect falls back to an equal split, still Fit, never Crop.
+        // No ancestor clip on the banner: a fitted cover that exactly fills
+        // its slot would lose its corners to the rounding, and covers are
+        // never cropped. The banner background draws the rounded silhouette
+        // itself, the text panel rounds only its own outer (end) corners,
+        // and the cover keeps its true square shape.
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(196.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)),
         ) {
-            AsyncImage(
-                model = MangaCover(
-                    mangaId = data.manga.id,
-                    sourceId = data.manga.source,
-                    isMangaFavorite = data.manga.favorite,
-                    url = data.manga.thumbnailUrl,
-                    lastModified = data.manga.coverLastModified,
-                ),
-                contentDescription = data.manga.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
+            val bannerWidthDp = maxWidth.value
+            Row(modifier = Modifier.fillMaxSize()) {
+            val coverModel = MangaCover(
+                mangaId = data.manga.id,
+                sourceId = data.manga.source,
+                isMangaFavorite = data.manga.favorite,
+                url = data.manga.thumbnailUrl,
+                lastModified = data.manga.coverLastModified,
             )
+            val coverWidth = bannerCoverWidthDp(
+                bannerWidthDp = bannerWidthDp,
+                bannerHeightDp = 196f,
+                learnedAspect = data.learnedAspect,
+            )
+            if (coverWidth != null) {
+                Box(
+                    modifier = Modifier
+                        .width(coverWidth.dp)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.paperBackground),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AsyncImage(
+                        model = coverModel,
+                        contentDescription = data.manga.title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            } else {
+                AsyncImage(
+                    model = coverModel,
+                    contentDescription = data.manga.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.paperBackground),
+                )
+            }
 
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerHighest,
+                        RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
+                    ),
             ) {
                 if (showCloseButton) {
                     Surface(
@@ -276,6 +314,7 @@ fun SeriesDetailPaneContent(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
             }
         }
 
@@ -542,6 +581,22 @@ private fun SurroundingChapterItem(
             )
         }
     }
+}
+
+/**
+ * Width (dp) for the title-card banner cover at its true aspect: the width the
+ * cover takes at the full banner height, capped at 55% of the banner width so
+ * very wide covers (banners, magazine spreads) still leave room for the text
+ * panel. Returns null when the aspect is unknown — the caller then falls back
+ * to an equal split with ContentScale.Fit (never Crop).
+ */
+internal fun bannerCoverWidthDp(
+    bannerWidthDp: Float,
+    bannerHeightDp: Float,
+    learnedAspect: Float?,
+): Float? {
+    val aspect = learnedAspect?.takeIf { it > 0f } ?: return null
+    return minOf(bannerHeightDp * aspect, bannerWidthDp * 0.55f)
 }
 
 private fun buildStatusCalloutText(data: SeriesDetailSheetData): String {

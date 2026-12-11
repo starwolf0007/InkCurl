@@ -24,6 +24,7 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.library.components.HomeChip
 import eu.kanade.presentation.library.components.LibraryToolbarTitle
 import eu.kanade.presentation.library.components.LibraryViewMode
+import eu.kanade.presentation.library.components.ReadingStats
 import eu.kanade.presentation.library.components.SeriesDetailSheetData
 import eu.kanade.presentation.library.components.ShelfResumeInfo
 import eu.kanade.presentation.library.components.buildSurroundingChapterRows
@@ -168,6 +169,22 @@ class LibraryViewModel(
     ) { history, _ -> history }
         .map { familyModeGate.filterHistory(it) }
 
+    /**
+     * "Your reading, gently" stats for Library Home, from gate-filtered
+     * per-chapter history (see [readingStatsFlow]). Null until the first
+     * computation lands, and null whenever there is no reading in the window.
+     */
+    private val readingStats: StateFlow<ReadingStats?> = readingStatsFlow(
+        getHistory = getHistory,
+        getLibraryManga = getLibraryManga,
+        getChapter = getChapter,
+        familyModeGate = familyModeGate,
+    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    fun dismissExtensionTrackPromo() {
+        uiPreferences.extensionTrackPromoDismissed.set(true)
+    }
+
     private val homeData = combine(
         uiPreferences.libraryHomeEnabled.changes(),
         homeChip,
@@ -277,7 +294,7 @@ class LibraryViewModel(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope + subscriberGate, SharingStarted.Eagerly, null)
 
-    val state: StateFlow<State> = combine(
+    private val baseState: StateFlow<State> = combine(
         library,
         combine(searchQuery, selection, dialog, ::Triple),
         combine(activeCategoryIndex, displayPreferences, ::Pair),
@@ -391,6 +408,18 @@ class LibraryViewModel(
             activeShelfIndex = shelfIndex,
             detailSheetData = detailData,
             shelfResumeInfo = shelfResumeInfoByManga,
+        )
+    }
+        .stateIn(viewModelScope + subscriberGate, subscriberGate.whileSubscribed(5.seconds), State())
+
+    val state: StateFlow<State> = combine(
+        baseState,
+        readingStats,
+        uiPreferences.extensionTrackPromoDismissed.changes(),
+    ) { base, stats, promoDismissed ->
+        base.copy(
+            readingStats = stats,
+            extensionTrackPromoDismissed = promoDismissed,
         )
     }
         .stateIn(viewModelScope + subscriberGate, subscriberGate.whileSubscribed(5.seconds), State())
@@ -1217,6 +1246,8 @@ class LibraryViewModel(
         val activeShelfIndex: Int = 0,
         val detailSheetData: SeriesDetailSheetData? = null,
         val shelfResumeInfo: Map<Long, ShelfResumeInfo> = emptyMap(),
+        val readingStats: ReadingStats? = null,
+        val extensionTrackPromoDismissed: Boolean = false,
     ) {
         val displayedCategories: List<Category> = groupedFavorites.keys.toList()
 

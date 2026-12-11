@@ -10,6 +10,13 @@ interface HistoryRepository {
 
     fun getHistory(query: String): Flow<List<HistoryWithRelations>>
 
+    /**
+     * Per-chapter history rows (uncollapsed), for aggregation consumers.
+     * Default falls back to the collapsed [getHistory]; the SQLDelight
+     * implementation overrides it with the per-chapter query.
+     */
+    fun getAllHistory(query: String): Flow<List<HistoryWithRelations>> = getHistory(query)
+
     suspend fun getLastHistory(): HistoryWithRelations?
 
     suspend fun getTotalReadDuration(): Long

@@ -38,6 +38,9 @@ class UiPreferences(
 
     val libraryHomeEnabled: Preference<Boolean> = preferenceStore.getBoolean("pref_library_home_enabled", true)
 
+    val extensionTrackPromoDismissed: Preference<Boolean> =
+        preferenceStore.getBoolean("pref_extension_track_promo_dismissed", false)
+
     val floatingNavDockEnd: Preference<Boolean> = preferenceStore.getBoolean("pref_floating_nav_dock_end", true)
 
     val floatingNavCollapsed: Preference<Boolean> = preferenceStore.getBoolean("pref_floating_nav_collapsed", false)
