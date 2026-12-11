@@ -1,8 +1,14 @@
 package eu.kanade.presentation.library.components
 
 import android.content.Context
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,6 +17,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,9 +26,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +36,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -42,10 +50,12 @@ import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,12 +79,16 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp as rectLerp
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -82,11 +97,16 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
 import eu.kanade.presentation.manga.components.BookPresentationFormat
@@ -100,23 +120,29 @@ import eu.kanade.presentation.theme.warmProgressTrackColor
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.presentation.util.relativeTimeSpanString
 import eu.kanade.tachiyomi.ui.library.LibraryItem
+import kotlin.math.abs
+import kotlin.math.sign
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mihon.icons.materialsymbols.MaterialSymbols
-import mihon.icons.materialsymbols.rounded.Search
 import mihon.icons.materialsymbols.rounded.FilterList
+import mihon.icons.materialsymbols.rounded.KeyboardArrowLeft
+import mihon.icons.materialsymbols.rounded.KeyboardArrowRight
+import mihon.icons.materialsymbols.rounded.Search
 import mihon.icons.materialsymbols.rounded.Settings
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.library.model.LibraryManga
+import tachiyomi.domain.manga.model.MangaCover as MangaCoverModel
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.adaptive.AdaptiveListDetailPane
 import tachiyomi.presentation.core.components.adaptive.LocalInkCurlWindowState
 import tachiyomi.presentation.core.components.material.PullRefresh
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
-import kotlin.time.Duration.Companion.seconds
-import tachiyomi.domain.manga.model.MangaCover as MangaCoverModel
 
 enum class HomeChip {
     All,
@@ -495,13 +521,14 @@ fun LibraryHomeContent(
                     ) {
                         if (continueReading.isNotEmpty() && manualCollapseOverride != true) {
                             item(key = "home_continue_reading", span = StaggeredGridItemSpan.FullLine) {
-                                ContinueReadingRail(
+                                ContinueReadingDeck(
                                     entries = continueReading,
                                     lastPageReadByManga = continueReadingPages,
                                     progressByManga = continueReadingProgress,
                                     getLearnedAspect = getLearnedAspect,
                                     onAspectLearned = onAspectLearned,
                                     onClickEntry = onContinueReadingClicked,
+                                    onOpenTitle = onClickManga,
                                     onMiniBoxesClick = {
                                         wasScrolledAwayDuringManualCollapse = false
                                         manualCollapseOverride = true
@@ -952,17 +979,171 @@ private fun CoverFallbackCard(title: String) {
     }
 }
 
+
+// Prototype flyaway timing curve (fly-left / fly-right transition in the
+// prototype's deck CSS): a slow build, then the card accelerates off.
+private val DeckFlyEasing = CubicBezierEasing(0.55f, 0.06f, 0.85f, 0.36f)
+
+/**
+ * Continue Reading as the prototype's stacked deck: the in-progress covers
+ * share one stage, fanned symmetrically (top card full size; ±1 and ±2 peek
+ * with the prototype's offsets, rotation, and scale), and the top card is
+ * flicked off the stage to advance. Mechanics mirror the prototype's
+ * layoutDeck / goDeck / drag handlers: no wrap-around (the ends resist at
+ * 0.35x and always spring home), the card being revealed rises toward the
+ * front while the top card is pulled away, and the flyaway carries the
+ * dismissed card fully off the stage — rotating to 26 degrees on a slight
+ * upward arc and fading only in its last sliver. Reduced motion (animator
+ * duration scale 0) commits instantly with no flight. At most five covers
+ * ever compose (top + the visible fan), so the deck stays cheap on 6 GB
+ * tablets. Entries arrive already Family-Mode-filtered from the ViewModel;
+ * the deck consumes the same list the old rail did and adds no filtering of
+ * its own. Tap on the top card opens the title; the Resume button resumes
+ * directly (the old rail card's tap behaviour).
+ */
 @Composable
-private fun ContinueReadingRail(
+private fun ContinueReadingDeck(
     entries: List<HistoryWithRelations>,
     lastPageReadByManga: Map<Long, Long>,
     progressByManga: Map<Long, Int>,
     getLearnedAspect: (Long) -> Float?,
     onAspectLearned: (Long, Float) -> Unit,
     onClickEntry: (HistoryWithRelations) -> Unit,
+    onOpenTitle: (Long) -> Unit,
     onMiniBoxesClick: () -> Unit,
 ) {
+    if (entries.isEmpty()) return
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
+    val entryIds = remember(entries) { entries.map { it.mangaId } }
+    var activeIndex by remember(entryIds) { mutableIntStateOf(0) }
+    val index = activeIndex.coerceIn(0, entries.lastIndex)
+    val topEntry = entries[index]
+
+    val dragX = remember { Animatable(0f) }
+    val dragY = remember { Animatable(0f) }
+    val flyRotation = remember { Animatable(0f) }
+    var isFlying by remember { mutableStateOf(false) }
+    var isDragging by remember { mutableStateOf(false) }
+    var flyDistancePx by remember { mutableFloatStateOf(0f) }
+    var stageWidthPx by remember { mutableFloatStateOf(0f) }
+    var lastDragEndMs by remember { mutableLongStateOf(0L) }
+
+    // Prototype thresholds, CSS px read as dp: flick past 84, or velocity past
+    // 0.45 px/ms; the reveal rises over 170; the drag lift clamps at 26.
+    val flickDistancePx = with(density) { 84.dp.toPx() }
+    val flickVelocityPx = with(density) { 450.dp.toPx() }
+    val revealRangePx = with(density) { 170.dp.toPx() }
+    val liftClampPx = with(density) { 26.dp.toPx() }
+
+    // One direction convention, mirrored in RTL: the deck's logic (fan,
+    // flick direction, flight) runs in logical LTR coordinates, and dirSign
+    // converts to physical pixels — in RTL the next card peeks on the left,
+    // a next-flick travels right, and the arrows swap sides and chevrons.
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val dirSign = if (isRtl) -1f else 1f
+
+    // End resistance: the first card dragged right (and the last dragged
+    // left) trails the finger at 0.35x, so it reads as "no more cards that
+    // way" and always springs home. Takes logical (LTR) coordinates.
+    fun resisted(raw: Float): Float = when {
+        index == 0 && raw > 0f -> raw * 0.35f
+        index == entries.lastIndex && raw < 0f -> raw * 0.35f
+        else -> raw
+    }
+
+    fun settle() {
+        scope.launch {
+            launch {
+                dragX.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                )
+            }
+            launch {
+                dragY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun advance(dir: Int, fly: Boolean) {
+        val target = index + dir
+        if (target !in entries.indices) {
+            settle()
+            return
+        }
+        if (!fly || isAnimatorDisabled(context)) {
+            activeIndex = target
+            scope.launch {
+                dragX.snapTo(0f)
+                dragY.snapTo(0f)
+                flyRotation.snapTo(0f)
+            }
+            return
+        }
+        if (isFlying) return
+        isFlying = true
+        scope.launch {
+            // Flyaway distance: half the stage plus the card's full width and
+            // margin, so the card fully exits at any size (prototype fly-left /
+            // fly-right: translateX(±(50vw + 115%)) with rotate(∓26deg) and a
+            // slight upward arc). dragX is physical, so the target carries
+            // dirSign; flyRotation stays in logical units (rendered × dirSign).
+            val distance = stageWidthPx / 2f + with(density) { 240.dp.toPx() }
+            flyDistancePx = distance
+            var completed = false
+            try {
+                launch {
+                    flyRotation.animateTo(
+                        targetValue = if (dir > 0) -26f else 26f,
+                        animationSpec = tween(durationMillis = 500, easing = DeckFlyEasing),
+                    )
+                }
+                launch {
+                    dragY.animateTo(
+                        targetValue = -liftClampPx,
+                        animationSpec = tween(durationMillis = 500, easing = DeckFlyEasing),
+                    )
+                }
+                dragX.animateTo(
+                    targetValue = (if (dir > 0) -distance else distance) * dirSign,
+                    animationSpec = tween(durationMillis = 500, easing = DeckFlyEasing),
+                )
+                completed = true
+            } finally {
+                // The flight lock releases on cancellation as well as on
+                // completion — a cancelled flight (e.g. the composable
+                // leaving composition mid-flight) must never strand the
+                // arrows and title tap disabled. The index commits only
+                // for a flight that actually completed.
+                withContext(NonCancellable) {
+                    if (completed) {
+                        activeIndex = target
+                    }
+                    dragX.snapTo(0f)
+                    dragY.snapTo(0f)
+                    flyRotation.snapTo(0f)
+                }
+                isFlying = false
+            }
+        }
+    }
+
     Column(modifier = Modifier.padding(bottom = 24.dp)) {
+        // Section header with the Mini boxes action, as the rail had it:
+        // collapse Continue Reading to the compact strip from the top of
+        // Library Home, without scrolling first.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -988,23 +1169,444 @@ private fun ContinueReadingRail(
                 )
             }
         }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(288.dp)
+                .onSizeChanged { stageWidthPx = it.width.toFloat() },
+            contentAlignment = androidx.compose.ui.Alignment.Center,
         ) {
-            items(entries, key = { it.mangaId }) { entry ->
-                ContinueReadingCard(
-                    entry = entry,
-                    lastPageRead = lastPageReadByManga[entry.mangaId] ?: 0L,
-                    progressPercent = progressByManga[entry.mangaId],
-                    learnedAspect = getLearnedAspect(entry.mangaId),
-                    onAspectLearned = { onAspectLearned(entry.mangaId, it) },
-                    onClick = { onClickEntry(entry) },
+            // Zero overlays on cover art: at rest, no cover may reach the
+            // prev/next arrows (48 dp button + 4 dp edge padding + 4 dp gap
+            // at each side). The binding case is the ±1 neighbour: its fan
+            // offset (20 dp) plus its scaled half-width (cardW × 0.955 / 2)
+            // must stay inside the stage half minus the 56 dp arrow zone.
+            // Only narrow windows actually shrink the card; typical phones
+            // and tablets keep the full 204 dp.
+            val maxCardWidth = ((maxWidth - 152.dp) / 0.955f).coerceIn(96.dp, 204.dp)
+            // Farthest cards first so the top card draws last (prototype
+            // z-order: top 5, ±1 at 4, ±2 at 3).
+            for (rel in listOf(2, -2, 1, -1, 0)) {
+                val cardIndex = index + rel
+                if (cardIndex !in entries.indices) continue
+                val entry = entries[cardIndex]
+                val isTop = rel == 0
+                // dragX is physical; the deck logic runs on logical (LTR) dx.
+                val eff = resisted(dragX.value * dirSign)
+
+                var fanXPx = 0f
+                var fanRotation = 0f
+                var fanScale = 1f
+                var fanAlpha = 1f
+                if (!isTop) {
+                    val side = sign(rel.toFloat())
+                    val depth = abs(rel)
+                    // Prototype fan (layoutDeck): ±1 -> 20px / 2.6deg / 0.955,
+                    // ±2 -> 19px / 2.5deg / 0.91. The prototype dims peeking
+                    // cards with a brightness filter; the app fades alpha
+                    // instead (Shelf deck precedent, and no overlays ever go
+                    // on cover art).
+                    var fanXDp = side * if (depth == 1) 20f else 19f
+                    fanRotation = side * if (depth == 1) 2.6f else 2.5f
+                    fanScale = if (depth == 1) 0.955f else 0.91f
+                    fanAlpha = if (depth == 1) 0.92f else 0.8f
+                    // The card being revealed rises toward the front as the
+                    // top card is pulled away — the reveal is already under
+                    // way before the throw lands.
+                    if (!isFlying && depth == 1 &&
+                        ((eff < 0f && rel == 1) || (eff > 0f && rel == -1))
+                    ) {
+                        val prog = (abs(eff) / revealRangePx).coerceIn(0f, 1f)
+                        fanXDp *= (1f - prog * 0.75f)
+                        fanRotation *= (1f - prog)
+                        fanScale += prog * 0.032f
+                        fanAlpha += (1f - fanAlpha) * prog
+                    }
+                    fanXPx = with(density) { fanXDp.dp.toPx() } * dirSign
+                }
+
+                val topRotation = if (isFlying) {
+                    flyRotation.value
+                } else {
+                    (with(density) { eff.toDp().value } * 0.07f).coerceIn(-16f, 16f)
+                }
+                val topAlpha = if (isFlying && flyDistancePx > 0f) {
+                    // Fully visible for almost the whole flight; the fade is
+                    // only the last sliver, once it is past the edge.
+                    val p = (abs(dragX.value) / flyDistancePx).coerceIn(0f, 1f)
+                    1f - ((p - 0.72f) / 0.28f).coerceIn(0f, 1f)
+                } else {
+                    1f
+                }
+
+                val gestureModifier = if (isTop) {
+                    Modifier
+                        // Keyed on the ordered entry IDs, not just size +
+                        // index: a history reorder with the same size and
+                        // index must restart the gesture block, or a swipe
+                        // would advance a stale, discarded index.
+                        .pointerInput(entryIds, index) {
+                            val velocityTracker = VelocityTracker()
+                            var dragStartY = 0f
+                            var totalDx = 0f
+                            try {
+                                detectHorizontalDragGestures(
+                                onDragStart = { offset ->
+                                    velocityTracker.resetTracking()
+                                    dragStartY = offset.y
+                                    totalDx = 0f
+                                    isDragging = true
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    velocityTracker.addPointerInputChange(change)
+                                    totalDx += dragAmount
+                                    // Never compete with a flight: a drag
+                                    // landing mid-flight must not snapTo
+                                    // dragX, which would cancel the flight's
+                                    // animateTo and strand its lock.
+                                    if (!isFlying) {
+                                        scope.launch {
+                                            dragX.snapTo(totalDx)
+                                            // The card leans into the throw: a
+                                            // whisper of the vertical drift too.
+                                            dragY.snapTo(
+                                                ((change.position.y - dragStartY) * 0.3f)
+                                                    .coerceIn(-liftClampPx, liftClampPx),
+                                            )
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    isDragging = false
+                                    lastDragEndMs = SystemClock.uptimeMillis()
+                                    // The flight owns dragX; a drag that ends
+                                    // mid-flight neither flies nor settles.
+                                    if (!isFlying) {
+                                        // Flick maths runs on logical (LTR)
+                                        // coordinates; dragX/velocity physical.
+                                        val velocityX = velocityTracker.calculateVelocity().x * dirSign
+                                        val raw = dragX.value * dirSign
+                                        val flick = abs(raw) > flickDistancePx ||
+                                            abs(velocityX) > flickVelocityPx
+                                        if (flick) {
+                                            val dir = if (abs(raw) > flickDistancePx) {
+                                                if (raw < 0f) 1 else -1
+                                            } else {
+                                                if (velocityX < 0f) 1 else -1
+                                            }
+                                            advance(dir, fly = true)
+                                        } else {
+                                            settle()
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    isDragging = false
+                                    lastDragEndMs = SystemClock.uptimeMillis()
+                                    if (!isFlying) {
+                                        settle()
+                                    }
+                                },
+                                )
+                            } finally {
+                                // A restart of this block (reorder / index
+                                // change) cancels the detector without
+                                // firing onDragEnd/onDragCancel: never
+                                // strand the drag state or its offset.
+                                if (isDragging) {
+                                    isDragging = false
+                                    lastDragEndMs = SystemClock.uptimeMillis()
+                                    if (!isFlying) {
+                                        settle()
+                                    }
+                                }
+                            }
+                        }
+                        .combinedClickable(
+                            onClick = {
+                                // A real drag suppresses the tap that follows
+                                // it (prototype: 350 ms), so letting go of a
+                                // swipe can never open anything.
+                                if (!isFlying &&
+                                    SystemClock.uptimeMillis() - lastDragEndMs > 350L
+                                ) {
+                                    onOpenTitle(entry.mangaId)
+                                }
+                            },
+                        )
+                } else {
+                    Modifier
+                }
+
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            if (isTop) {
+                                // eff / topRotation are logical; render physical.
+                                translationX = eff * dirSign
+                                translationY = dragY.value
+                                rotationZ = topRotation * dirSign
+                                val topScale = if (isDragging) 1.015f else 1f
+                                scaleX = topScale
+                                scaleY = topScale
+                                alpha = topAlpha
+                            } else {
+                                translationX = fanXPx
+                                rotationZ = fanRotation * dirSign
+                                scaleX = fanScale
+                                scaleY = fanScale
+                                alpha = fanAlpha
+                            }
+                        }
+                        .then(gestureModifier)
+                        .then(
+                            if (isTop) {
+                                // The cover image itself carries no
+                                // description; name the title-opening action
+                                // after the title it opens (distinct from
+                                // the Resume button below the deck).
+                                val openTitleLabel = stringResource(
+                                    MR.strings.home_deck_open_title,
+                                    entry.title,
+                                )
+                                Modifier.semantics { contentDescription = openTitleLabel }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    contentAlignment = androidx.compose.ui.Alignment.Center,
+                ) {
+                    ContinueReadingDeckCard(
+                        entry = entry,
+                        learnedAspect = getLearnedAspect(entry.mangaId),
+                        onAspectLearned = { onAspectLearned(entry.mangaId, it) },
+                        cardWidthCap = maxCardWidth,
+                    )
+                }
+            }
+
+            // Prev / next arrows — the mouse-and-keyboard way through the
+            // deck (prototype deck-arrow buttons, disabled at the ends).
+            // CenterStart/CenterEnd already follow the layout direction, so
+            // placement mirrors itself in RTL; only the chevrons swap
+            // explicitly. Hidden while a cover is moving (drag, flight, or
+            // the spring back to rest after a released drag): the moving
+            // cover passes the arrow zone, and its glass backing must never
+            // paint over cover art in transit either.
+            if (entries.size > 1 && !isFlying && !isDragging && dragX.value == 0f) {
+                IconButton(
+                    onClick = { advance(-1, fly = true) },
+                    enabled = index > 0,
+                    modifier = Modifier
+                        .align(androidx.compose.ui.Alignment.CenterStart)
+                        .padding(start = 4.dp)
+                        .glassChrome(RoundedCornerShape(50))
+                        .zIndex(2f),
+                ) {
+                    Icon(
+                        imageVector = if (isRtl) {
+                            MaterialSymbols.Rounded.KeyboardArrowRight
+                        } else {
+                            MaterialSymbols.Rounded.KeyboardArrowLeft
+                        },
+                        contentDescription = stringResource(MR.strings.home_deck_previous_cover),
+                    )
+                }
+                IconButton(
+                    onClick = { advance(1, fly = true) },
+                    enabled = index < entries.lastIndex,
+                    modifier = Modifier
+                        .align(androidx.compose.ui.Alignment.CenterEnd)
+                        .padding(end = 4.dp)
+                        .glassChrome(RoundedCornerShape(50))
+                        .zIndex(2f),
+                ) {
+                    Icon(
+                        imageVector = if (isRtl) {
+                            MaterialSymbols.Rounded.KeyboardArrowLeft
+                        } else {
+                            MaterialSymbols.Rounded.KeyboardArrowRight
+                        },
+                        contentDescription = stringResource(MR.strings.home_deck_next_cover),
+                    )
+                }
+            }
+        }
+
+        // Metadata + Resume for the top book (prototype deck pairing).
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = stringResource(MR.strings.home_deck_position, index + 1, entries.size),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = topEntry.title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            ContinueReadingLeftOff(
+                entry = topEntry,
+                lastPageRead = lastPageReadByManga[topEntry.mangaId] ?: 0L,
+            )
+            progressByManga[topEntry.mangaId]?.let { percent ->
+                Text(
+                    text = stringResource(MR.strings.home_percent_through, percent),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                LinearProgressIndicator(
+                    progress = { percent / 100f },
+                    modifier = Modifier
+                        .widthIn(max = 280.dp)
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.warmProgressTrackColor,
+                )
+            }
+            Button(
+                onClick = { onClickEntry(topEntry) },
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier
+                    .padding(top = 12.dp)
+                    .widthIn(min = 180.dp)
+                    .height(48.dp),
+            ) {
+                Text(
+                    text = stringResource(MR.strings.action_resume),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
     }
 }
+
+@Composable
+private fun ContinueReadingDeckCard(
+    entry: HistoryWithRelations,
+    learnedAspect: Float?,
+    onAspectLearned: (Float) -> Unit,
+    cardWidthCap: Dp = 204.dp,
+) {
+    var aspect by remember(entry.mangaId) {
+        mutableFloatStateOf(learnedAspect ?: COVER_PLACEHOLDER_ASPECT)
+    }
+    val coercedAspect = aspect.coerceIn(0.45f, 1.6f)
+    val maxHeight = 260.dp
+    // The stage caps the width on narrow windows so resting covers never
+    // reach the prev/next arrows (see ContinueReadingDeck).
+    val maxWidth = minOf(204.dp, cardWidthCap)
+    val rawWidth = maxHeight * coercedAspect
+    val (cardWidth, cardHeight) = if (rawWidth <= maxWidth) {
+        rawWidth to maxHeight
+    } else {
+        maxWidth to (maxWidth / coercedAspect)
+    }
+    val coverShape = RoundedCornerShape(12.dp)
+    Box(
+        modifier = Modifier
+            .width(cardWidth)
+            .height(cardHeight)
+            .shadow(elevation = 10.dp, shape = coverShape)
+            .clip(coverShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, coverShape),
+    ) {
+        HomeCover(
+            data = entry.coverData,
+            title = entry.title,
+            aspectRatio = aspect,
+            modifier = Modifier.fillMaxSize(),
+            onAspectLearned = if (learnedAspect == null) {
+                { learned ->
+                    aspect = learned
+                    onAspectLearned(learned)
+                }
+            } else {
+                null
+            },
+        )
+    }
+}
+
+/**
+ * The "You left off" lines under the deck's top cover — same wording rules as
+ * the History screen (see the guard notes inline): an unrecognised chapter
+ * number (-1) never prints, and its cards fold the opened-time into the meta
+ * line instead of showing a second time line.
+ */
+@Composable
+private fun ContinueReadingLeftOff(
+    entry: HistoryWithRelations,
+    lastPageRead: Long,
+) {
+    val metaStyle = MaterialTheme.typography.bodySmall
+    val metaColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val recognisedChapter = hasRecognisedChapterNumber(entry.chapterNumber)
+    if (recognisedChapter) {
+        val chapterText = formatChapterNumber(entry.chapterNumber)
+        Text(
+            text = if (lastPageRead > 0L) {
+                stringResource(
+                    MR.strings.home_you_left_off_page,
+                    chapterText,
+                    (lastPageRead + 1).toInt(),
+                )
+            } else {
+                stringResource(MR.strings.home_you_left_off, chapterText)
+            },
+            style = metaStyle,
+            color = metaColor,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+        entry.readAt?.let { readAt ->
+            Text(
+                text = relativeTimeSpanString(readAt.time),
+                style = metaStyle,
+                color = metaColor,
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+            )
+        }
+    } else {
+        Text(
+            text = if (entry.readAt != null) {
+                stringResource(
+                    MR.strings.history_opened_time,
+                    relativeTimeSpanString(entry.readAt!!.time),
+                )
+            } else {
+                stringResource(MR.strings.home_opened)
+            },
+            style = metaStyle,
+            color = metaColor,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
 
 @Composable
 private fun ContinueReadingMiniBoxStrip(
@@ -1137,121 +1739,6 @@ private fun ContinueReadingMiniBoxCard(
                     trackColor = MaterialTheme.warmProgressTrackColor,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun ContinueReadingCard(
-    entry: HistoryWithRelations,
-    lastPageRead: Long,
-    progressPercent: Int?,
-    learnedAspect: Float?,
-    onAspectLearned: (Float) -> Unit,
-    onClick: () -> Unit,
-) {
-    var aspect by remember(entry.mangaId) {
-        mutableFloatStateOf(learnedAspect ?: COVER_PLACEHOLDER_ASPECT)
-    }
-
-    Column(
-        modifier = Modifier
-            .width(150.dp)
-            .clip(MaterialTheme.shapes.small)
-            .combinedClickable(onClick = onClick)
-            .padding(4.dp),
-    ) {
-        HomeCover(
-            data = entry.coverData,
-            title = entry.title,
-            aspectRatio = aspect,
-            modifier = Modifier.fillMaxWidth(),
-            onAspectLearned = if (learnedAspect == null) {
-                { learned ->
-                    aspect = learned
-                    onAspectLearned(learned)
-                }
-            } else {
-                null
-            },
-        )
-        Text(
-            text = entry.title,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        // Mirror HistoryItem's guard: -1 is the "no recognised number" marker for
-        // special/unparsed chapters and must never print as "Ch. -1". Unrecognised
-        // cards fold the time into the meta line itself via history_opened_time
-        // ("Opened · %1$s"), using the same relative-time value the standalone
-        // line below uses — and that standalone line is suppressed for these
-        // cards only, so the time never prints twice. Normal cards keep their
-        // two-part layout (meta line, then the time line).
-        // The meta line wraps to two lines instead of ellipsising the page number away.
-        val recognisedChapter = hasRecognisedChapterNumber(entry.chapterNumber)
-        if (recognisedChapter) {
-            val chapterText = formatChapterNumber(entry.chapterNumber)
-            Text(
-                text = if (lastPageRead > 0L) {
-                    stringResource(
-                        MR.strings.home_you_left_off_page,
-                        chapterText,
-                        (lastPageRead + 1).toInt(),
-                    )
-                } else {
-                    stringResource(MR.strings.home_you_left_off, chapterText)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        } else {
-            Text(
-                text = if (entry.readAt != null) {
-                    stringResource(
-                        MR.strings.history_opened_time,
-                        relativeTimeSpanString(entry.readAt!!.time),
-                    )
-                } else {
-                    stringResource(MR.strings.home_opened)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (recognisedChapter) {
-            entry.readAt?.let { readAt ->
-                Text(
-                    text = relativeTimeSpanString(readAt.time),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-        }
-        // Series-level progress, library titles only: sampled titles have no
-        // totals and get no entry in the map, so they show no bar.
-        progressPercent?.let { percent ->
-            Text(
-                text = stringResource(MR.strings.home_percent_through, percent),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-            LinearProgressIndicator(
-                progress = { percent / 100f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.warmProgressTrackColor,
-            )
         }
     }
 }
