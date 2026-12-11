@@ -31,7 +31,9 @@ import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
 import eu.kanade.presentation.manga.components.MangaCoverNatural
 import eu.kanade.tachiyomi.ui.main.CoverSplashController
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
 import tachiyomi.domain.family.CoverSplashContent
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
@@ -145,6 +147,14 @@ fun CoverSplashHost(
         visible = true
         delay(SPLASH_DURATION_MS)
         visible = false
+        // Once the exit fade has run, release the title: the observer
+        // below keys off the held state, and holding it indefinitely
+        // would keep a query alive on a title the user has left (whose
+        // row can even be deleted — see the observer's catch).
+        delay(SPLASH_FADE_OUT_MS.toLong())
+        if (state?.manga?.id == screen.mangaId) {
+            state = null
+        }
     }
 
     // The eligibility decision follows the CURRENT stored title, not the
@@ -157,11 +167,18 @@ fun CoverSplashHost(
     val stateMangaId = state?.manga?.id
     LaunchedEffect(stateMangaId) {
         val id = stateMangaId ?: return@LaunchedEffect
-        getManga.subscribe(id).collect { fresh ->
-            if (state?.manga?.id == id) {
-                state = state?.copy(manga = fresh)
+        getManga.subscribe(id)
+            // subscribeToOne throws when the observed row is deleted
+            // (e.g. the clear-database flow): the splash keeps its last
+            // copy for its remaining moments instead of crashing.
+            .catch { e ->
+                if (e is CancellationException) throw e
             }
-        }
+            .collect { fresh ->
+                if (state?.manga?.id == id) {
+                    state = state?.copy(manga = fresh)
+                }
+            }
     }
 
     AnimatedVisibility(
