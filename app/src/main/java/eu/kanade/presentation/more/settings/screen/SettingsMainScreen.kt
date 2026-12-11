@@ -50,6 +50,7 @@ import mihon.icons.materialsymbols.rounded.Explore
 import mihon.icons.materialsymbols.rounded.Folder
 import mihon.icons.materialsymbols.rounded.Info
 import mihon.icons.materialsymbols.rounded.Palette
+import mihon.icons.materialsymbols.rounded.PeopleAlt
 import mihon.icons.materialsymbols.rounded.Public
 import mihon.icons.materialsymbols.rounded.Search
 import mihon.icons.materialsymbols.rounded.Security
@@ -327,6 +328,12 @@ object SettingsMainScreen : Screen() {
                     subtitleRes = MR.strings.pref_ai_summary,
                     icon = MaterialSymbols.Rounded.Public,
                     screen = SettingsAiScreen,
+                ),
+                Item(
+                    titleRes = MR.strings.pref_category_family_mode,
+                    subtitleRes = MR.strings.pref_family_mode_summary,
+                    icon = MaterialSymbols.Rounded.PeopleAlt,
+                    screen = SettingsFamilyModeScreen,
                 ),
                 Item(
                     titleRes = MR.strings.pref_category_advanced,

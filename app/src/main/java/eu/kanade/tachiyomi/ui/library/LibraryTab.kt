@@ -100,6 +100,7 @@ data object LibraryTab : Tab {
         val viewModel = metroViewModel<LibraryViewModel>()
         val settingsViewModel = metroViewModel<LibrarySettingsViewModel>()
         val state by viewModel.state.collectAsStateWithLifecycle()
+        val familyModeEnabled by viewModel.familyModeEnabled.collectAsStateWithLifecycle()
 
         val snackbarHostState = remember { SnackbarHostState() }
         val windowState = LocalInkCurlWindowState.current
@@ -215,6 +216,7 @@ data object LibraryTab : Tab {
                     onSearchQueryChange = viewModel::search,
                     // For scroll overlay when no tab
                     scrollBehavior = scrollBehavior.takeIf { !state.showCategoryTabs },
+                    familyMode = familyModeEnabled,
                 )
             },
             bottomBar = {
