@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +39,7 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarTitle
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.ui.manga.editinfo.MangaEditInfoScreen
+import eu.kanade.tachiyomi.ui.manga.editinfo.MangaEditInfoScreen.AiFixUiState
 import tachiyomi.domain.manga.model.MetadataField
 import tachiyomi.domain.manga.model.MetadataSuggestion
 import tachiyomi.i18n.MR
@@ -63,6 +67,10 @@ fun MangaEditInfoScreen(
     onSearchQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onFillFromResult: (MangaEditInfoScreen.SearchResult) -> Unit,
+    onFixWithAi: () -> Unit,
+    onAiFixFieldToggled: (MetadataField, Boolean) -> Unit,
+    onAiFixApply: () -> Unit,
+    onAiFixDismiss: () -> Unit,
 ) {
     var showResetConfirm by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
@@ -153,6 +161,15 @@ fun MangaEditInfoScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(text = stringResource(MR.strings.edit_info_fill_from_tracker))
+                }
+            }
+            item {
+                OutlinedButton(
+                    onClick = onFixWithAi,
+                    enabled = state.aiFix !is AiFixUiState.Working,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(text = stringResource(MR.strings.ai_fix_with_ai))
                 }
             }
 
@@ -310,6 +327,181 @@ fun MangaEditInfoScreen(
             onFill = onFillFromResult,
         )
     }
+
+    when (val aiFix = state.aiFix) {
+        AiFixUiState.Idle -> Unit
+        AiFixUiState.Working -> {
+            AlertDialog(
+                onDismissRequest = onAiFixDismiss,
+                title = { Text(text = stringResource(MR.strings.ai_fix_with_ai)) },
+                text = {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.medium),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator()
+                        Text(text = stringResource(MR.strings.ai_fix_working))
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = onAiFixDismiss) {
+                        Text(text = stringResource(MR.strings.action_cancel))
+                    }
+                },
+            )
+        }
+        AiFixUiState.NeedsSetup -> {
+            AlertDialog(
+                onDismissRequest = onAiFixDismiss,
+                title = { Text(text = stringResource(MR.strings.ai_fix_with_ai)) },
+                text = { Text(text = stringResource(MR.strings.ai_fix_setup_hint)) },
+                confirmButton = {
+                    TextButton(onClick = onAiFixDismiss) {
+                        Text(text = stringResource(MR.strings.action_ok))
+                    }
+                },
+            )
+        }
+        AiFixUiState.NoSuggestions -> {
+            AlertDialog(
+                onDismissRequest = onAiFixDismiss,
+                title = { Text(text = stringResource(MR.strings.ai_fix_with_ai)) },
+                text = { Text(text = stringResource(MR.strings.ai_fix_no_suggestions)) },
+                confirmButton = {
+                    TextButton(onClick = onAiFixDismiss) {
+                        Text(text = stringResource(MR.strings.action_ok))
+                    }
+                },
+            )
+        }
+        is AiFixUiState.Review -> {
+            AiFixReviewDialog(
+                state = state,
+                review = aiFix,
+                onFieldToggled = onAiFixFieldToggled,
+                onApply = onAiFixApply,
+                onDismiss = onAiFixDismiss,
+            )
+        }
+    }
+}
+
+/**
+ * Per-field review of an AI metadata proposal: every proposed field shows
+ * its current and suggested values with its own checkbox. Only checked
+ * fields are filled into the form when the reader taps Apply — and even
+ * then, nothing persists until the form's own Save.
+ */
+@Composable
+private fun AiFixReviewDialog(
+    state: MangaEditInfoScreen.State,
+    review: AiFixUiState.Review,
+    onFieldToggled: (MetadataField, Boolean) -> Unit,
+    onApply: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val proposal = review.proposal
+    data class FieldRow(
+        val field: MetadataField,
+        val label: String,
+        val current: String,
+        val suggested: String,
+    )
+
+    val rows = buildList {
+        proposal.title?.let {
+            add(FieldRow(MetadataField.TITLE, stringResource(MR.strings.title), state.title, it))
+        }
+        proposal.author?.let {
+            add(FieldRow(MetadataField.AUTHOR, stringResource(MR.strings.author), state.author, it))
+        }
+        proposal.artist?.let {
+            add(FieldRow(MetadataField.ARTIST, stringResource(MR.strings.artist), state.artist, it))
+        }
+        proposal.genres?.let {
+            add(
+                FieldRow(
+                    MetadataField.GENRE,
+                    stringResource(MR.strings.edit_info_genres),
+                    state.genres,
+                    it.joinToString(", "),
+                ),
+            )
+        }
+        proposal.status?.let {
+            add(
+                FieldRow(
+                    MetadataField.STATUS,
+                    stringResource(MR.strings.status),
+                    statusLabel(state.status),
+                    statusLabel(it),
+                ),
+            )
+        }
+        proposal.description?.let {
+            add(
+                FieldRow(
+                    MetadataField.DESCRIPTION,
+                    stringResource(MR.strings.edit_info_description),
+                    state.description.truncatedForDisplay(singleLine = false),
+                    it.truncatedForDisplay(singleLine = false),
+                ),
+            )
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(MR.strings.ai_fix_review_title)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.medium),
+            ) {
+                rows.forEach { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+                    ) {
+                        Checkbox(
+                            checked = row.field in review.selected,
+                            onCheckedChange = { checked -> onFieldToggled(row.field, checked) },
+                        )
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
+                        ) {
+                            Text(
+                                text = row.label,
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = stringResource(MR.strings.ai_fix_current, row.current),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = stringResource(MR.strings.ai_fix_suggested, row.suggested),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onApply,
+                enabled = review.selected.isNotEmpty(),
+            ) {
+                Text(text = stringResource(MR.strings.ai_fix_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(MR.strings.action_cancel))
+            }
+        },
+    )
 }
 
 private fun List<MetadataSuggestion>.forField(field: MetadataField): MetadataSuggestion? =
