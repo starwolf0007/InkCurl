@@ -35,7 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -201,12 +200,16 @@ fun SeriesDetailPaneContent(
         // capped at the banner height and width-capped at ~55% of the banner,
         // letterboxed on the paper background; the text panel takes the rest.
         // Unknown aspect falls back to an equal split, still Fit, never Crop.
+        // No ancestor clip on the banner: a fitted cover that exactly fills
+        // its slot would lose its corners to the rounding, and covers are
+        // never cropped. The banner background draws the rounded silhouette
+        // itself, the text panel rounds only its own outer (end) corners,
+        // and the cover keeps its true square shape.
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(196.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)),
         ) {
             val bannerWidthDp = maxWidth.value
             Row(modifier = Modifier.fillMaxSize()) {
@@ -253,7 +256,10 @@ fun SeriesDetailPaneContent(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerHighest,
+                        RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
+                    ),
             ) {
                 if (showCloseButton) {
                     Surface(

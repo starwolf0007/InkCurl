@@ -177,6 +177,10 @@ fun LibraryShelfView(
     onResumeClick: (LibraryItem) -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    readingStats: ReadingStats? = null,
+    showExtensionTrackPromo: Boolean = false,
+    onClickExtensionTrack: () -> Unit = {},
+    onDismissExtensionTrackPromo: () -> Unit = {},
 ) {
     if (items.isEmpty()) {
         Box(
@@ -274,6 +278,23 @@ fun LibraryShelfView(
                 resumeInfo = resumeInfoFor(activeItem),
                 onResumeClick = { onResumeClick(activeItem) },
             )
+
+            // The Library Home cards live in Shelf mode too, below the
+            // metadata card in the same scroll: the Extension Track way in
+            // (promo until dismissed, then the permanent entry row) and the
+            // "Your reading, gently" stats card when there are stats.
+            if (showExtensionTrackPromo) {
+                ExtensionTrackPromoCard(
+                    onClick = onClickExtensionTrack,
+                    onDismiss = onDismissExtensionTrackPromo,
+                )
+            } else {
+                ExtensionTrackEntryRow(onClick = onClickExtensionTrack)
+            }
+
+            if (readingStats != null) {
+                ReadingGentlyCard(stats = readingStats)
+            }
         }
     }
 }

@@ -249,6 +249,10 @@ fun LibraryHomeContent(
                             onTapCover = onTapShelfCover,
                             onResumeClick = onResumeShelfItem,
                             contentPadding = shelfContentPadding,
+                            readingStats = readingStats,
+                            showExtensionTrackPromo = showExtensionTrackPromo,
+                            onClickExtensionTrack = onClickExtensionTrack,
+                            onDismissExtensionTrackPromo = onDismissExtensionTrackPromo,
                         )
                     },
                     endContent = {
@@ -283,6 +287,10 @@ fun LibraryHomeContent(
                     onTapCover = onTapShelfCover,
                     onResumeClick = onResumeShelfItem,
                     contentPadding = shelfContentPadding,
+                    readingStats = readingStats,
+                    showExtensionTrackPromo = showExtensionTrackPromo,
+                    onClickExtensionTrack = onClickExtensionTrack,
+                    onDismissExtensionTrackPromo = onDismissExtensionTrackPromo,
                 )
             }
         } else {
@@ -321,11 +329,19 @@ fun LibraryHomeContent(
                 horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
                 verticalItemSpacing = CommonMangaItemDefaults.GridVerticalSpacer,
             ) {
-                if (showExtensionTrackPromo) {
-                    item(key = "home_extension_track_promo", span = StaggeredGridItemSpan.FullLine) {
+                // The promo is dismissible; the way into Extension Track is
+                // not. Once the promo is dismissed a slim permanent entry
+                // row takes its place.
+                item(key = "home_extension_track_entry", span = StaggeredGridItemSpan.FullLine) {
+                    if (showExtensionTrackPromo) {
                         ExtensionTrackPromoCard(
                             onClick = onClickExtensionTrack,
                             onDismiss = onDismissExtensionTrackPromo,
+                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                        )
+                    } else {
+                        ExtensionTrackEntryRow(
+                            onClick = onClickExtensionTrack,
                             modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
                         )
                     }

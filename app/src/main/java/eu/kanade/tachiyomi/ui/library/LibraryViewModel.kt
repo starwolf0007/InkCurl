@@ -170,8 +170,8 @@ class LibraryViewModel(
         .map { familyModeGate.filterHistory(it) }
 
     /**
-     * "Your reading, gently" stats for Library Home, from the same gate-filtered
-     * history as Continue Reading (see [readingStatsFlow]). Null until the first
+     * "Your reading, gently" stats for Library Home, from gate-filtered
+     * per-chapter history (see [readingStatsFlow]). Null until the first
      * computation lands, and null whenever there is no reading in the window.
      */
     private val readingStats: StateFlow<ReadingStats?> = readingStatsFlow(

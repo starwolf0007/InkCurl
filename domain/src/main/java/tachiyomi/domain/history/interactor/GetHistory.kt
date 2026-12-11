@@ -20,4 +20,9 @@ class GetHistory(
     fun subscribe(query: String): Flow<List<HistoryWithRelations>> {
         return repository.getHistory(query)
     }
+
+    /** Per-chapter history rows (uncollapsed), for aggregation consumers. */
+    fun subscribeAll(query: String): Flow<List<HistoryWithRelations>> {
+        return repository.getAllHistory(query)
+    }
 }

@@ -44,6 +44,29 @@ AND maxReadAtChapterId = historyView.chapterId
 AND lower(historyView.title) LIKE ('%' || :query || '%')
 ORDER BY readAt DESC;
 
+-- Every chapter's history row, not just each manga's latest chapter.
+-- Aggregation consumers (reading stats) need per-chapter rows; the
+-- collapsed `history` query above stays for Continue Reading / History UI.
+-- Note the history table keeps one row per chapter, overwritten on reread,
+-- so separate reread sessions of one chapter are not reconstructible here.
+historyAll:
+SELECT
+id,
+mangaId,
+chapterId,
+title,
+thumbnailUrl,
+sourceId,
+favorite,
+coverLastModified,
+chapterNumber,
+readAt,
+readDuration
+FROM historyView
+WHERE historyView.readAt > 0
+AND lower(historyView.title) LIKE ('%' || :query || '%')
+ORDER BY readAt DESC;
+
 getLatestHistory:
 SELECT
 history.id AS id,
