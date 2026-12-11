@@ -21,6 +21,7 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import eu.kanade.core.preference.asState
+import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.source.service.SourcePreferences
@@ -78,6 +79,7 @@ class BrowseSourceViewModel(
     private val updateManga: UpdateManga,
     private val addTracks: AddTracks,
     getIncognitoState: GetIncognitoState,
+    private val familyModeGate: FamilyModeGate,
 ) : ViewModel() {
 
     val state: StateFlow<BrowseSourceViewModel.State>
@@ -139,6 +141,11 @@ class BrowseSourceViewModel(
                         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), manga)
                 }
                     .filter { !hideInLibraryItems || !it.value.favorite }
+                    // Family Mode: ineligible titles never render in browse.
+                    // The verdict includes the source allowlist, so opening a
+                    // non-approved source (e.g. via a stale deep link) yields
+                    // an empty listing rather than its catalogue.
+                    .filter { familyModeGate.isVisible(it.value, metadataExpected = false) }
             }
                 .cachedIn(viewModelScope)
         }

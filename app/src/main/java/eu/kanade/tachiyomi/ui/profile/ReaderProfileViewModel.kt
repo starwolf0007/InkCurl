@@ -7,6 +7,7 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
+import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.tachiyomi.data.profile.ReaderBadge
 import eu.kanade.tachiyomi.data.profile.ReaderProfile
 import eu.kanade.tachiyomi.data.profile.ReaderProfileStats
@@ -30,6 +31,7 @@ internal class ReaderProfileViewModel(
     private val store: ReaderProfileStore,
     private val getLibraryManga: GetLibraryManga,
     private val getTotalReadDuration: GetTotalReadDuration,
+    private val familyModeGate: FamilyModeGate,
 ) : ViewModel() {
     data class State(
         val profile: ReaderProfile? = null,
@@ -49,7 +51,9 @@ internal class ReaderProfileViewModel(
             mutableState.update { it.copy(profile = profile, loadFailed = profile == null) }
         }
         viewModelScope.launch(Dispatchers.IO) {
+            // Family Mode: profile counts only eligible titles.
             val library = readLocal { getLibraryManga.await() }
+                ?.filter { familyModeGate.isVisible(it.manga) }
             val duration = readLocal { getTotalReadDuration.await() }
             mutableState.update { it.copy(stats = readerProfileStats(library, duration)) }
         }

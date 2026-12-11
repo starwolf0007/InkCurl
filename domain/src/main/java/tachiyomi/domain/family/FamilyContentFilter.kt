@@ -77,6 +77,13 @@ data class FamilyTitleInput(
     val description: String?,
     /** True only on a positive tracker adult flag; null means no tracker record (no clearance). */
     val trackerAdult: Boolean?,
+    /**
+     * Whether this title is expected to carry metadata yet. Library, history,
+     * and local titles are; network listing-stage results (search / browse /
+     * storefront, before any details fetch) are not — for those, the source
+     * classification is the clearance and only explicit adult signals hide.
+     */
+    val metadataExpected: Boolean = true,
 )
 
 /**
@@ -150,8 +157,11 @@ object FamilyContentFilter {
             return FamilyVerdict.Hidden(FamilyBlockReason.SOURCE_NOT_APPROVED)
         }
 
-        // Layer 2/3: unresolved rating stays out of visible results.
-        if (input.genres.isNullOrEmpty() && input.description.isNullOrBlank()) {
+        // Layer 2/3: unresolved rating stays out of visible results — but
+        // only where metadata is expected. A listing-stage network result
+        // carries no genres/description yet; its approved source above is
+        // the clearance at that stage.
+        if (input.metadataExpected && input.genres.isNullOrEmpty() && input.description.isNullOrBlank()) {
             return FamilyVerdict.Hidden(FamilyBlockReason.UNKNOWN_METADATA)
         }
 

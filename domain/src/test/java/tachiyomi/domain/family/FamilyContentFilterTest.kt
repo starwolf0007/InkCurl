@@ -24,6 +24,7 @@ class FamilyContentFilterTest {
         genres: List<String>? = listOf("Action", "Adventure"),
         description: String? = "A fine adventure.",
         trackerAdult: Boolean? = null,
+        metadataExpected: Boolean = true,
     ) = FamilyTitleInput(
         mangaId = mangaId,
         sourceId = sourceId,
@@ -34,6 +35,7 @@ class FamilyContentFilterTest {
         genres = genres,
         description = description,
         trackerAdult = trackerAdult,
+        metadataExpected = metadataExpected,
     )
 
     private fun reason(
@@ -144,5 +146,32 @@ class FamilyContentFilterTest {
         // Any one usable signal clears the unknown gate
         assertEquals(FamilyVerdict.Visible, FamilyContentFilter.evaluate(config, SourceClassification.SAFE, title(genres = null, description = "Has a synopsis.")))
         assertEquals(FamilyVerdict.Visible, FamilyContentFilter.evaluate(config, SourceClassification.SAFE, title(genres = listOf("Drama"), description = null)))
+    }
+
+    @Test
+    fun `listing-stage results rely on source classification not metadata presence`() {
+        // Search/browse/storefront results carry no genres or description
+        // until a details fetch; from an approved safe source they show.
+        assertEquals(
+            FamilyVerdict.Visible,
+            FamilyContentFilter.evaluate(
+                config,
+                SourceClassification.SAFE,
+                title(genres = null, description = null, metadataExpected = false),
+            ),
+        )
+        // An explicit adult signal still hides a listing-stage result.
+        assertEquals(
+            FamilyBlockReason.ADULT_METADATA,
+            reason(input = title(genres = listOf("Hentai"), metadataExpected = false)),
+        )
+        // And the source gates still apply at listing stage.
+        assertEquals(
+            FamilyBlockReason.SOURCE_NOT_APPROVED,
+            reason(
+                classification = SourceClassification.SAFE,
+                input = title(sourceId = 77L, genres = null, description = null, metadataExpected = false),
+            ),
+        )
     }
 }

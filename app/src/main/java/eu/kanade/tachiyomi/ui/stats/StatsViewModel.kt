@@ -10,6 +10,7 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.util.fastCountNot
+import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.presentation.more.stats.StatsScreenState
 import eu.kanade.presentation.more.stats.data.StatsData
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -41,6 +42,7 @@ class StatsViewModel(
     private val getTracks: GetTracks,
     private val preferences: LibraryPreferences,
     private val trackerManager: TrackerManager,
+    private val familyModeGate: FamilyModeGate,
 ) : ViewModel() {
 
     val state: StateFlow<StatsScreenState>
@@ -50,7 +52,9 @@ class StatsViewModel(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
+            // Family Mode: stats count only eligible titles.
             val libraryManga = getLibraryManga.await()
+                .filter { familyModeGate.isVisible(it.manga) }
 
             val distinctLibraryManga = libraryManga.fastDistinctBy { it.id }
 

@@ -10,6 +10,7 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.util.insertSeparators
+import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.domain.keep.KeepDownloads
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.track.interactor.AddTracks
@@ -78,6 +79,7 @@ class HistoryViewModel(
     private val sourceManager: SourceManager,
     private val keepPreferences: KeepPreferences,
     private val keepDownloads: KeepDownloads,
+    private val familyModeGate: FamilyModeGate,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -91,7 +93,7 @@ class HistoryViewModel(
 
     private val dialog = MutableStateFlow<Dialog?>(null)
 
-    private val history = searchQuery
+    private val history = combine(searchQuery, familyModeGate.snapshot) { query, _ -> query }
         .flatMapLatest { query ->
             getHistory.subscribe(query ?: "")
                 .distinctUntilChanged()
@@ -99,6 +101,8 @@ class HistoryViewModel(
                     logcat(LogPriority.ERROR, error)
                     _events.send(Event.InternalError)
                 }
+                // Family Mode: ineligible titles are removed from History too.
+                .map { familyModeGate.filterHistory(it) }
                 .map { it.toHistoryUiModels() }
                 .flowOn(Dispatchers.Default)
         }

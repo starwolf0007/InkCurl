@@ -90,16 +90,38 @@ class FamilyModeGate(
         return current().classifications[sourceId] ?: SourceClassification.UNKNOWN
     }
 
-    fun verdict(manga: Manga): FamilyVerdict {
+    fun verdict(manga: Manga): FamilyVerdict = verdict(manga, metadataExpected = true)
+
+    /**
+     * @param metadataExpected false for network listing-stage results
+     *   (search / browse / storefront), whose titles carry no genres or
+     *   description until a details fetch — the source classification is
+     *   their clearance at that stage.
+     */
+    fun verdict(manga: Manga, metadataExpected: Boolean): FamilyVerdict {
         val snap = current()
-        return FamilyContentFilter.evaluate(snap.config, classificationOf(manga.source), manga.toFamilyInput())
+        return FamilyContentFilter.evaluate(
+            snap.config,
+            classificationOf(manga.source),
+            manga.toFamilyInput(metadataExpected),
+        )
     }
 
     fun isVisible(manga: Manga): Boolean = verdict(manga) == FamilyVerdict.Visible
 
+    fun isVisible(manga: Manga, metadataExpected: Boolean): Boolean {
+        return verdict(manga, metadataExpected) == FamilyVerdict.Visible
+    }
+
     fun filterVisible(mangas: List<Manga>): List<Manga> {
         if (!isEnabled()) return mangas
         return mangas.filter(::isVisible)
+    }
+
+    /** [filterVisible] for network listing-stage results; see [verdict]. */
+    fun filterNetworkVisible(mangas: List<Manga>): List<Manga> {
+        if (!isEnabled()) return mangas
+        return mangas.filter { isVisible(it, metadataExpected = false) }
     }
 
     /** Whether a source may be entered at all while Family Mode is on. */
@@ -173,7 +195,7 @@ class FamilyModeGate(
     }
 }
 
-fun Manga.toFamilyInput(): FamilyTitleInput {
+fun Manga.toFamilyInput(metadataExpected: Boolean = true): FamilyTitleInput {
     return FamilyTitleInput(
         mangaId = id,
         sourceId = source,
@@ -187,5 +209,6 @@ fun Manga.toFamilyInput(): FamilyTitleInput {
         // build, so the signal is absent (which gives no clearance, and the
         // genre/source gates still apply in full).
         trackerAdult = null,
+        metadataExpected = metadataExpected,
     )
 }

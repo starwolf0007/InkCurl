@@ -15,6 +15,7 @@ import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
 import eu.kanade.domain.chapter.interactor.SetReadStatus
+import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.updates.UpdatesUiModel
 import eu.kanade.tachiyomi.data.download.DownloadCache
@@ -82,6 +83,7 @@ class UpdatesViewModel(
     private val getChapter: GetChapter,
     private val libraryPreferences: LibraryPreferences,
     private val updatesPreferences: UpdatesPreferences,
+    private val familyModeGate: FamilyModeGate,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -150,7 +152,8 @@ class UpdatesViewModel(
 
     private val updateItems = combine(
         // needed for SQL filters (unread, started, bookmarked, etc)
-        getUpdatesItemPreferenceFlow()
+        // (the gate snapshot is folded in so toggling Family Mode re-filters live)
+        combine(getUpdatesItemPreferenceFlow(), familyModeGate.snapshot) { prefs, _ -> prefs }
             .distinctUntilChanged()
             .flatMapLatest {
                 getUpdates.subscribe(
@@ -161,7 +164,10 @@ class UpdatesViewModel(
                     hideExcludedScanlators = it.filterExcludedScanlators,
                     includedCategories = it.filterIncludedCategories,
                     excludedCategories = it.filterExcludedCategories,
-                ).distinctUntilChanged()
+                )
+                    // Family Mode: updates for ineligible titles never render.
+                    .map { updates -> familyModeGate.filterUpdates(updates) }
+                    .distinctUntilChanged()
             },
         downloadCache.changes.pausedWhileUnsubscribed(),
         downloadManager.queueState.pausedWhileUnsubscribed(),

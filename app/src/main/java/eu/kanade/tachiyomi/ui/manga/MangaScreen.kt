@@ -60,8 +60,13 @@ import logcat.LogPriority
 import mihon.feature.migration.config.MigrationConfigScreen
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import tachiyomi.core.common.util.system.logcat
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.PeopleAlt
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.screens.InfoScreen
 import tachiyomi.presentation.core.screens.LoadingScreen
 
 class MangaScreen(
@@ -85,6 +90,20 @@ class MangaScreen(
             }
 
         val state by viewModel.state.collectAsStateWithLifecycle()
+        val familyBlocked by viewModel.familyBlocked.collectAsStateWithLifecycle()
+
+        if (familyBlocked) {
+            // Family Mode: a blocked title gets a neutral surface — no cover,
+            // title, chapters, or actions — however it was opened.
+            InfoScreen(
+                icon = MaterialSymbols.Rounded.PeopleAlt,
+                headingText = stringResource(MR.strings.family_mode_title_unavailable),
+                subtitleText = stringResource(MR.strings.family_mode_title_unavailable_body),
+                acceptText = stringResource(MR.strings.action_close),
+                onAcceptClick = navigator::pop,
+            ) {}
+            return
+        }
 
         if (state is MangaViewModel.State.Loading) {
             LoadingScreen()
