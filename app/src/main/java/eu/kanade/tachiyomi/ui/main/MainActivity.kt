@@ -126,6 +126,12 @@ class MainActivity : BaseActivity() {
 
     @Inject private lateinit var syncManager: SyncManager
 
+    @Inject private lateinit var familyModeGate: eu.kanade.domain.family.FamilyModeGate
+
+    @Inject private lateinit var getManga: tachiyomi.domain.manga.interactor.GetManga
+
+    @Inject private lateinit var coverSplashController: CoverSplashController
+
     // To be checked by splash screen. If true then splash screen will be removed.
     var ready = false
 
@@ -232,6 +238,16 @@ class MainActivity : BaseActivity() {
                                         .background(MaterialTheme.colorScheme.surfaceContainer),
                                 )
                             }
+
+                            // Book-open cover splash, topmost in the box:
+                            // shows the tapped book's cover while its
+                            // destination prepares (Family Mode gated).
+                            eu.kanade.presentation.components.CoverSplashHost(
+                                navigator = navigator,
+                                gate = familyModeGate,
+                                getManga = getManga,
+                                controller = coverSplashController,
+                            )
                         }
                     }
 

@@ -3,6 +3,7 @@ package tachiyomi.presentation.core.components
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRowScope
@@ -213,47 +214,112 @@ fun BaseSliderItem(
     titleStyle: TextStyle = MaterialTheme.typography.titleLarge,
     subtitleStyle: TextStyle = MaterialTheme.typography.bodySmall,
     pillColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    titleAboveSlider: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
+    val onSliderChange: (Int) -> Unit = f@{ newValue ->
+        if (newValue != value) {
+            onChange(newValue)
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(modifier),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+        if (titleAboveSlider) {
+            // Variant for rows whose title is squeezed beside the pill in
+            // narrow settings panes (it rendered one letter per line):
+            // the title gets the full row width and can never be compressed
+            // by the pill; the pill moves down onto the slider line.
+            Text(
+                text = title,
+                style = titleStyle,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (subtitle != null) {
                 Text(
-                    text = title,
-                    style = titleStyle,
+                    text = subtitle,
+                    style = subtitleStyle,
+                    modifier = Modifier.secondaryItemAlpha(),
                 )
-                if (subtitle != null) {
-                    Text(
-                        text = subtitle,
-                        style = subtitleStyle,
-                        modifier = Modifier.secondaryItemAlpha(),
-                    )
+            }
+            // The value pill holds a full sentence for some rows (Smart fit
+            // fill) and measures at its single-line width before the
+            // weighted slider, so in a narrow pane it could take the whole
+            // row and leave the slider zero width. Below the wide threshold
+            // the pill moves onto its own line under the slider instead;
+            // the slider always keeps the full row width there.
+            BoxWithConstraints {
+                if (maxWidth >= 480.dp) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+                    ) {
+                        Slider(
+                            value = value,
+                            onValueChange = onSliderChange,
+                            valueRange = valueRange,
+                            steps = steps,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Pill(
+                            text = valueString,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = pillColor,
+                        )
+                    }
+                } else {
+                    Column {
+                        Slider(
+                            value = value,
+                            onValueChange = onSliderChange,
+                            valueRange = valueRange,
+                            steps = steps,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Pill(
+                            text = valueString,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = pillColor,
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
                 }
             }
-            Pill(
-                text = valueString,
-                style = MaterialTheme.typography.bodyMedium,
-                color = pillColor,
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = titleStyle,
+                    )
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = subtitleStyle,
+                            modifier = Modifier.secondaryItemAlpha(),
+                        )
+                    }
+                }
+                Pill(
+                    text = valueString,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = pillColor,
+                )
+            }
+            Slider(
+                value = value,
+                onValueChange = onSliderChange,
+                valueRange = valueRange,
+                steps = steps,
             )
         }
-        Slider(
-            value = value,
-            onValueChange = f@{
-                if (it == value) return@f
-                onChange(it)
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            },
-            valueRange = valueRange,
-            steps = steps,
-        )
     }
 }
 

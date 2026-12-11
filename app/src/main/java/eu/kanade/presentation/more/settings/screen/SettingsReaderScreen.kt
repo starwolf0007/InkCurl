@@ -295,6 +295,10 @@ object SettingsReaderScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_smart_fit_fill),
                     valueString = stringResource(MR.strings.pref_smart_fit_fill_summary, smartFitFillPercent),
                     onValueChanged = { smartFitFillPercentPref.set(it) },
+                    // Bryan's find (Dec 9): this row's label rendered one
+                    // letter per line beside the pill in the Fold's settings
+                    // pane — use the full-width-title layout variant.
+                    titleAboveSlider = true,
                 ).takeIf { webGpu && imageScaleType == 6 },
                 Preference.PreferenceItem.ListPreference(
                     preference = readerPreferences.zoomStart,
