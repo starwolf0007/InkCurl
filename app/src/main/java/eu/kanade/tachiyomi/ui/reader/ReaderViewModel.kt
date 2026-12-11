@@ -70,6 +70,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -365,6 +366,21 @@ class ReaderViewModel(
                 // finishes with a toast — no page of it is ever loaded.
                 if (!familyModeGate.isVisible(manga)) {
                     error("This title isn't available in Family Mode")
+                }
+
+                // The splash's cover authorization stays live even though
+                // admission above is settled: it follows the CURRENT stored
+                // title and the current policy, so a background metadata
+                // refresh that makes this title blocked after admission
+                // (e.g. committing a denylisted genre) still hides its
+                // splash cover. The reader session keeps its admitted copy.
+                viewModelScope.launch {
+                    combine(getManga.subscribe(mangaId), familyModeGate.snapshot) { fresh, _ -> fresh }
+                        .collect { fresh ->
+                            mutableState.update {
+                                it.copy(splashCoverAllowed = familyModeGate.isVisible(fresh))
+                            }
+                        }
                 }
 
                 val source = sourceManager.getOrStub(manga.source)
@@ -1257,6 +1273,15 @@ class ReaderViewModel(
         val dialog: Dialog? = null,
         val menuVisible: Boolean = false,
         @IntRange(from = -100, to = 100) val brightnessOverlayValue: Int = 0,
+
+        /**
+         * Live Family Mode authorization for the cover splash only,
+         * re-evaluated from the current stored title (see init). Admission
+         * above is a one-time decision on the session copy; this flag is
+         * what lets the splash drop the cover if the title becomes blocked
+         * after admission.
+         */
+        val splashCoverAllowed: Boolean = false,
     ) {
         val currentChapter: ReaderChapter?
             get() = viewerChapters?.currChapter

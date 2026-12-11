@@ -416,6 +416,7 @@ class ReaderActivity : BaseActivity() {
                 manga = state.manga,
                 chaptersReady = state.viewerChapters != null,
                 gate = graph.familyModeGate,
+                coverAllowed = state.splashCoverAllowed,
             )
         }
 

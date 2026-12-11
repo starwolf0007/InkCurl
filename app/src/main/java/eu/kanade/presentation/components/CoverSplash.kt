@@ -183,6 +183,7 @@ fun ReaderCoverSplash(
     manga: Manga?,
     chaptersReady: Boolean,
     gate: FamilyModeGate,
+    coverAllowed: Boolean,
     modifier: Modifier = Modifier,
 ) {
     // Saveable, not plain remember: an activity recreation (e.g. a night
@@ -205,11 +206,18 @@ fun ReaderCoverSplash(
     // Gate check first, and live: collecting the snapshot recomposes this
     // splash when the Family Mode policy changes, so a title denied
     // mid-splash drops its cover instead of riding out the timer. The
-    // cover model is only built for a cleared title.
+    // session-copy check is ANDed with [coverAllowed], the reader's live
+    // authorization against the CURRENT stored title — a background
+    // metadata refresh that blocks the title after admission hides the
+    // cover too. The cover model is only built for a cleared title.
     val gateSnapshot by gate.snapshot.collectAsState()
-    val content = manga?.let { manga ->
-        gateSnapshot.let { gate.splashContent(manga) }
-    } ?: CoverSplashContent.NEUTRAL
+    val content = if (coverAllowed) {
+        manga?.let { manga ->
+            gateSnapshot.let { gate.splashContent(manga) }
+        } ?: CoverSplashContent.NEUTRAL
+    } else {
+        CoverSplashContent.NEUTRAL
+    }
     val cover = if (content == CoverSplashContent.COVER) manga?.asMangaCover() else null
 
     AnimatedVisibility(
