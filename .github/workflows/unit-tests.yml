@@ -21,6 +21,7 @@ on:
       - remy/family-mode-*
       - remy/library-home-*
       - remy/back-gesture-crash-fix
+      - remy/diagnostics-*
 
 jobs:
   unit-tests:
