@@ -189,6 +189,10 @@ fun LibraryHomeContent(
     onInlineDetailTryPageFit: () -> Unit = {},
     onInlineDetailChapterClick: (Chapter) -> Unit = {},
     onInlineDetailClose: () -> Unit = {},
+    readingStats: ReadingStats? = null,
+    showExtensionTrackPromo: Boolean = false,
+    onClickExtensionTrack: () -> Unit = {},
+    onDismissExtensionTrackPromo: () -> Unit = {},
 ) {
     var optionsItem by remember { mutableStateOf<LibraryItem?>(null) }
 
@@ -345,6 +349,10 @@ fun LibraryHomeContent(
                             onTapCover = onTapShelfCover,
                             onResumeClick = onResumeShelfItem,
                             contentPadding = shelfContentPadding,
+                    readingStats = readingStats,
+                    showExtensionTrackPromo = showExtensionTrackPromo,
+                    onClickExtensionTrack = onClickExtensionTrack,
+                    onDismissExtensionTrackPromo = onDismissExtensionTrackPromo,
                         )
                     },
                     endContent = {
@@ -379,6 +387,10 @@ fun LibraryHomeContent(
                     onTapCover = onTapShelfCover,
                     onResumeClick = onResumeShelfItem,
                     contentPadding = shelfContentPadding,
+                    readingStats = readingStats,
+                    showExtensionTrackPromo = showExtensionTrackPromo,
+                    onClickExtensionTrack = onClickExtensionTrack,
+                    onDismissExtensionTrackPromo = onDismissExtensionTrackPromo,
                 )
             }
         } else {
