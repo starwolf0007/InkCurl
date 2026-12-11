@@ -39,70 +39,6 @@ import java.util.Date
  */
 class FamilyModeGateTest {
 
-    private val safeSourceId = 100L
-    private val otherSourceId = 200L
-
-    private fun manga(id: Long, sourceId: Long): Manga = Manga.create().copy(
-        id = id,
-        source = sourceId,
-        title = "Title $id",
-        genre = listOf("Action"),
-        description = "A description",
-    )
-
-    private fun entry(mangaId: Long, chapterId: Long): HistoryWithRelations = HistoryWithRelations(
-        id = chapterId,
-        chapterId = chapterId,
-        mangaId = mangaId,
-        title = "Title $mangaId",
-        chapterNumber = 1.0,
-        readAt = Date(1_700_000_000_000L + chapterId),
-        readDuration = 0L,
-        coverData = MangaCover(
-            mangaId = mangaId,
-            sourceId = 1L,
-            isMangaFavorite = true,
-            url = "",
-            lastModified = 0L,
-        ),
-    )
-
-    private fun update(mangaId: Long): UpdatesWithRelations = UpdatesWithRelations(
-        mangaId = mangaId,
-        mangaTitle = "Title $mangaId",
-        chapterId = mangaId * 10,
-        chapterName = "Chapter 1",
-        scanlator = null,
-        chapterUrl = "",
-        read = false,
-        bookmark = false,
-        lastPageRead = 0L,
-        sourceId = safeSourceId,
-        dateFetch = 0L,
-        coverData = MangaCover(
-            mangaId = mangaId,
-            sourceId = 1L,
-            isMangaFavorite = true,
-            url = "",
-            lastModified = 0L,
-        ),
-    )
-
-    private fun loadedExtension(sourceId: Long): Extension.Loaded = Extension.Loaded(
-        name = "Test extension",
-        pkgName = "eu.test.extension",
-        versionName = "1.0",
-        versionCode = 1,
-        libVersion = 1.0,
-        lang = "en",
-        contentWarning = ContentWarning.SAFE,
-        isShared = false,
-        signatures = emptyList(),
-        pkgFactory = null,
-        sources = listOf(StubSource(id = sourceId, lang = "en", name = "Test source")),
-        icon = null,
-    )
-
     /** A [MangaRepository] mock that counts single vs batch lookups. */
     private class CountingRepository(private val mangas: Map<Long, Manga>) {
         var byIdCalls = 0
@@ -140,7 +76,7 @@ class FamilyModeGateTest {
             preferences.enabled.set(true)
             preferences.approvedSourceIds.set(approvedSourceIds)
             val extensionManager = mockk<ExtensionManager> {
-                every { loadedExtensionsFlow } returns MutableStateFlow(listOf(loadedExtension(safeSourceId)))
+                every { loadedExtensionsFlow } returns MutableStateFlow(listOf(loadedExtension(SAFE_SOURCE_ID)))
             }
             gate = FamilyModeGate(preferences, extensionManager, GetManga(counting.repository))
         }
@@ -148,7 +84,7 @@ class FamilyModeGateTest {
         /** The gate's snapshot is assembled on a background scope; wait for it. */
         suspend fun awaitClassifications() {
             withTimeout(5_000) {
-                while (gate.classificationOf(safeSourceId) != SourceClassification.SAFE) {
+                while (gate.classificationOf(SAFE_SOURCE_ID) != SourceClassification.SAFE) {
                     delay(10)
                 }
             }
@@ -158,8 +94,8 @@ class FamilyModeGateTest {
     @Test
     fun `filterHistory resolves every title with one batch query and no per-title lookups`() = runBlocking {
         val fixture = Fixture(
-            mangas = mapOf(1L to manga(1L, safeSourceId), 2L to manga(2L, safeSourceId)),
-            approvedSourceIds = setOf(safeSourceId),
+            mangas = mapOf(1L to manga(1L, SAFE_SOURCE_ID), 2L to manga(2L, SAFE_SOURCE_ID)),
+            approvedSourceIds = setOf(SAFE_SOURCE_ID),
         )
         fixture.awaitClassifications()
 
@@ -176,11 +112,11 @@ class FamilyModeGateTest {
     fun `blocked titles never appear and visible order is preserved`() = runBlocking {
         val fixture = Fixture(
             mangas = mapOf(
-                1L to manga(1L, safeSourceId),
-                2L to manga(2L, safeSourceId),
-                3L to manga(3L, otherSourceId),
+                1L to manga(1L, SAFE_SOURCE_ID),
+                2L to manga(2L, SAFE_SOURCE_ID),
+                3L to manga(3L, OTHER_SOURCE_ID),
             ),
-            approvedSourceIds = setOf(safeSourceId),
+            approvedSourceIds = setOf(SAFE_SOURCE_ID),
         )
         fixture.awaitClassifications()
 
@@ -194,8 +130,8 @@ class FamilyModeGateTest {
     @Test
     fun `unresolvable titles drop fail-closed`() = runBlocking {
         val fixture = Fixture(
-            mangas = mapOf(1L to manga(1L, safeSourceId)),
-            approvedSourceIds = setOf(safeSourceId),
+            mangas = mapOf(1L to manga(1L, SAFE_SOURCE_ID)),
+            approvedSourceIds = setOf(SAFE_SOURCE_ID),
         )
         fixture.awaitClassifications()
 
@@ -208,8 +144,8 @@ class FamilyModeGateTest {
     @Test
     fun `a failed batch resolution drops everything fail-closed`() = runBlocking {
         val fixture = Fixture(
-            mangas = mapOf(1L to manga(1L, safeSourceId)),
-            approvedSourceIds = setOf(safeSourceId),
+            mangas = mapOf(1L to manga(1L, SAFE_SOURCE_ID)),
+            approvedSourceIds = setOf(SAFE_SOURCE_ID),
         )
         fixture.awaitClassifications()
         fixture.counting.batchFailure = IllegalStateException("database gone")
@@ -242,7 +178,7 @@ class FamilyModeGateTest {
     @Test
     fun `a policy change re-filters live`() = runBlocking {
         val fixture = Fixture(
-            mangas = mapOf(1L to manga(1L, safeSourceId)),
+            mangas = mapOf(1L to manga(1L, SAFE_SOURCE_ID)),
             approvedSourceIds = emptySet(),
         )
         fixture.awaitClassifications()
@@ -252,9 +188,9 @@ class FamilyModeGateTest {
 
         // Parent approves the source mid-session; the same gate re-filters
         // without being rebuilt (this is what keeps the rail flash-free).
-        fixture.preferences.approvedSourceIds.set(setOf(safeSourceId))
+        fixture.preferences.approvedSourceIds.set(setOf(SAFE_SOURCE_ID))
         withTimeout(5_000) {
-            while (safeSourceId !in fixture.gate.current().config.approvedSourceIds) {
+            while (SAFE_SOURCE_ID !in fixture.gate.current().config.approvedSourceIds) {
                 delay(10)
             }
         }
@@ -265,10 +201,10 @@ class FamilyModeGateTest {
     fun `filterUpdates uses the same batched fail-closed path`() = runBlocking {
         val fixture = Fixture(
             mangas = mapOf(
-                1L to manga(1L, safeSourceId),
-                3L to manga(3L, otherSourceId),
+                1L to manga(1L, SAFE_SOURCE_ID),
+                3L to manga(3L, OTHER_SOURCE_ID),
             ),
-            approvedSourceIds = setOf(safeSourceId),
+            approvedSourceIds = setOf(SAFE_SOURCE_ID),
         )
         fixture.awaitClassifications()
 
@@ -377,3 +313,67 @@ private class FlowPreferenceStore : PreferenceStore {
 
     override fun getAll(): Map<String, *> = flows.mapValues { it.value.value }
 }
+
+private const val SAFE_SOURCE_ID = 100L
+private const val OTHER_SOURCE_ID = 200L
+
+private fun manga(id: Long, sourceId: Long): Manga = Manga.create().copy(
+    id = id,
+    source = sourceId,
+    title = "Title $id",
+    genre = listOf("Action"),
+    description = "A description",
+)
+
+private fun entry(mangaId: Long, chapterId: Long): HistoryWithRelations = HistoryWithRelations(
+    id = chapterId,
+    chapterId = chapterId,
+    mangaId = mangaId,
+    title = "Title $mangaId",
+    chapterNumber = 1.0,
+    readAt = Date(1_700_000_000_000L + chapterId),
+    readDuration = 0L,
+    coverData = MangaCover(
+        mangaId = mangaId,
+        sourceId = 1L,
+        isMangaFavorite = true,
+        url = "",
+        lastModified = 0L,
+    ),
+)
+
+private fun update(mangaId: Long): UpdatesWithRelations = UpdatesWithRelations(
+    mangaId = mangaId,
+    mangaTitle = "Title $mangaId",
+    chapterId = mangaId * 10,
+    chapterName = "Chapter 1",
+    scanlator = null,
+    chapterUrl = "",
+    read = false,
+    bookmark = false,
+    lastPageRead = 0L,
+    sourceId = SAFE_SOURCE_ID,
+    dateFetch = 0L,
+    coverData = MangaCover(
+        mangaId = mangaId,
+        sourceId = 1L,
+        isMangaFavorite = true,
+        url = "",
+        lastModified = 0L,
+    ),
+)
+
+private fun loadedExtension(sourceId: Long): Extension.Loaded = Extension.Loaded(
+    name = "Test extension",
+    pkgName = "eu.test.extension",
+    versionName = "1.0",
+    versionCode = 1,
+    libVersion = 1.0,
+    lang = "en",
+    contentWarning = ContentWarning.SAFE,
+    isShared = false,
+    signatures = emptyList(),
+    pkgFactory = null,
+    sources = listOf(StubSource(id = sourceId, lang = "en", name = "Test source")),
+    icon = null,
+)
