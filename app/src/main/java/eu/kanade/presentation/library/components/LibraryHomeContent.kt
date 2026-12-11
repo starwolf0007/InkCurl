@@ -540,7 +540,7 @@ fun LibraryHomeContent(
                 // The promo is dismissible; the way into Extension Track is
                 // not. Once the promo is dismissed a slim permanent entry
                 // row takes its place. Below Continue Reading, so the
-                // collapse calculation stays keyed to the rail's position.
+                // collapse calculation stays keyed to the deck's position.
                 item(key = "home_extension_track_entry", span = StaggeredGridItemSpan.FullLine) {
                     if (showExtensionTrackPromo) {
                         ExtensionTrackPromoCard(
