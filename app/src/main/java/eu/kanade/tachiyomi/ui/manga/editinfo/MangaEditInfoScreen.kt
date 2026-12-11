@@ -16,13 +16,16 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
+import eu.kanade.presentation.components.RemoteAiConsent
 import eu.kanade.presentation.manga.MangaEditInfoScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdatesFillSource
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MURecord
 import eu.kanade.tachiyomi.source.model.SManga
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
@@ -32,7 +35,12 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import mihon.core.metro.AppCoroutineScope
+import tachiyomi.domain.ai.AiConsentDeclined
+import tachiyomi.domain.ai.AiMetadataFixer
+import tachiyomi.domain.ai.MangaMetadataProposal
+import tachiyomi.domain.ai.MangaMetadataSnapshot
 import tachiyomi.domain.manga.interactor.UpdateMangaUserEdits
+import tachiyomi.i18n.MR
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUserEdits
 import tachiyomi.domain.manga.model.MetadataField
@@ -82,6 +90,10 @@ class MangaEditInfoScreen(
             onSearchQueryChange = viewModel::onSearchQueryChange,
             onSearch = viewModel::search,
             onFillFromResult = viewModel::fillFromResult,
+            onFixWithAi = viewModel::fixWithAi,
+            onAiFixFieldToggled = viewModel::onAiFixFieldToggled,
+            onAiFixApply = viewModel::applyAiFix,
+            onAiFixDismiss = viewModel::dismissAiFix,
         )
     }
 
@@ -92,6 +104,8 @@ class MangaEditInfoScreen(
         private val updateMangaUserEdits: UpdateMangaUserEdits,
         private val trackerManager: TrackerManager,
         private val mangaUpdatesFillSource: MangaUpdatesFillSource,
+        private val aiMetadataFixer: AiMetadataFixer,
+        private val remoteAiConsent: RemoteAiConsent,
     ) : ViewModel() {
 
         private val _events = Channel<Event>()
@@ -280,10 +294,137 @@ class MangaEditInfoScreen(
                 )
             }
         }
+
+        private var aiFixJob: Job? = null
+
+        /**
+         * "Fix with AI": asks the cloud AI (through the consent gate) to
+         * propose corrected metadata for the form's current values. The
+         * proposal lands in [AiFixUiState.Review] — nothing is filled, let
+         * alone saved, until the reader approves fields there and then
+         * saves the form as usual. With AI unavailable the button only
+         * explains the Settings → AI setup.
+         */
+        fun fixWithAi() {
+            if (state.value.aiFix is AiFixUiState.Working) return
+            if (!aiMetadataFixer.isAvailable) {
+                state.update { it.copy(aiFix = AiFixUiState.NeedsSetup) }
+                return
+            }
+            val current = state.value
+            val snapshot = MangaMetadataSnapshot(
+                title = current.title,
+                author = current.author.ifBlank { null },
+                artist = current.artist.ifBlank { null },
+                description = current.description.ifBlank { null },
+                genres = current.genres.toGenreList(),
+                status = current.status,
+            )
+            state.update { it.copy(aiFix = AiFixUiState.Working) }
+            aiFixJob = viewModelScope.launch {
+                try {
+                    val proposal = aiMetadataFixer.propose(snapshot) { destination, prompt ->
+                        remoteAiConsent.authorize(destination, prompt, MR.strings.ai_fix_consent_title)
+                    }
+                    state.update {
+                        it.copy(
+                            aiFix = if (proposal == null || proposal.isEmpty) {
+                                AiFixUiState.NoSuggestions
+                            } else {
+                                AiFixUiState.Review(proposal, proposal.fields())
+                            },
+                        )
+                    }
+                } catch (e: AiConsentDeclined) {
+                    state.update { it.copy(aiFix = AiFixUiState.Idle) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    state.update { it.copy(aiFix = AiFixUiState.NoSuggestions) }
+                }
+            }
+        }
+
+        fun onAiFixFieldToggled(field: MetadataField, checked: Boolean) {
+            state.update {
+                val review = it.aiFix as? AiFixUiState.Review ?: return@update it
+                it.copy(
+                    aiFix = review.copy(
+                        selected = if (checked) review.selected + field else review.selected - field,
+                    ),
+                )
+            }
+        }
+
+        fun dismissAiFix() {
+            aiFixJob?.cancel()
+            state.update { it.copy(aiFix = AiFixUiState.Idle) }
+        }
+
+        /**
+         * Fills ONLY the fields the reader approved in the review dialog
+         * into the form. Unapproved fields keep their form values, and
+         * nothing persists until the form's own Save — the same contract
+         * as a tracker fill.
+         */
+        fun applyAiFix() {
+            val review = state.value.aiFix as? AiFixUiState.Review ?: return
+            val proposal = review.proposal
+            val selected = review.selected
+            state.update {
+                it.copy(
+                    aiFix = AiFixUiState.Idle,
+                    title = if (MetadataField.TITLE in selected) {
+                        proposal.title ?: it.title
+                    } else {
+                        it.title
+                    },
+                    author = if (MetadataField.AUTHOR in selected) {
+                        proposal.author ?: it.author
+                    } else {
+                        it.author
+                    },
+                    artist = if (MetadataField.ARTIST in selected) {
+                        proposal.artist ?: it.artist
+                    } else {
+                        it.artist
+                    },
+                    description = if (MetadataField.DESCRIPTION in selected) {
+                        proposal.description ?: it.description
+                    } else {
+                        it.description
+                    },
+                    genres = if (MetadataField.GENRE in selected) {
+                        proposal.genres?.joinToString(", ") ?: it.genres
+                    } else {
+                        it.genres
+                    },
+                    status = if (MetadataField.STATUS in selected) {
+                        proposal.status ?: it.status
+                    } else {
+                        it.status
+                    },
+                )
+            }
+        }
     }
 
     sealed interface Event {
         data object Saved : Event
+    }
+
+    /** Fix-with-AI flow state, rendered by the presentation screen. */
+    sealed interface AiFixUiState {
+        data object Idle : AiFixUiState
+        data object Working : AiFixUiState
+        data object NeedsSetup : AiFixUiState
+        data object NoSuggestions : AiFixUiState
+
+        /** A proposal awaiting per-field approval; [selected] starts as every proposed field. */
+        data class Review(
+            val proposal: MangaMetadataProposal,
+            val selected: Set<MetadataField>,
+        ) : AiFixUiState
     }
 
     @Immutable
@@ -319,6 +460,7 @@ class MangaEditInfoScreen(
         val searchDone: Boolean = false,
         val searchResults: List<SearchResult> = emptyList(),
         val hasTrackers: Boolean = false,
+        val aiFix: AiFixUiState = AiFixUiState.Idle,
     ) {
         companion object {
             fun from(manga: Manga): State = State(
