@@ -2,6 +2,12 @@ package eu.kanade.presentation.library.components
 
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -18,10 +24,12 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -31,9 +39,11 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
@@ -41,8 +51,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -50,6 +62,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
@@ -185,6 +198,93 @@ fun LibraryHomeContent(
     // reservation overlaps content on narrow widths.
     val density = LocalDensity.current
     var headerHeight by remember { mutableStateOf(GlassHeaderHeightFallback) }
+    val gridState = rememberLazyStaggeredGridState()
+    val miniStripListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val collapseThresholdPx = with(density) { CONTINUE_COLLAPSE_THRESHOLD_DP.dp.roundToPx() }
+    val expandThresholdPx = with(density) { CONTINUE_EXPAND_HYSTERESIS_DP.dp.roundToPx() }
+
+    var lastAutoCollapsed by rememberSaveable { mutableStateOf(false) }
+    var manualCollapseOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var wasScrolledAwayDuringManualCollapse by rememberSaveable { mutableStateOf(false) }
+
+    val selectionActive = selection.isNotEmpty()
+    val isGridScrolled by remember(gridState) {
+        derivedStateOf {
+            gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
+        }
+    }
+    val isContinueCollapsed by remember(
+        gridState,
+        collapseThresholdPx,
+        expandThresholdPx,
+        continueReading.size,
+        selectionActive,
+    ) {
+        derivedStateOf {
+            computeContinueReadingCollapsed(
+                firstVisibleItemIndex = gridState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffsetPx = gridState.firstVisibleItemScrollOffset,
+                collapseThresholdPx = collapseThresholdPx,
+                expandThresholdPx = expandThresholdPx,
+                previouslyCollapsed = lastAutoCollapsed,
+                manualOverride = manualCollapseOverride,
+                itemCount = continueReading.size,
+                selectionMode = selectionActive,
+            )
+        }
+    }
+
+    LaunchedEffect(isContinueCollapsed, manualCollapseOverride, continueReading.size, selectionActive) {
+        if (manualCollapseOverride == null && continueReading.isNotEmpty() && !selectionActive) {
+            lastAutoCollapsed = isContinueCollapsed
+        }
+    }
+
+    LaunchedEffect(
+        manualCollapseOverride,
+        gridState.firstVisibleItemIndex,
+        gridState.firstVisibleItemScrollOffset,
+        expandThresholdPx,
+    ) {
+        when (manualCollapseOverride) {
+            true -> {
+                if (gridState.firstVisibleItemIndex > 0 ||
+                    gridState.firstVisibleItemScrollOffset >= collapseThresholdPx
+                ) {
+                    wasScrolledAwayDuringManualCollapse = true
+                } else if (
+                    shouldClearManualCollapseOnReturnToTop(
+                        firstVisibleItemIndex = gridState.firstVisibleItemIndex,
+                        firstVisibleItemScrollOffsetPx = gridState.firstVisibleItemScrollOffset,
+                        expandThresholdPx = expandThresholdPx,
+                        wasScrolledAway = wasScrolledAwayDuringManualCollapse,
+                    )
+                ) {
+                    manualCollapseOverride = null
+                    wasScrolledAwayDuringManualCollapse = false
+                    lastAutoCollapsed = false
+                }
+            }
+            false -> {
+                if (gridState.firstVisibleItemIndex == 0 &&
+                    gridState.firstVisibleItemScrollOffset < expandThresholdPx
+                ) {
+                    manualCollapseOverride = null
+                    lastAutoCollapsed = false
+                }
+            }
+            null -> {
+                if (wasScrolledAwayDuringManualCollapse) {
+                    wasScrolledAwayDuringManualCollapse = false
+                }
+            }
+        }
+    }
+
+    val showMiniBoxStrip = viewMode != LibraryViewMode.Shelf &&
+        continueReading.isNotEmpty() &&
+        !selectionActive &&
+        isContinueCollapsed
 
     val scope = rememberCoroutineScope()
     var isRefreshing by remember { mutableStateOf(false) }
@@ -282,53 +382,121 @@ fun LibraryHomeContent(
                 )
             }
         } else {
-        PullRefresh(
-            refreshing = isRefreshing,
-            enabled = selection.isEmpty(),
-            onRefresh = {
-                scope.launch {
-                    if (!onRefresh()) return@launch
-                    // Fake refresh status but hide it after a second as it's a long running task
-                    isRefreshing = true
-                    delay(1.seconds)
-                    isRefreshing = false
-                }
-            },
-        ) {
-            LazyVerticalStaggeredGrid(
-                columns = if (columns > 0) {
-                    StaggeredGridCells.Fixed(columns)
-                } else {
-                    StaggeredGridCells.Adaptive(160.dp)
-                },
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 8.dp,
-                    end = 8.dp,
-                    // The pill floats 8.dp below the scaffold top inset and the
-                    // first section starts 16.dp below the pill's bottom edge.
-                    // headerHeight is the pill's FULL measured height (see the
-                    // onSizeChanged placement on the header), so the first
-                    // section header fully clears the pill at rest while content
-                    // still scrolls beneath it.
-                    top = contentPadding.calculateTopPadding() + 8.dp + headerHeight + 16.dp,
-                    bottom = contentPadding.calculateBottomPadding() + 16.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
-                verticalItemSpacing = CommonMangaItemDefaults.GridVerticalSpacer,
-            ) {
-                if (continueReading.isNotEmpty()) {
-                    item(key = "home_continue_reading", span = StaggeredGridItemSpan.FullLine) {
-                        ContinueReadingRail(
+            Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.paperBackground)
+                        .onSizeChanged { size ->
+                            if (size.height > 0) {
+                                val measured = with(density) { size.height.toDp() }
+                                if (measured != headerHeight) headerHeight = measured
+                            }
+                        },
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = contentPadding.calculateTopPadding() + 8.dp,
+                                bottom = 8.dp,
+                            ),
+                    ) {
+                        LibraryHomeHeaderContent(
+                            totalTitles = totalTitles,
+                            chip = chip,
+                            chipCounts = chipCounts,
+                            viewMode = viewMode,
+                            hasActiveFilters = hasActiveFilters,
+                            onChipChange = onChipChange,
+                            onViewModeChange = onViewModeChange,
+                            onClickSearch = onClickSearch,
+                            onClickLayoutSettings = onClickLayoutSettings,
+                            onClickSettings = onClickSettings,
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = showMiniBoxStrip,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        ContinueReadingMiniBoxStrip(
                             entries = continueReading,
                             lastPageReadByManga = continueReadingPages,
                             progressByManga = continueReadingProgress,
+                            listState = miniStripListState,
                             getLearnedAspect = getLearnedAspect,
                             onAspectLearned = onAspectLearned,
                             onClickEntry = onContinueReadingClicked,
+                            onExpandClick = {
+                                manualCollapseOverride = null
+                                wasScrolledAwayDuringManualCollapse = false
+                                lastAutoCollapsed = false
+                                scope.launch { gridState.animateScrollToItem(0) }
+                            },
+                        )
+                    }
+
+                    if (isGridScrolled || showMiniBoxStrip) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
                         )
                     }
                 }
+
+                PullRefresh(
+                    refreshing = isRefreshing,
+                    enabled = selection.isEmpty(),
+                    onRefresh = {
+                        scope.launch {
+                            if (!onRefresh()) return@launch
+                            // Fake refresh status but hide it after a second as it's a long running task
+                            isRefreshing = true
+                            delay(1.seconds)
+                            isRefreshing = false
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    LazyVerticalStaggeredGrid(
+                        state = gridState,
+                        columns = if (columns > 0) {
+                            StaggeredGridCells.Fixed(columns)
+                        } else {
+                            StaggeredGridCells.Adaptive(160.dp)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 8.dp,
+                            end = 8.dp,
+                            top = 12.dp,
+                            bottom = contentPadding.calculateBottomPadding() + 16.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
+                        verticalItemSpacing = CommonMangaItemDefaults.GridVerticalSpacer,
+                    ) {
+                        if (continueReading.isNotEmpty() && manualCollapseOverride != true) {
+                            item(key = "home_continue_reading", span = StaggeredGridItemSpan.FullLine) {
+                                ContinueReadingRail(
+                                    entries = continueReading,
+                                    lastPageReadByManga = continueReadingPages,
+                                    progressByManga = continueReadingProgress,
+                                    getLearnedAspect = getLearnedAspect,
+                                    onAspectLearned = onAspectLearned,
+                                    onClickEntry = onContinueReadingClicked,
+                                    onMiniBoxesClick = {
+                                        wasScrolledAwayDuringManualCollapse = false
+                                        manualCollapseOverride = true
+                                    },
+                                )
+                            }
+                        }
 
                 if (items.isNotEmpty()) {
                     item(key = "home_grid_header", span = StaggeredGridItemSpan.FullLine) {
@@ -445,11 +613,12 @@ fun LibraryHomeContent(
                     }
                 }
             }
-        }
+            }
+            }
         }
 
         // Open-animation overlay: above the (fully loaded) grid, below the
-        // header pill, so chip taps still land and a chip switch settles it.
+        // header, so chip taps still land and a chip switch settles it.
         if (introActive && items.isNotEmpty()) {
             LibraryOpenAnimationOverlay(
                 items = items.take(LibraryOpenAnimation.MAX_ITEMS),
@@ -457,133 +626,46 @@ fun LibraryHomeContent(
                 onAspectLearned = onAspectLearned,
                 targetBounds = introTargets,
                 rootPosition = rootPosition,
-                topPadding = contentPadding.calculateTopPadding() + 8.dp + headerHeight + 16.dp,
+                topPadding = if (viewMode == LibraryViewMode.Grid) {
+                    headerHeight + 12.dp
+                } else {
+                    contentPadding.calculateTopPadding() + 8.dp + headerHeight + 16.dp
+                },
                 onSettled = { introSettled = true },
             )
         }
 
-        // ONE floating fake-glass pill header (translucent gradient + bright edge +
-        // shadow, content scrolls beneath it): "My Library" + title count + actions
-        // on top, the counted chips and Grid/Shelf toggle below.
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = 12.dp,
-                    end = 12.dp,
-                    top = contentPadding.calculateTopPadding() + 8.dp,
-                )
-                .glassChrome(RoundedCornerShape(28.dp))
-                // Measured BEFORE the inner padding modifier so the reported
-                // height is the whole pill (content + its 10.dp vertical
-                // padding), not just the content inside the padding — the
-                // grid's top reservation depends on the full height.
-                .onSizeChanged { size ->
-                    if (size.height > 0) {
-                        val measured = with(density) { size.height.toDp() }
-                        if (measured != headerHeight) headerHeight = measured
-                    }
-                }
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-        ) {
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(MR.strings.label_my_library),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = pluralStringResource(MR.plurals.more_summary_titles, totalTitles, totalTitles),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = onClickSearch) {
-                    Icon(
-                        imageVector = MaterialSymbols.Rounded.Search,
-                        contentDescription = stringResource(MR.strings.action_search),
-                    )
-                }
-                val filterIcon: @Composable () -> Unit = {
-                    Icon(
-                        imageVector = MaterialSymbols.Rounded.FilterList,
-                        contentDescription = stringResource(MR.strings.action_filter),
-                    )
-                }
-                if (hasActiveFilters) {
-                    FilledIconButton(onClick = onClickLayoutSettings, content = filterIcon)
-                } else {
-                    IconButton(onClick = onClickLayoutSettings, content = filterIcon)
-                }
-                IconButton(onClick = onClickSettings) {
-                    Icon(
-                        imageVector = MaterialSymbols.Rounded.Settings,
-                        contentDescription = stringResource(MR.strings.label_settings),
-                    )
-                }
-            }
-            FlowRow(
+        // Floating fake-glass pill header preserved for Shelf mode; Grid mode docks
+        // the solid warm-paper header + mini-box strip cleanly above the grid.
+        if (viewMode == LibraryViewMode.Shelf) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    .padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = contentPadding.calculateTopPadding() + 8.dp,
+                    )
+                    .glassChrome(RoundedCornerShape(28.dp))
+                    .onSizeChanged { size ->
+                        if (size.height > 0) {
+                            val measured = with(density) { size.height.toDp() }
+                            if (measured != headerHeight) headerHeight = measured
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                HomeChipButton(
-                    label = stringResource(MR.strings.all),
-                    count = chipCounts[HomeChip.All],
-                    selected = chip == HomeChip.All,
-                    onClick = { onChipChange(HomeChip.All) },
-                )
-                HomeChipButton(
-                    label = stringResource(MR.strings.label_manga),
-                    count = chipCounts[HomeChip.Manga],
-                    selected = chip == HomeChip.Manga,
-                    onClick = { onChipChange(HomeChip.Manga) },
-                )
-                HomeChipButton(
-                    label = stringResource(MR.strings.label_comics),
-                    count = chipCounts[HomeChip.Comics],
-                    selected = chip == HomeChip.Comics,
-                    onClick = { onChipChange(HomeChip.Comics) },
-                )
-                // The Magazines chip exists only once he actually has a magazine —
-                // never a chip counting zero.
-                val magazineCount = chipCounts[HomeChip.Magazines] ?: 0
-                if (magazineCount > 0) {
-                    HomeChipButton(
-                        label = stringResource(MR.strings.label_magazines),
-                        count = magazineCount,
-                        selected = chip == HomeChip.Magazines,
-                        onClick = { onChipChange(HomeChip.Magazines) },
-                    )
-                }
-                val hotCount = chipCounts[HomeChip.Hot] ?: 0
-                if (hotCount > 0) {
-                    HomeChipButton(
-                        label = stringResource(MR.strings.label_chip_hot),
-                        count = hotCount,
-                        selected = chip == HomeChip.Hot,
-                        onClick = { onChipChange(HomeChip.Hot) },
-                    )
-                }
-                val updateSoonCount = chipCounts[HomeChip.UpdateSoon] ?: 0
-                if (updateSoonCount > 0) {
-                    HomeChipButton(
-                        label = stringResource(MR.strings.label_chip_update_soon),
-                        count = updateSoonCount,
-                        selected = chip == HomeChip.UpdateSoon,
-                        onClick = { onChipChange(HomeChip.UpdateSoon) },
-                    )
-                }
-                LibraryViewModeToggle(
-                    mode = viewMode,
-                    onModeChange = onViewModeChange,
+                LibraryHomeHeaderContent(
+                    totalTitles = totalTitles,
+                    chip = chip,
+                    chipCounts = chipCounts,
+                    viewMode = viewMode,
+                    hasActiveFilters = hasActiveFilters,
+                    onChipChange = onChipChange,
+                    onViewModeChange = onViewModeChange,
+                    onClickSearch = onClickSearch,
+                    onClickLayoutSettings = onClickLayoutSettings,
+                    onClickSettings = onClickSettings,
                 )
             }
         }
@@ -656,6 +738,119 @@ private fun HomeChipButton(
     )
 }
 
+@Composable
+private fun LibraryHomeHeaderContent(
+    totalTitles: Int,
+    chip: HomeChip,
+    chipCounts: Map<HomeChip, Int>,
+    viewMode: LibraryViewMode,
+    hasActiveFilters: Boolean,
+    onChipChange: (HomeChip) -> Unit,
+    onViewModeChange: (LibraryViewMode) -> Unit,
+    onClickSearch: () -> Unit,
+    onClickLayoutSettings: () -> Unit,
+    onClickSettings: () -> Unit,
+) {
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(MR.strings.label_my_library),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = pluralStringResource(MR.plurals.more_summary_titles, totalTitles, totalTitles),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = onClickSearch) {
+            Icon(
+                imageVector = MaterialSymbols.Rounded.Search,
+                contentDescription = stringResource(MR.strings.action_search),
+            )
+        }
+        val filterIcon: @Composable () -> Unit = {
+            Icon(
+                imageVector = MaterialSymbols.Rounded.FilterList,
+                contentDescription = stringResource(MR.strings.action_filter),
+            )
+        }
+        if (hasActiveFilters) {
+            FilledIconButton(onClick = onClickLayoutSettings, content = filterIcon)
+        } else {
+            IconButton(onClick = onClickLayoutSettings, content = filterIcon)
+        }
+        IconButton(onClick = onClickSettings) {
+            Icon(
+                imageVector = MaterialSymbols.Rounded.Settings,
+                contentDescription = stringResource(MR.strings.label_settings),
+            )
+        }
+    }
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        HomeChipButton(
+            label = stringResource(MR.strings.all),
+            count = chipCounts[HomeChip.All],
+            selected = chip == HomeChip.All,
+            onClick = { onChipChange(HomeChip.All) },
+        )
+        HomeChipButton(
+            label = stringResource(MR.strings.label_manga),
+            count = chipCounts[HomeChip.Manga],
+            selected = chip == HomeChip.Manga,
+            onClick = { onChipChange(HomeChip.Manga) },
+        )
+        HomeChipButton(
+            label = stringResource(MR.strings.label_comics),
+            count = chipCounts[HomeChip.Comics],
+            selected = chip == HomeChip.Comics,
+            onClick = { onChipChange(HomeChip.Comics) },
+        )
+        val magazineCount = chipCounts[HomeChip.Magazines] ?: 0
+        if (magazineCount > 0) {
+            HomeChipButton(
+                label = stringResource(MR.strings.label_magazines),
+                count = magazineCount,
+                selected = chip == HomeChip.Magazines,
+                onClick = { onChipChange(HomeChip.Magazines) },
+            )
+        }
+        val hotCount = chipCounts[HomeChip.Hot] ?: 0
+        if (hotCount > 0) {
+            HomeChipButton(
+                label = stringResource(MR.strings.label_chip_hot),
+                count = hotCount,
+                selected = chip == HomeChip.Hot,
+                onClick = { onChipChange(HomeChip.Hot) },
+            )
+        }
+        val updateSoonCount = chipCounts[HomeChip.UpdateSoon] ?: 0
+        if (updateSoonCount > 0) {
+            HomeChipButton(
+                label = stringResource(MR.strings.label_chip_update_soon),
+                count = updateSoonCount,
+                selected = chip == HomeChip.UpdateSoon,
+                onClick = { onChipChange(HomeChip.UpdateSoon) },
+            )
+        }
+        LibraryViewModeToggle(
+            mode = viewMode,
+            onModeChange = onViewModeChange,
+        )
+    }
+}
+
 /**
  * Library Home's cover: same true-shape behaviour as MangaCoverNatural (aspect
  * learned from the first successful load, art never cropped beyond its own
@@ -725,13 +920,34 @@ private fun ContinueReadingRail(
     getLearnedAspect: (Long) -> Float?,
     onAspectLearned: (Long, Float) -> Unit,
     onClickEntry: (HistoryWithRelations) -> Unit,
+    onMiniBoxesClick: () -> Unit,
 ) {
     Column(modifier = Modifier.padding(bottom = 24.dp)) {
-        Text(
-            text = stringResource(MR.strings.label_continue_reading),
-            style = SectionHeaderStyle,
-            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 4.dp, bottom = 6.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(MR.strings.label_continue_reading),
+                style = SectionHeaderStyle,
+            )
+            Surface(
+                onClick = onMiniBoxesClick,
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.paperElevatedColor,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Text(
+                    text = stringResource(MR.strings.action_mini_boxes),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -744,6 +960,141 @@ private fun ContinueReadingRail(
                     learnedAspect = getLearnedAspect(entry.mangaId),
                     onAspectLearned = { onAspectLearned(entry.mangaId, it) },
                     onClick = { onClickEntry(entry) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueReadingMiniBoxStrip(
+    entries: List<HistoryWithRelations>,
+    lastPageReadByManga: Map<Long, Long>,
+    progressByManga: Map<Long, Int>,
+    listState: LazyListState,
+    getLearnedAspect: (Long) -> Float?,
+    onAspectLearned: (Long, Float) -> Unit,
+    onClickEntry: (HistoryWithRelations) -> Unit,
+    onExpandClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        LazyRow(
+            state = listState,
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(entries, key = { "mini_${it.mangaId}" }) { entry ->
+                ContinueReadingMiniBoxCard(
+                    entry = entry,
+                    lastPageRead = lastPageReadByManga[entry.mangaId] ?: 0L,
+                    progressPercent = progressByManga[entry.mangaId],
+                    learnedAspect = getLearnedAspect(entry.mangaId),
+                    onAspectLearned = { onAspectLearned(entry.mangaId, it) },
+                    onClick = { onClickEntry(entry) },
+                )
+            }
+        }
+        Surface(
+            onClick = onExpandClick,
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.paperElevatedColor,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.padding(end = 14.dp),
+        ) {
+            Text(
+                text = stringResource(MR.strings.action_expand),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContinueReadingMiniBoxCard(
+    entry: HistoryWithRelations,
+    lastPageRead: Long,
+    progressPercent: Int?,
+    learnedAspect: Float?,
+    onAspectLearned: (Float) -> Unit,
+    onClick: () -> Unit,
+) {
+    var aspect by remember(entry.mangaId) {
+        mutableFloatStateOf(learnedAspect ?: COVER_PLACEHOLDER_ASPECT)
+    }
+    val recognisedChapter = hasRecognisedChapterNumber(entry.chapterNumber)
+    val subtitle = if (recognisedChapter) {
+        val chapterText = formatChapterNumber(entry.chapterNumber)
+        if (lastPageRead > 0L) {
+            stringResource(MR.strings.home_you_left_off_page, chapterText, (lastPageRead + 1).toInt())
+        } else {
+            stringResource(MR.strings.home_you_left_off, chapterText)
+        }
+    } else {
+        stringResource(MR.strings.home_opened)
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.paperElevatedColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.width(216.dp),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HomeCover(
+                    data = entry.coverData,
+                    title = entry.title,
+                    aspectRatio = aspect,
+                    modifier = Modifier.width(34.dp),
+                    onAspectLearned = if (learnedAspect == null) {
+                        { learned ->
+                            aspect = learned
+                            onAspectLearned(learned)
+                        }
+                    } else {
+                        null
+                    },
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.title,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (progressPercent != null) {
+                LinearProgressIndicator(
+                    progress = { progressPercent / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.warmProgressTrackColor,
                 )
             }
         }
