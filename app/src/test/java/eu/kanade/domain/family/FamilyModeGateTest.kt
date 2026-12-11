@@ -92,7 +92,7 @@ class FamilyModeGateTest {
     }
 
     @Test
-    fun `filterHistory resolves every title with one batch query and no per-title lookups`() = runBlocking {
+    fun `filterHistory resolves every title with one batch query and no per-title lookups`(): Unit = runBlocking {
         val fixture = Fixture(
             mangas = mapOf(1L to manga(1L, SAFE_SOURCE_ID), 2L to manga(2L, SAFE_SOURCE_ID)),
             approvedSourceIds = setOf(SAFE_SOURCE_ID),
@@ -109,7 +109,7 @@ class FamilyModeGateTest {
     }
 
     @Test
-    fun `blocked titles never appear and visible order is preserved`() = runBlocking {
+    fun `blocked titles never appear and visible order is preserved`(): Unit = runBlocking {
         val fixture = Fixture(
             mangas = mapOf(
                 1L to manga(1L, SAFE_SOURCE_ID),
@@ -128,7 +128,7 @@ class FamilyModeGateTest {
     }
 
     @Test
-    fun `unresolvable titles drop fail-closed`() = runBlocking {
+    fun `unresolvable titles drop fail-closed`(): Unit = runBlocking {
         val fixture = Fixture(
             mangas = mapOf(1L to manga(1L, SAFE_SOURCE_ID)),
             approvedSourceIds = setOf(SAFE_SOURCE_ID),
@@ -142,7 +142,7 @@ class FamilyModeGateTest {
     }
 
     @Test
-    fun `a failed batch resolution drops everything fail-closed`() = runBlocking {
+    fun `a failed batch resolution drops everything fail-closed`(): Unit = runBlocking {
         val fixture = Fixture(
             mangas = mapOf(1L to manga(1L, SAFE_SOURCE_ID)),
             approvedSourceIds = setOf(SAFE_SOURCE_ID),
@@ -156,7 +156,7 @@ class FamilyModeGateTest {
     }
 
     @Test
-    fun `disabled gate returns entries untouched and never queries`() = runBlocking {
+    fun `disabled gate returns entries untouched and never queries`(): Unit = runBlocking {
         val fixture = Fixture(mangas = emptyMap())
         fixture.preferences.enabled.set(false)
         // The snapshot is assembled on a background scope; wait until the
@@ -176,7 +176,7 @@ class FamilyModeGateTest {
     }
 
     @Test
-    fun `a policy change re-filters live`() = runBlocking {
+    fun `a policy change re-filters live`(): Unit = runBlocking {
         val fixture = Fixture(
             mangas = mapOf(1L to manga(1L, SAFE_SOURCE_ID)),
             approvedSourceIds = emptySet(),
@@ -198,7 +198,7 @@ class FamilyModeGateTest {
     }
 
     @Test
-    fun `filterUpdates uses the same batched fail-closed path`() = runBlocking {
+    fun `filterUpdates uses the same batched fail-closed path`(): Unit = runBlocking {
         val fixture = Fixture(
             mangas = mapOf(
                 1L to manga(1L, SAFE_SOURCE_ID),
