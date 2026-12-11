@@ -441,7 +441,7 @@ private fun AiFixReviewDialog(
         }
         proposal.description?.let {
             add(
-                Row(
+                FieldRow(
                     MetadataField.DESCRIPTION,
                     stringResource(MR.strings.edit_info_description),
                     state.description.truncatedForDisplay(singleLine = false),
