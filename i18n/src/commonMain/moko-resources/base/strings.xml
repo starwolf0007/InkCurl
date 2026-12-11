@@ -1372,4 +1372,8 @@
     <string name="remote_ai_context_series">Series details</string>
     <string name="remote_ai_context_history">Reading history</string>
     <string name="remote_ai_context_genres">Genre preferences</string>
+    <string name="vibe_search">Vibe search</string>
+    <string name="vibe_search_consent_title">Vibe search with AI?</string>
+    <string name="vibe_search_setup_hint">Vibe search uses AI to turn a description — “a cozy cooking manga” — into real titles to look for. It needs AI turned on with your own Gemini API key: Settings → AI.</string>
+    <string name="vibe_search_no_suggestions">AI had no suggestions for that — showing matches for the words as typed.</string>
 </resources>

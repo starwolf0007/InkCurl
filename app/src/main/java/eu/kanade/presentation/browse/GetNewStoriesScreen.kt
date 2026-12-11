@@ -16,12 +16,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -59,12 +61,14 @@ import eu.kanade.presentation.theme.inkSelectedChipColors
 import eu.kanade.presentation.theme.paperBackground
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GetNewStoriesViewModel
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SearchViewModel
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.SourceFilter
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.StorefrontGenre
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.StorefrontState
 import eu.kanade.tachiyomi.util.lang.toTimestampString
 import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.Explore
 import mihon.icons.materialsymbols.rounded.Search
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.manga.model.Manga
@@ -97,6 +101,9 @@ fun GetNewStoriesScreen(
     onClickJumpBackIn: (Long) -> Unit,
     onOpenStorefrontTitle: (Manga) -> Unit,
     onRetryStorefront: () -> Unit,
+    vibeState: GetNewStoriesViewModel.VibeUiState,
+    onVibeSearchClick: () -> Unit,
+    onDismissVibeSetupHint: () -> Unit,
 ) {
     var genre by rememberSaveable { mutableStateOf<StorefrontGenre?>(null) }
     val floatingNavHeight = LocalFloatingNavHeight.current
@@ -178,6 +185,32 @@ fun GetNewStoriesScreen(
                     colors = inkSelectedChipColors(),
                     modifier = Modifier.heightIn(min = 48.dp),
                 )
+                FilterChip(
+                    selected = vibeState.active,
+                    onClick = onVibeSearchClick,
+                    leadingIcon = {
+                        if (vibeState.searching) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                        } else {
+                            Icon(
+                                imageVector = MaterialSymbols.Rounded.Explore,
+                                contentDescription = null,
+                            )
+                        }
+                    },
+                    label = { Text(text = stringResource(MR.strings.vibe_search)) },
+                    colors = inkSelectedChipColors(),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            }
+
+            if (vibeState.noSuggestions) {
+                Text(
+                    text = stringResource(MR.strings.vibe_search_no_suggestions),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
             }
 
             if (state.searchQuery.isNullOrBlank() || state.items.isEmpty()) {
@@ -203,6 +236,19 @@ fun GetNewStoriesScreen(
                 )
             }
         }
+    }
+
+    if (vibeState.showSetupHint) {
+        AlertDialog(
+            onDismissRequest = onDismissVibeSetupHint,
+            title = { Text(text = stringResource(MR.strings.vibe_search)) },
+            text = { Text(text = stringResource(MR.strings.vibe_search_setup_hint)) },
+            confirmButton = {
+                TextButton(onClick = onDismissVibeSetupHint) {
+                    Text(text = stringResource(MR.strings.action_ok))
+                }
+            },
+        )
     }
 }
 

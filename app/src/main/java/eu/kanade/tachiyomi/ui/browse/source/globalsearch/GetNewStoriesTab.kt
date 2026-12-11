@@ -26,6 +26,7 @@ fun Screen.getNewStoriesTab(): TabContent {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val jumpBackIn by viewModel.jumpBackIn.collectAsStateWithLifecycle()
     val storefront by viewModel.storefront.collectAsStateWithLifecycle()
+    val vibeState by viewModel.vibeState.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val openFailed = stringResource(MR.strings.storefront_open_failed)
@@ -63,6 +64,9 @@ fun Screen.getNewStoriesTab(): TabContent {
                     }
                 },
                 onRetryStorefront = viewModel::refreshStorefront,
+                vibeState = vibeState,
+                onVibeSearchClick = viewModel::onVibeSearchClick,
+                onDismissVibeSetupHint = viewModel::dismissVibeSetupHint,
             )
         },
     )

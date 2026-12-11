@@ -125,7 +125,7 @@ abstract class SearchViewModel(
         preferences.globalSearchFilterState.toggle()
     }
 
-    fun search() {
+    open fun search() {
         val query = state.value.searchQuery
         val sourceFilter = state.value.sourceFilter
 
@@ -179,6 +179,70 @@ abstract class SearchViewModel(
                         if (isActive) {
                             updateItem(source, SearchItemResult.Error(e))
                         }
+                    }
+                }
+            }
+                .awaitAll()
+        }
+    }
+
+    /**
+     * Records that an external flow (vibe search) already presented results
+     * for [query] under the current filter, so a later plain [search] for the
+     * same pair is a no-op instead of silently re-running, and a plain search
+     * for a different query is not mistaken for a repeat.
+     */
+    protected fun noteExternalSearch(query: String?) {
+        lastQuery = query
+        lastSourceFilter = state.value.sourceFilter
+    }
+
+    /**
+     * Searches several queries across the selected sources and merges the
+     * hits per source (first occurrence wins on duplicate URLs). Used by vibe
+     * search, where one user description fans out into several real title
+     * queries; the results are ordinary search results.
+     */
+    protected fun searchQueries(queries: List<String>) {
+        val cleanQueries = queries.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanQueries.isEmpty()) return
+
+        searchJob?.cancel()
+
+        searchJob = viewModelScope.launch(Dispatchers.IO) {
+            val sources = getSelectedSources()
+
+            updateItems(
+                sources.associateWith { SearchItemResult.Loading },
+            )
+
+            sources.map { source ->
+                async {
+                    var failure: Exception? = null
+                    val titles = mutableListOf<Manga>()
+                    for (query in cleanQueries) {
+                        try {
+                            val page = withContext(coroutineDispatcher) {
+                                source.getSearchManga(1, query, source.getFilterList())
+                            }
+                            titles += page.mangas.map { it.toDomainManga(source.id) }
+                        } catch (e: Exception) {
+                            if (failure == null) failure = e
+                        }
+                    }
+
+                    if (isActive) {
+                        val merged = titles
+                            .distinctBy { it.url }
+                            .let { networkToLocalManga(it) }
+                        updateItem(
+                            source,
+                            if (merged.isEmpty() && failure != null) {
+                                SearchItemResult.Error(failure)
+                            } else {
+                                SearchItemResult.Success(merged)
+                            },
+                        )
                     }
                 }
             }

@@ -10,12 +10,16 @@ import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.source.interactor.GetSourceTags
 import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.presentation.components.RemoteAiConsent
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.util.system.isOnline
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +32,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import tachiyomi.domain.ai.AiConsentDeclined
+import tachiyomi.domain.ai.VibeSearch
 import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.manga.interactor.GetFavorites
@@ -35,6 +41,7 @@ import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.i18n.MR
 
 /**
  * Search VM for the Get New Stories tab. Subclasses [SearchViewModel] (rather than replacing
@@ -57,6 +64,8 @@ class GetNewStoriesViewModel(
     private val getFavorites: GetFavorites,
     private val storefrontFeed: StorefrontFeed,
     private val context: Context,
+    private val vibeSearch: VibeSearch,
+    private val remoteAiConsent: RemoteAiConsent,
 ) : SearchViewModel(
     initialState = State(sourceFilter = SourceFilter.All),
     sourcePreferences = sourcePreferences,
@@ -135,6 +144,93 @@ class GetNewStoriesViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000, replayExpirationMillis = 0), StorefrontState())
 
     fun refreshStorefront() = storefrontRefresh.update { it + 1 }
+
+    /**
+     * Vibe search state for the Discover search row. [active] is the chip's
+     * selected state; the actual AI call happens in [search] while active.
+     */
+    data class VibeUiState(
+        val active: Boolean = false,
+        val searching: Boolean = false,
+        val showSetupHint: Boolean = false,
+        val noSuggestions: Boolean = false,
+    )
+
+    private val _vibeState = MutableStateFlow(VibeUiState())
+    val vibeState: StateFlow<VibeUiState> = _vibeState
+
+    private var vibeJob: Job? = null
+    private var lastVibeQuery: String? = null
+    private var lastVibeTitles: List<String> = emptyList()
+
+    /**
+     * Toggles vibe search. With AI unavailable the chip does not arm: the UI
+     * explains that AI has to be enabled with a key in Settings → AI first,
+     * and nothing else happens.
+     */
+    fun onVibeSearchClick() {
+        val current = _vibeState.value
+        when {
+            current.active -> _vibeState.update { it.copy(active = false, noSuggestions = false) }
+            !vibeSearch.isAvailable -> _vibeState.update { it.copy(showSetupHint = true) }
+            else -> _vibeState.update { it.copy(active = true, noSuggestions = false) }
+        }
+    }
+
+    fun dismissVibeSetupHint() {
+        _vibeState.update { it.copy(showSetupHint = false) }
+    }
+
+    /**
+     * While vibe search is active, a search first asks the AI (through the
+     * consent gate) for real titles matching the typed description, then
+     * searches those titles across the sources like any other search.
+     * Declining the consent prompt, an engine failure, or an answer with no
+     * usable titles all fall back to the plain literal search — declining
+     * sends nothing, ever.
+     */
+    override fun search() {
+        val query = state.value.searchQuery
+        if (!_vibeState.value.active || query.isNullOrBlank()) {
+            super.search()
+            return
+        }
+
+        // A filter change re-runs search() for the same description: reuse
+        // the already-consented titles instead of prompting again.
+        if (query == lastVibeQuery && lastVibeTitles.isNotEmpty()) {
+            noteExternalSearch(query)
+            searchQueries(lastVibeTitles)
+            return
+        }
+
+        vibeJob?.cancel()
+        vibeJob = viewModelScope.launch {
+            _vibeState.update { it.copy(searching = true, noSuggestions = false) }
+            try {
+                val titles = vibeSearch.search(query) { destination, prompt ->
+                    remoteAiConsent.authorize(destination, prompt, MR.strings.vibe_search_consent_title)
+                }
+                lastVibeQuery = query
+                lastVibeTitles = titles
+                if (titles.isEmpty()) {
+                    _vibeState.update { it.copy(noSuggestions = true) }
+                    super.search()
+                } else {
+                    noteExternalSearch(query)
+                    searchQueries(titles)
+                }
+            } catch (e: AiConsentDeclined) {
+                super.search()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                super.search()
+            } finally {
+                _vibeState.update { it.copy(searching = false) }
+            }
+        }
+    }
 
     // Untapped recommendations are not inserted into the reader's database.
     suspend fun openStorefrontTitle(manga: Manga): Manga = materializeTitle(manga)
