@@ -207,7 +207,10 @@ object DiagnosticsReportBuilder {
             )
         }
         val failing = outcomes.filter { it.isDeadOrFailing }
-        val healthy = outcomes.count { it.isSuccess }
+        // Count by category, not isSuccess: the classifier also marks SLOW
+        // outcomes as success, and slow sources must land in the warning
+        // branch below instead of reading as fully healthy.
+        val healthy = outcomes.count { it.category == SourceHealthCategory.HEALTHY }
         val details = outcomes.map {
             "${it.sourceName} (${it.category.name}): ${it.sanitizedSummary} [${it.sanitizedTarget ?: "no-url"}]"
         }

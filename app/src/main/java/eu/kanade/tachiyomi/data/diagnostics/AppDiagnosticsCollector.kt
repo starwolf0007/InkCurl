@@ -88,6 +88,7 @@ class AppDiagnosticsCollector(
                 totalCount = ringEntries.size,
                 errorCount = ringEntries.count {
                     it.category == WebGpuDiagnosticRingBuffer.Category.UNC_CAPTURED_ERROR ||
+                        it.category == WebGpuDiagnosticRingBuffer.Category.SHADER_COMPILATION ||
                         it.category == WebGpuDiagnosticRingBuffer.Category.DEVICE_LOST
                 },
                 recentLines = ringEntries.takeLast(25).map { entry ->

@@ -121,6 +121,16 @@ class DiagnosticsReportBuilderTest {
             DiagnosticCheckStatus.OK,
             build(sourceOutcomes = healthy).check(DiagnosticCheckId.SOURCE_HEALTH).status,
         )
+        // SLOW counts as classifier success, but a healthy+slow scan is a
+        // warning, not an all-healthy OK.
+        val healthyAndSlow = listOf(
+            outcome("Fine", success = true, category = SourceHealthCategory.HEALTHY, countAsFailure = false),
+            outcome("Slow", success = true, category = SourceHealthCategory.SLOW, countAsFailure = false),
+        )
+        assertEquals(
+            DiagnosticCheckStatus.WARNING,
+            build(sourceOutcomes = healthyAndSlow).check(DiagnosticCheckId.SOURCE_HEALTH).status,
+        )
     }
 
     @Test
