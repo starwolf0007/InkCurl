@@ -44,6 +44,13 @@ class MangaRepositoryImpl(
             .awaitAsOne()
     }
 
+    override suspend fun getMangasByIds(ids: List<Long>): List<Manga> {
+        if (ids.isEmpty()) return emptyList()
+        return database.mangaQueries
+            .getMangasByIds(ids, MangaMapper::mapManga)
+            .awaitAsList()
+    }
+
     override fun getMangaByIdAsFlow(id: Long): Flow<Manga> {
         return database.mangaQueries
             .getMangaById(id, MangaMapper::mapManga)

@@ -9,6 +9,7 @@ SELECT
     manga.user_favorite_at IS NOT NULL AS favorite,
     manga.state_cover_last_modified AS coverLastModified,
     chapter.remote_chapter_number AS chapterNumber,
+    chapter.user_last_page_read AS lastPageRead,
     history.read_at AS readAt,
     history.read_duration AS readDuration,
     max_read.read_at AS maxReadAt,
@@ -37,7 +38,8 @@ favorite,
 coverLastModified,
 chapterNumber,
 readAt,
-readDuration
+readDuration,
+lastPageRead
 FROM historyView
 WHERE historyView.readAt > 0
 AND maxReadAtChapterId = historyView.chapterId
