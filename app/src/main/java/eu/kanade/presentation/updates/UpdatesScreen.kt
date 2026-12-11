@@ -3,18 +3,23 @@ package eu.kanade.presentation.updates
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastAny
@@ -123,7 +128,59 @@ fun UpdateScreen(
                     tachiyomi.presentation.core.components.adaptive.AdaptiveContentContainer {
                         val floatingNavHeight = eu.kanade.presentation.theme.LocalFloatingNavHeight.current
                         val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+                        val listState = rememberLazyListState()
+                        val density = LocalDensity.current
+                        val tuckThresholdPx = with(density) { UPDATES_TUCK_THRESHOLD_DP.dp.roundToPx() }
+                        val untuckThresholdPx = with(density) { UPDATES_UNTUCK_HYSTERESIS_DP.dp.roundToPx() }
+
+                        var lastCompact by rememberSaveable { mutableStateOf(false) }
+                        var expandedWhileTuckedList by rememberSaveable { mutableStateOf(emptyList<String>()) }
+
+                        val isScrolledCompact by remember(
+                            listState,
+                            tuckThresholdPx,
+                            untuckThresholdPx,
+                            state.selectionMode,
+                        ) {
+                            derivedStateOf {
+                                computeUpdatesScrolledCompact(
+                                    firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                                    firstVisibleItemScrollOffsetPx = listState.firstVisibleItemScrollOffset,
+                                    tuckThresholdPx = tuckThresholdPx,
+                                    untuckThresholdPx = untuckThresholdPx,
+                                    previouslyCompact = lastCompact,
+                                    selectionMode = state.selectionMode,
+                                )
+                            }
+                        }
+
+                        LaunchedEffect(isScrolledCompact, state.selectionMode) {
+                            if (!state.selectionMode) {
+                                lastCompact = isScrolledCompact
+                            }
+                            if (!isScrolledCompact && expandedWhileTuckedList.isNotEmpty()) {
+                                expandedWhileTuckedList = emptyList()
+                            }
+                        }
+
+                        val rawUiModels = state.getUiModel()
+                        val expandedWhileTuckedSet = remember(expandedWhileTuckedList) {
+                            expandedWhileTuckedList.toSet()
+                        }
+                        val visibleUiModels = remember(
+                            rawUiModels,
+                            isScrolledCompact,
+                            expandedWhileTuckedSet,
+                        ) {
+                            filterTuckedUpdatesUiModels(
+                                uiModels = rawUiModels,
+                                isScrolledCompact = isScrolledCompact,
+                                manuallyExpandedGroups = expandedWhileTuckedSet,
+                            )
+                        }
+
                         FastScrollLazyColumn(
+                            state = listState,
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                                 start = contentPadding.calculateLeftPadding(layoutDirection),
                                 top = contentPadding.calculateTopPadding(),
@@ -134,8 +191,17 @@ fun UpdateScreen(
                             updatesLastUpdatedItem(lastUpdated)
 
                             updatesUiItems(
-                                uiModels = state.getUiModel(),
+                                uiModels = visibleUiModels,
                                 selectionMode = state.selectionMode,
+                                isScrolledCompact = isScrolledCompact,
+                                expandedWhileTucked = expandedWhileTuckedSet,
+                                onToggleCompactGroup = { groupKey ->
+                                    expandedWhileTuckedList = if (groupKey in expandedWhileTuckedList) {
+                                        expandedWhileTuckedList - groupKey
+                                    } else {
+                                        expandedWhileTuckedList + groupKey
+                                    }
+                                },
                                 onUpdateSelected = onUpdateSelected,
                                 onClickCover = onClickCover,
                                 onClickUpdate = onOpenChapter,

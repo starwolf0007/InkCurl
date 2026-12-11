@@ -2,6 +2,7 @@ package eu.kanade.presentation.updates
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -84,6 +85,9 @@ internal fun LazyListScope.updatesLastUpdatedItem(
 internal fun LazyListScope.updatesUiItems(
     uiModels: List<UpdatesUiModel>,
     selectionMode: Boolean,
+    isScrolledCompact: Boolean = false,
+    expandedWhileTucked: Set<String> = emptySet(),
+    onToggleCompactGroup: (String) -> Unit = {},
     onUpdateSelected: (UpdatesItem, Boolean, Boolean) -> Unit,
     onClickCover: (UpdatesItem) -> Unit,
     onClickUpdate: (UpdatesItem) -> Unit,
@@ -117,10 +121,15 @@ internal fun LazyListScope.updatesUiItems(
                 )
             }
             is UpdatesUiModel.TitleHeader -> {
+                val expandedInCompactMode = isScrolledCompact && item.groupKey in expandedWhileTucked
+                val compactTucked = isScrolledCompact && !expandedInCompactMode
                 UpdatesTitleHeader(
                     modifier = Modifier.animateItem(),
                     titleHeader = item,
                     selectionMode = selectionMode,
+                    compactTucked = compactTucked,
+                    isScrolledCompact = isScrolledCompact,
+                    expandedInCompactMode = expandedInCompactMode,
                     onClickCover = { onClickCover(item.item) }.takeIf { !selectionMode },
                     onDownloadAll = {
                         onDownloadChapter(
@@ -130,7 +139,13 @@ internal fun LazyListScope.updatesUiItems(
                             ChapterDownloadAction.START,
                         )
                     }.takeIf { !selectionMode },
-                    onToggle = { onToggleTitleGroup(item.groupKey) },
+                    onToggle = {
+                        if (isScrolledCompact) {
+                            onToggleCompactGroup(item.groupKey)
+                        } else {
+                            onToggleTitleGroup(item.groupKey)
+                        }
+                    },
                 )
             }
             is UpdatesUiModel.GroupToggle -> {
@@ -183,12 +198,16 @@ internal fun LazyListScope.updatesUiItems(
  * One title's header row within a date section: whole true-shape cover, the title,
  * a caption pill with the new-chapter count (state lives in the caption, never on
  * the art), one Download-all action for the whole group, and the expand chevron.
- * Tapping the row toggles the group between newest-few and all chapters.
+ * When [compactTucked] is active while scrolled, renders as a single-row compact card
+ * that expands its chapter rows in place on tap.
  */
 @Composable
 private fun UpdatesTitleHeader(
     titleHeader: UpdatesUiModel.TitleHeader,
     selectionMode: Boolean,
+    compactTucked: Boolean,
+    isScrolledCompact: Boolean,
+    expandedInCompactMode: Boolean,
     onClickCover: (() -> Unit)?,
     onDownloadAll: (() -> Unit)?,
     onToggle: () -> Unit,
@@ -198,8 +217,9 @@ private fun UpdatesTitleHeader(
     var coverAspect by remember(update.mangaId) { mutableFloatStateOf(COVER_PLACEHOLDER_ASPECT) }
     val chapterCount = titleHeader.chapters.size
     // Mirrors COLLAPSED_GROUP_SIZE in UpdatesViewModel: at or below it every chapter
-    // is already visible, so the header has nothing to toggle.
-    val collapsible = chapterCount > 3
+    // is already visible, so in non-compact mode the header only toggles > 3 chapters;
+    // when compact-tucked on scroll, tapping any tucked card expands it in place.
+    val collapsible = isScrolledCompact || chapterCount > 3
     val hasUndownloaded = titleHeader.chapters.any {
         it.downloadStateProvider() == Download.State.NOT_DOWNLOADED
     }
@@ -207,7 +227,7 @@ private fun UpdatesTitleHeader(
     Row(
         modifier = modifier
             .clickable(enabled = !selectionMode && collapsible, onClick = onToggle)
-            .height(76.dp)
+            .height(if (compactTucked) 58.dp else 76.dp)
             .padding(horizontal = MaterialTheme.padding.medium),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -228,27 +248,41 @@ private fun UpdatesTitleHeader(
         ) {
             Text(
                 text = update.mangaTitle,
-                maxLines = 2,
+                maxLines = if (compactTucked) 1 else 2,
                 style = MaterialTheme.typography.titleSmall,
                 overflow = TextOverflow.Ellipsis,
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(if (compactTucked) 2.dp else 4.dp))
 
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                shape = MaterialTheme.shapes.small,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = pluralStringResource(
-                        MR.plurals.updates_group_new_chapters,
-                        chapterCount,
-                        chapterCount,
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Text(
+                        text = pluralStringResource(
+                            MR.plurals.updates_group_new_chapters,
+                            chapterCount,
+                            chapterCount,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+                if (compactTucked) {
+                    Text(
+                        text = stringResource(MR.strings.updates_tap_to_expand),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
@@ -265,11 +299,12 @@ private fun UpdatesTitleHeader(
         }
 
         if (!selectionMode && collapsible) {
+            val rotated = if (isScrolledCompact) expandedInCompactMode else titleHeader.expanded
             Icon(
                 imageVector = MaterialSymbols.Rounded.ExpandMore,
                 contentDescription = null,
                 modifier = Modifier.graphicsLayer {
-                    rotationZ = if (titleHeader.expanded) 180f else 0f
+                    rotationZ = if (rotated) 180f else 0f
                 },
             )
         }

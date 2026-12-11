@@ -8,8 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -38,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +70,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import eu.kanade.tachiyomi.ui.library.LibraryItem
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.CollectionsBookmark
@@ -272,15 +280,34 @@ fun LibraryShelfView(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
         ) {
-            ShelfCoverDeck(
-                items = items,
-                coercedIndex = coercedIndex,
-                magazineIds = magazineIds,
-                getLearnedAspect = getLearnedAspect,
-                onAspectLearned = onAspectLearned,
-                onActiveIndexChange = onActiveIndexChange,
-                onTapCover = onTapCover,
-            )
+            // Shelf-by-posture (Road to 2.0): a wide window — foldable open or
+            // tablet — gets the Netflix-style rail of big covers; a narrow one
+            // (phone / folded cover screen) keeps the single hero deck. The
+            // decision uses the width this pane actually gets, so the two-pane
+            // detail layout falls back to the deck in its narrower start pane.
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (shelfUsesRail(maxWidth.value, items.size)) {
+                    ShelfCoverRail(
+                        items = items,
+                        coercedIndex = coercedIndex,
+                        getLearnedAspect = getLearnedAspect,
+                        onAspectLearned = onAspectLearned,
+                        onActiveIndexChange = onActiveIndexChange,
+                        onTapCover = onTapCover,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    ShelfCoverDeck(
+                        items = items,
+                        coercedIndex = coercedIndex,
+                        magazineIds = magazineIds,
+                        getLearnedAspect = getLearnedAspect,
+                        onAspectLearned = onAspectLearned,
+                        onActiveIndexChange = onActiveIndexChange,
+                        onTapCover = onTapCover,
+                    )
+                }
+            }
 
             ShelfMetadataCard(
                 item = activeItem,
@@ -515,6 +542,158 @@ private fun ShelfCoverDeck(
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
+                }
+            }
+        }
+    }
+}
+
+/** Shelf-by-posture decision: the rail needs a genuinely wide pane and enough books to fill it. */
+internal fun shelfUsesRail(paneWidthDp: Float, itemCount: Int): Boolean =
+    paneWidthDp >= 600f && itemCount >= 3
+
+/** How many cover slots the rail aims to show at once for a pane width. */
+internal fun shelfRailVisibleTarget(paneWidthDp: Float): Int = when {
+    paneWidthDp >= 950f -> 5
+    paneWidthDp >= 700f -> 4
+    else -> 3
+}
+
+/** Index of the item whose centre sits closest to the viewport centre, or null when empty. */
+internal fun shelfRailCenteredIndex(
+    itemIndices: List<Int>,
+    itemCentersPx: List<Int>,
+    viewportCenterPx: Int,
+): Int? {
+    if (itemIndices.isEmpty() || itemIndices.size != itemCentersPx.size) return null
+    var best = 0
+    var bestDistance = Int.MAX_VALUE
+    for (i in itemCentersPx.indices) {
+        val distance = abs(itemCentersPx[i] - viewportCenterPx)
+        if (distance < bestDistance) {
+            bestDistance = distance
+            best = i
+        }
+    }
+    return itemIndices[best]
+}
+
+/**
+ * Wide-window Shelf: a horizontal rail of big true-shape covers (Netflix-style,
+ * about five across on a tablet, fewer in a narrower pane). The active book sits
+ * centred at full size with its neighbours slightly smaller beside it; tapping a
+ * neighbour centres it, tapping the centred book opens it. Emphasis is size and
+ * shadow only — the art itself stays clean and uncropped. Only visible covers
+ * are composed, so the rail stays light on 6 GB tablets.
+ */
+@Composable
+private fun ShelfCoverRail(
+    items: List<LibraryItem>,
+    coercedIndex: Int,
+    getLearnedAspect: (Long) -> Float?,
+    onAspectLearned: (Long, Float) -> Unit,
+    onActiveIndexChange: (Int) -> Unit,
+    onTapCover: (LibraryItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val railWidth = maxWidth
+        val slotWidth = railWidth / shelfRailVisibleTarget(railWidth.value)
+        val coverHeight = 300.dp
+        val coverShape = RoundedCornerShape(12.dp)
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = coercedIndex)
+        val scope = rememberCoroutineScope()
+        val currentIndex by rememberUpdatedState(coercedIndex)
+        val currentOnIndexChange by rememberUpdatedState(onActiveIndexChange)
+
+        // Once scrolling settles, the cover nearest the centre becomes active
+        // so the metadata card below the rail follows the rail.
+        LaunchedEffect(listState) {
+            snapshotFlow { listState.isScrollInProgress }
+                .distinctUntilChanged()
+                .filter { !it }
+                .collect {
+                    val layout = listState.layoutInfo
+                    val centered = shelfRailCenteredIndex(
+                        itemIndices = layout.visibleItemsInfo.map { it.index },
+                        itemCentersPx = layout.visibleItemsInfo.map { it.offset + it.size / 2 },
+                        viewportCenterPx = (layout.viewportStartOffset + layout.viewportEndOffset) / 2,
+                    )
+                    if (centered != null && centered != currentIndex) {
+                        currentOnIndexChange(centered)
+                    }
+                }
+        }
+
+        LazyRow(
+            state = listState,
+            flingBehavior = rememberSnapFlingBehavior(listState),
+            contentPadding = PaddingValues(horizontal = (railWidth - slotWidth) / 2),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(320.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                val isActive = index == coercedIndex
+                val aspect = (getLearnedAspect(item.id) ?: 0.68f).coerceIn(0.45f, 1.6f)
+                var itemCoverWidth = coverHeight * aspect
+                var itemCoverHeight = coverHeight
+                if (itemCoverWidth > slotWidth - 16.dp) {
+                    itemCoverWidth = slotWidth - 16.dp
+                    itemCoverHeight = itemCoverWidth / aspect
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(slotWidth)
+                        .height(320.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(itemCoverWidth)
+                            .height(itemCoverHeight)
+                            .graphicsLayer {
+                                val scale = if (isActive) 1f else 0.9f
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                            .shadow(
+                                elevation = if (isActive) 12.dp else 4.dp,
+                                shape = coverShape,
+                            )
+                            .clip(coverShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh, coverShape)
+                            .semantics {
+                                selected = isActive
+                                role = Role.Button
+                            }
+                            .clickable {
+                                if (isActive) {
+                                    onTapCover(item)
+                                } else {
+                                    onActiveIndexChange(index)
+                                    scope.launch { listState.animateScrollToItem(index) }
+                                }
+                            },
+                    ) {
+                        AsyncImage(
+                            model = item.libraryManga.manga.toCoverModel(),
+                            contentDescription = item.libraryManga.manga.title,
+                            contentScale = ContentScale.Fit,
+                            onSuccess = { state ->
+                                val image = state.result.image
+                                if (image.width > 0 && image.height > 0) {
+                                    onAspectLearned(
+                                        item.id,
+                                        image.width.toFloat() / image.height.toFloat(),
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }

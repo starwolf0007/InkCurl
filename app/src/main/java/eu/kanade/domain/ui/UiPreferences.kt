@@ -45,6 +45,10 @@ class UiPreferences(
 
     val floatingNavCollapsed: Preference<Boolean> = preferenceStore.getBoolean("pref_floating_nav_collapsed", false)
 
+    val thumbDeckEnabled: Preference<Boolean> = preferenceStore.getBoolean("pref_thumb_deck_enabled", true)
+
+    val thumbDeckAutoHide: Preference<Boolean> = preferenceStore.getBoolean("pref_thumb_deck_auto_hide", true)
+
     companion object {
         fun dateFormat(format: String): DateTimeFormatter = when (format) {
             "" -> DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT)
