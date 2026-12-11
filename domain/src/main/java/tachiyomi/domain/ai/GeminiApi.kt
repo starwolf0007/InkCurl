@@ -51,7 +51,19 @@ data class GeminiModel(val id: String, val displayName: String)
 
 class GeminiApiException(val statusCode: Int, message: String) : IOException(message)
 
-/** Stateless generateContent calls; API keys are sent in a header, never in the URL. */
+/**
+ * Stateless generateContent calls; API keys are sent in the `x-goog-api-key`
+ * header, never in the URL and never as an OAuth Bearer token.
+ *
+ * Keys are normalized by removing ALL whitespace before use. API keys are
+ * single tokens, so any whitespace in the stored value is paste damage
+ * (AI Studio's key display wraps long keys, and a copied line break survives
+ * a plain trim when it lands mid-key). A damaged AQ. authorization key is
+ * not merely rejected as invalid: Google answers 401 UNAUTHENTICATED with
+ * reason ACCESS_TOKEN_TYPE_UNSUPPORTED, the same response an unrecognized
+ * AQ. token gets, which makes the failure look like an auth-form problem
+ * when the credential itself is what is broken.
+ */
 class GeminiApi(
     private val client: OkHttpClient,
     private val baseUrl: HttpUrl = "https://generativelanguage.googleapis.com/v1beta/".toHttpUrl(),
@@ -60,7 +72,7 @@ class GeminiApi(
 
     /** The catalog describes listed capability, not successful inference, quota or billing. */
     fun listTextModels(apiKey: String, forceRefresh: Boolean = false): List<GeminiModel> {
-        val key = apiKey.trim()
+        val key = normalizeKey(apiKey)
         require(key.isNotBlank()) { "Gemini API key is not configured." }
         val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
         val cacheKey = CatalogKey(client, baseUrl.toString(), digest)
@@ -131,7 +143,7 @@ class GeminiApi(
     )
 
     private fun generate(parts: List<JsonObject>, apiKey: String, rawModel: String, allowFallback: Boolean): GeminiText {
-        val key = apiKey.trim()
+        val key = normalizeKey(apiKey)
         require(key.isNotBlank()) { "Gemini API key is not configured." }
         val automatic = GeminiModels.isAutomatic(rawModel)
         val selected = GeminiModels.resolve(rawModel)
@@ -195,6 +207,9 @@ class GeminiApi(
         throw checkNotNull(lastError)
     }
 
+    /** API keys are single tokens; any whitespace in the value is paste damage. See the class doc. */
+    private fun normalizeKey(apiKey: String): String = apiKey.filterNot { it.isWhitespace() }
+
     private fun apiError(code: Int, body: String, model: String?): GeminiApiException {
         val error = runCatching { json.parseToJsonElement(body).jsonObject["error"]?.jsonObject }.getOrNull()
         fun safeCode(value: String?) = value?.takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{0,79}")) }
@@ -208,7 +223,8 @@ class GeminiApi(
         val message = when (code) {
             400 -> "Gemini rejected the request. Check the API key, model ID and project configuration."
             404 -> "Gemini model ${model ?: "catalog"} is unavailable. Load models for this API key or choose Automatic."
-            401, 403 -> "Gemini authentication or access failed. Check the API key and project permissions."
+            401 -> "Gemini did not accept this API key. Re-paste the complete key; for AQ. keys, its API restriction must allow the Generative Language API, not only the Gemini API."
+            403 -> "Gemini authentication or access failed. Check the API key and project permissions."
             429 -> "Gemini quota or rate limit reached. Check the project's quota before retrying."
             500, 503 -> "Gemini is temporarily unavailable. Retry later or select another listed model."
             else -> "Gemini request failed. Check the project's API configuration."

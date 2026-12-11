@@ -286,4 +286,40 @@ class GeminiApiTest {
         assertThrows(GeminiApiException::class.java) { api.generateText("Fixture", "fixture-key", "auto") }
         assertEquals(3, requests.size)
     }
+
+    @Test
+    fun `catalog requests carry the key only in the x-goog-api-key header`() {
+        val api = GeminiApi(client(catalogResponse = null) { 200 to catalog(GeminiModels.DEFAULT) })
+        api.listTextModels("fixture-key")
+        val request = requests.single()
+        assertEquals("GET", request.method)
+        assertEquals("fixture-key", request.header("x-goog-api-key"))
+        assertEquals(null, request.header("Authorization"))
+        assertEquals(null, request.url.queryParameter("key"))
+        assertFalse(request.url.toString().contains("fixture-key"))
+    }
+
+    @Test
+    fun `connection test carries the key only in the x-goog-api-key header`() {
+        val api = GeminiApi(client { 200 to success })
+        api.testConnection("fixture-key", "gemini-3.6-flash")
+        val request = requests.single { it.method == "POST" }
+        assertEquals("fixture-key", request.header("x-goog-api-key"))
+        assertEquals(null, request.header("Authorization"))
+        assertEquals(null, request.url.queryParameter("key"))
+        assertFalse(request.url.toString().contains("fixture-key"))
+    }
+
+    @Test
+    fun `key pasted with interior whitespace is normalized before it reaches the wire`() {
+        val api = GeminiApi(client(catalogResponse = null) { request ->
+            if (request.method == "GET") 200 to catalog(GeminiModels.DEFAULT) else 200 to success
+        })
+        api.listTextModels(" fix\nture key ")
+        api.generateText("Fixture", " fix\nture key ", "gemini-3.6-flash")
+        assertEquals(2, requests.size)
+        assertTrue(requests.all { it.header("x-goog-api-key") == "fixturekey" })
+        assertTrue(requests.all { it.header("Authorization") == null })
+        assertThrows(IllegalArgumentException::class.java) { api.listTextModels("  \n  ") }
+    }
 }
