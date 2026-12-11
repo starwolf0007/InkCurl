@@ -83,6 +83,9 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,8 +106,10 @@ import eu.kanade.presentation.theme.warmProgressTrackColor
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.presentation.util.relativeTimeSpanString
 import eu.kanade.tachiyomi.ui.library.LibraryItem
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.sign
 import mihon.icons.materialsymbols.MaterialSymbols
@@ -548,7 +553,14 @@ fun LibraryHomeContent(
                     viewMode = viewMode,
                     onChipChange = onChipChange,
                     onViewModeChange = onViewModeChange,
-                    modifier = Modifier.padding(top = 8.dp),
+                    // Grid mode floats the chips as their own row beneath the
+                    // pill bar; give that row the same glass backing as the
+                    // bar so unselected (transparent-container) chip labels
+                    // stay readable over the covers scrolling beneath.
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .glassChrome(RoundedCornerShape(24.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             }
         }
@@ -865,9 +877,16 @@ private fun ContinueReadingDeck(
     val revealRangePx = with(density) { 170.dp.toPx() }
     val liftClampPx = with(density) { 26.dp.toPx() }
 
+    // One direction convention, mirrored in RTL: the deck's logic (fan,
+    // flick direction, flight) runs in logical LTR coordinates, and dirSign
+    // converts to physical pixels — in RTL the next card peeks on the left,
+    // a next-flick travels right, and the arrows swap sides and chevrons.
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val dirSign = if (isRtl) -1f else 1f
+
     // End resistance: the first card dragged right (and the last dragged
     // left) trails the finger at 0.35x, so it reads as "no more cards that
-    // way" and always springs home.
+    // way" and always springs home. Takes logical (LTR) coordinates.
     fun resisted(raw: Float): Float = when {
         index == 0 && raw > 0f -> raw * 0.35f
         index == entries.lastIndex && raw < 0f -> raw * 0.35f
@@ -912,35 +931,51 @@ private fun ContinueReadingDeck(
             }
             return
         }
+        if (isFlying) return
         isFlying = true
         scope.launch {
             // Flyaway distance: half the stage plus the card's full width and
             // margin, so the card fully exits at any size (prototype fly-left /
             // fly-right: translateX(±(50vw + 115%)) with rotate(∓26deg) and a
-            // slight upward arc).
+            // slight upward arc). dragX is physical, so the target carries
+            // dirSign; flyRotation stays in logical units (rendered × dirSign).
             val distance = stageWidthPx / 2f + with(density) { 240.dp.toPx() }
             flyDistancePx = distance
-            launch {
-                flyRotation.animateTo(
-                    targetValue = if (dir > 0) -26f else 26f,
+            var completed = false
+            try {
+                launch {
+                    flyRotation.animateTo(
+                        targetValue = if (dir > 0) -26f else 26f,
+                        animationSpec = tween(durationMillis = 500, easing = DeckFlyEasing),
+                    )
+                }
+                launch {
+                    dragY.animateTo(
+                        targetValue = -liftClampPx,
+                        animationSpec = tween(durationMillis = 500, easing = DeckFlyEasing),
+                    )
+                }
+                dragX.animateTo(
+                    targetValue = (if (dir > 0) -distance else distance) * dirSign,
                     animationSpec = tween(durationMillis = 500, easing = DeckFlyEasing),
                 )
+                completed = true
+            } finally {
+                // The flight lock releases on cancellation as well as on
+                // completion — a cancelled flight (e.g. the composable
+                // leaving composition mid-flight) must never strand the
+                // arrows and title tap disabled. The index commits only
+                // for a flight that actually completed.
+                withContext(NonCancellable) {
+                    if (completed) {
+                        activeIndex = target
+                    }
+                    dragX.snapTo(0f)
+                    dragY.snapTo(0f)
+                    flyRotation.snapTo(0f)
+                }
+                isFlying = false
             }
-            launch {
-                dragY.animateTo(
-                    targetValue = -liftClampPx,
-                    animationSpec = tween(durationMillis = 500, easing = DeckFlyEasing),
-                )
-            }
-            dragX.animateTo(
-                targetValue = if (dir > 0) -distance else distance,
-                animationSpec = tween(durationMillis = 500, easing = DeckFlyEasing),
-            )
-            activeIndex = target
-            dragX.snapTo(0f)
-            dragY.snapTo(0f)
-            flyRotation.snapTo(0f)
-            isFlying = false
         }
     }
 
@@ -950,13 +985,21 @@ private fun ContinueReadingDeck(
             style = SectionHeaderStyle,
             modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
         )
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(288.dp)
                 .onSizeChanged { stageWidthPx = it.width.toFloat() },
             contentAlignment = androidx.compose.ui.Alignment.Center,
         ) {
+            // Zero overlays on cover art: at rest, no cover may reach the
+            // prev/next arrows (48 dp button + 4 dp edge padding + 4 dp gap
+            // at each side). The binding case is the ±1 neighbour: its fan
+            // offset (20 dp) plus its scaled half-width (cardW × 0.955 / 2)
+            // must stay inside the stage half minus the 56 dp arrow zone.
+            // Only narrow windows actually shrink the card; typical phones
+            // and tablets keep the full 204 dp.
+            val maxCardWidth = ((maxWidth - 152.dp) / 0.955f).coerceIn(96.dp, 204.dp)
             // Farthest cards first so the top card draws last (prototype
             // z-order: top 5, ±1 at 4, ±2 at 3).
             for (rel in listOf(2, -2, 1, -1, 0)) {
@@ -964,7 +1007,8 @@ private fun ContinueReadingDeck(
                 if (cardIndex !in entries.indices) continue
                 val entry = entries[cardIndex]
                 val isTop = rel == 0
-                val eff = resisted(dragX.value)
+                // dragX is physical; the deck logic runs on logical (LTR) dx.
+                val eff = resisted(dragX.value * dirSign)
 
                 var fanXPx = 0f
                 var fanRotation = 0f
@@ -994,7 +1038,7 @@ private fun ContinueReadingDeck(
                         fanScale += prog * 0.032f
                         fanAlpha += (1f - fanAlpha) * prog
                     }
-                    fanXPx = with(density) { fanXDp.dp.toPx() }
+                    fanXPx = with(density) { fanXDp.dp.toPx() } * dirSign
                 }
 
                 val topRotation = if (isFlying) {
@@ -1013,7 +1057,11 @@ private fun ContinueReadingDeck(
 
                 val gestureModifier = if (isTop) {
                     Modifier
-                        .pointerInput(entries.size, index) {
+                        // Keyed on the ordered entry IDs, not just size +
+                        // index: a history reorder with the same size and
+                        // index must restart the gesture block, or a swipe
+                        // would advance a stale, discarded index.
+                        .pointerInput(entryIds, index) {
                             val velocityTracker = VelocityTracker()
                             var dragStartY = 0f
                             var totalDx = 0f
@@ -1028,38 +1076,52 @@ private fun ContinueReadingDeck(
                                     change.consume()
                                     velocityTracker.addPointerInputChange(change)
                                     totalDx += dragAmount
-                                    scope.launch {
-                                        dragX.snapTo(totalDx)
-                                        // The card leans into the throw: a
-                                        // whisper of the vertical drift too.
-                                        dragY.snapTo(
-                                            ((change.position.y - dragStartY) * 0.3f)
-                                                .coerceIn(-liftClampPx, liftClampPx),
-                                        )
+                                    // Never compete with a flight: a drag
+                                    // landing mid-flight must not snapTo
+                                    // dragX, which would cancel the flight's
+                                    // animateTo and strand its lock.
+                                    if (!isFlying) {
+                                        scope.launch {
+                                            dragX.snapTo(totalDx)
+                                            // The card leans into the throw: a
+                                            // whisper of the vertical drift too.
+                                            dragY.snapTo(
+                                                ((change.position.y - dragStartY) * 0.3f)
+                                                    .coerceIn(-liftClampPx, liftClampPx),
+                                            )
+                                        }
                                     }
                                 },
                                 onDragEnd = {
                                     isDragging = false
                                     lastDragEndMs = SystemClock.uptimeMillis()
-                                    val velocityX = velocityTracker.calculateVelocity().x
-                                    val raw = dragX.value
-                                    val flick = abs(raw) > flickDistancePx ||
-                                        abs(velocityX) > flickVelocityPx
-                                    if (flick && !isFlying) {
-                                        val dir = if (abs(raw) > flickDistancePx) {
-                                            if (raw < 0f) 1 else -1
+                                    // The flight owns dragX; a drag that ends
+                                    // mid-flight neither flies nor settles.
+                                    if (!isFlying) {
+                                        // Flick maths runs on logical (LTR)
+                                        // coordinates; dragX/velocity physical.
+                                        val velocityX = velocityTracker.calculateVelocity().x * dirSign
+                                        val raw = dragX.value * dirSign
+                                        val flick = abs(raw) > flickDistancePx ||
+                                            abs(velocityX) > flickVelocityPx
+                                        if (flick) {
+                                            val dir = if (abs(raw) > flickDistancePx) {
+                                                if (raw < 0f) 1 else -1
+                                            } else {
+                                                if (velocityX < 0f) 1 else -1
+                                            }
+                                            advance(dir, fly = true)
                                         } else {
-                                            if (velocityX < 0f) 1 else -1
+                                            settle()
                                         }
-                                        advance(dir, fly = true)
-                                    } else {
-                                        settle()
                                     }
                                 },
                                 onDragCancel = {
                                     isDragging = false
                                     lastDragEndMs = SystemClock.uptimeMillis()
-                                    settle()
+                                    if (!isFlying) {
+                                        settle()
+                                    }
                                 },
                             )
                         }
@@ -1083,61 +1145,100 @@ private fun ContinueReadingDeck(
                     modifier = Modifier
                         .graphicsLayer {
                             if (isTop) {
-                                translationX = eff
+                                // eff / topRotation are logical; render physical.
+                                translationX = eff * dirSign
                                 translationY = dragY.value
-                                rotationZ = topRotation
+                                rotationZ = topRotation * dirSign
                                 val topScale = if (isDragging) 1.015f else 1f
                                 scaleX = topScale
                                 scaleY = topScale
                                 alpha = topAlpha
                             } else {
                                 translationX = fanXPx
-                                rotationZ = fanRotation
+                                rotationZ = fanRotation * dirSign
                                 scaleX = fanScale
                                 scaleY = fanScale
                                 alpha = fanAlpha
                             }
                         }
-                        .then(gestureModifier),
+                        .then(gestureModifier)
+                        .then(
+                            if (isTop) {
+                                // The cover image itself carries no
+                                // description; name the title-opening action
+                                // after the title it opens (distinct from
+                                // the Resume button below the deck).
+                                val openTitleLabel = stringResource(
+                                    MR.strings.home_deck_open_title,
+                                    entry.title,
+                                )
+                                Modifier.semantics { contentDescription = openTitleLabel }
+                            } else {
+                                Modifier
+                            },
+                        ),
                     contentAlignment = androidx.compose.ui.Alignment.Center,
                 ) {
                     ContinueReadingDeckCard(
                         entry = entry,
                         learnedAspect = getLearnedAspect(entry.mangaId),
                         onAspectLearned = { onAspectLearned(entry.mangaId, it) },
+                        cardWidthCap = maxCardWidth,
                     )
                 }
             }
 
             // Prev / next arrows — the mouse-and-keyboard way through the
-            // deck (prototype deck-arrow buttons, disabled at the ends).
+            // deck (prototype deck-arrow buttons, disabled at the ends). In
+            // RTL they swap sides and chevrons with the rest of the deck's
+            // one direction convention.
             if (entries.size > 1) {
                 IconButton(
                     onClick = { advance(-1, fly = true) },
                     enabled = index > 0 && !isFlying,
                     modifier = Modifier
-                        .align(androidx.compose.ui.Alignment.CenterStart)
-                        .padding(start = 4.dp)
+                        .align(
+                            if (isRtl) {
+                                androidx.compose.ui.Alignment.CenterEnd
+                            } else {
+                                androidx.compose.ui.Alignment.CenterStart
+                            },
+                        )
+                        .padding(if (isRtl) PaddingValues(end = 4.dp) else PaddingValues(start = 4.dp))
                         .glassChrome(RoundedCornerShape(50))
                         .zIndex(2f),
                 ) {
                     Icon(
-                        imageVector = MaterialSymbols.Rounded.KeyboardArrowLeft,
-                        contentDescription = "Previous cover",
+                        imageVector = if (isRtl) {
+                            MaterialSymbols.Rounded.KeyboardArrowRight
+                        } else {
+                            MaterialSymbols.Rounded.KeyboardArrowLeft
+                        },
+                        contentDescription = stringResource(MR.strings.home_deck_previous_cover),
                     )
                 }
                 IconButton(
                     onClick = { advance(1, fly = true) },
                     enabled = index < entries.lastIndex && !isFlying,
                     modifier = Modifier
-                        .align(androidx.compose.ui.Alignment.CenterEnd)
-                        .padding(end = 4.dp)
+                        .align(
+                            if (isRtl) {
+                                androidx.compose.ui.Alignment.CenterStart
+                            } else {
+                                androidx.compose.ui.Alignment.CenterEnd
+                            },
+                        )
+                        .padding(if (isRtl) PaddingValues(start = 4.dp) else PaddingValues(end = 4.dp))
                         .glassChrome(RoundedCornerShape(50))
                         .zIndex(2f),
                 ) {
                     Icon(
-                        imageVector = MaterialSymbols.Rounded.KeyboardArrowRight,
-                        contentDescription = "Next cover",
+                        imageVector = if (isRtl) {
+                            MaterialSymbols.Rounded.KeyboardArrowLeft
+                        } else {
+                            MaterialSymbols.Rounded.KeyboardArrowRight
+                        },
+                        contentDescription = stringResource(MR.strings.home_deck_next_cover),
                     )
                 }
             }
@@ -1151,7 +1252,7 @@ private fun ContinueReadingDeck(
             horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "${index + 1} of ${entries.size}",
+                text = stringResource(MR.strings.home_deck_position, index + 1, entries.size),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1214,13 +1315,16 @@ private fun ContinueReadingDeckCard(
     entry: HistoryWithRelations,
     learnedAspect: Float?,
     onAspectLearned: (Float) -> Unit,
+    cardWidthCap: Dp = 204.dp,
 ) {
     var aspect by remember(entry.mangaId) {
         mutableFloatStateOf(learnedAspect ?: COVER_PLACEHOLDER_ASPECT)
     }
     val coercedAspect = aspect.coerceIn(0.45f, 1.6f)
     val maxHeight = 260.dp
-    val maxWidth = 204.dp
+    // The stage caps the width on narrow windows so resting covers never
+    // reach the prev/next arrows (see ContinueReadingDeck).
+    val maxWidth = minOf(204.dp, cardWidthCap)
     val rawWidth = maxHeight * coercedAspect
     val (cardWidth, cardHeight) = if (rawWidth <= maxWidth) {
         rawWidth to maxHeight
