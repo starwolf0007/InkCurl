@@ -9,8 +9,11 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import tachiyomi.domain.manga.model.MetadataField
 
 /** The metadata of one series, as currently shown to the user. */
@@ -115,24 +118,69 @@ class AiMetadataFixer(
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}') + 1
         if (start == -1 || end <= start) return MangaMetadataProposal()
-        val raw = try {
-            json.decodeFromString<RawProposal>(text.substring(start, end))
+        val root = try {
+            json.parseToJsonElement(text.substring(start, end)) as? JsonObject
         } catch (e: Exception) {
-            return MangaMetadataProposal()
+            null
+        } ?: return MangaMetadataProposal()
+
+        // Strict element-level validation, mirroring VibeSearch.parseTitles:
+        // a field that is present but holds the wrong JSON type (a number
+        // where a name belongs, a non-string genre, ...) makes the whole
+        // answer malformed. The lenient typed decode used before silently
+        // coerced such values into plausible-looking strings.
+        var malformed = false
+
+        fun stringField(name: String): String? {
+            val element = root[name] ?: return null
+            if (element is JsonNull) return null
+            val primitive = element as? JsonPrimitive
+            if (primitive?.isString != true) {
+                malformed = true
+                return null
+            }
+            return primitive.content
         }
+
+        val rawGenres: List<String>? = when (val element = root["genres"]) {
+            null, JsonNull -> null
+            is JsonArray -> {
+                if (element.any { (it as? JsonPrimitive)?.isString != true }) {
+                    malformed = true
+                    null
+                } else {
+                    element.map { (it as JsonPrimitive).content }
+                }
+            }
+            else -> {
+                malformed = true
+                null
+            }
+        }
+
+        val rawTitle = stringField("title")
+        val rawAuthor = stringField("author")
+        val rawArtist = stringField("artist")
+        val rawDescription = stringField("description")
+        val rawStatus = stringField("status")
+        if (malformed) return MangaMetadataProposal()
+
         return MangaMetadataProposal(
-            title = raw.title.clean()?.takeUnless { it == current.title.trim() },
-            author = raw.author.clean()?.takeUnless { it == current.author?.trim() },
-            artist = raw.artist.clean()?.takeUnless { it == current.artist?.trim() },
-            description = raw.description.clean()
+            title = rawTitle.clean()?.takeUnless { it == current.title.trim() },
+            author = rawAuthor.clean()?.takeUnless { it == current.author?.trim() },
+            artist = rawArtist.clean()?.takeUnless { it == current.artist?.trim() },
+            description = rawDescription.clean()
                 ?.take(MAX_DESCRIPTION_LENGTH)
                 ?.takeUnless { it == current.description?.trim() },
-            genres = raw.genres
+            genres = rawGenres
                 ?.mapNotNull { it.clean() }
                 ?.distinct()
                 ?.take(MAX_GENRES)
+                // An empty cleaned list proposes nothing; it must not
+                // surface as a "clear all genres" change.
+                ?.takeIf { it.isNotEmpty() }
                 ?.takeUnless { it == current.genres },
-            status = raw.status?.let { parseStatus(it) }
+            status = rawStatus?.let { parseStatus(it) }
                 ?.takeUnless { it == current.status },
         )
     }
@@ -182,16 +230,6 @@ class AiMetadataFixer(
         SManga.ON_HIATUS.toLong() -> "ON_HIATUS"
         else -> "UNKNOWN"
     }
-
-    @Serializable
-    private data class RawProposal(
-        val title: String? = null,
-        val author: String? = null,
-        val artist: String? = null,
-        val description: String? = null,
-        val genres: List<String>? = null,
-        val status: String? = null,
-    )
 
     private companion object {
         const val MAX_DESCRIPTION_LENGTH = 4000
