@@ -1,5 +1,6 @@
 package eu.kanade.presentation.more
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import eu.kanade.presentation.manga.components.MarkdownRender
@@ -34,6 +36,7 @@ fun NewUpdateScreen(
     onOpenInBrowser: () -> Unit,
     onAcceptUpdate: () -> Unit,
     onRejectUpdate: () -> Unit,
+    reduceMotion: Boolean = false,
 ) {
     InfoScreen(
         icon = MaterialSymbols.Rounded.NewReleases,
@@ -58,6 +61,20 @@ fun NewUpdateScreen(
                 .fillMaxWidth()
                 .padding(vertical = MaterialTheme.padding.large),
         ) {
+            if (isUpdateAnimationVisible(stage)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = MaterialTheme.padding.small),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    UpdateDownloadAnimation(
+                        progress = downloadProgress(),
+                        reduceMotion = reduceMotion,
+                    )
+                }
+            }
+
             MarkdownRender(
                 content = changelogInfo,
                 flavour = remember { GFMFlavourDescriptor() },
@@ -91,6 +108,25 @@ private fun NewUpdateScreenPreview() {
             """.trimIndent(),
             stage = NewUpdateScreenModel.Stage.Available,
             downloadProgress = { 0 },
+            onOpenInBrowser = {},
+            onAcceptUpdate = {},
+            onRejectUpdate = {},
+        )
+    }
+}
+
+@PreviewLightDark
+@Composable
+private fun NewUpdateScreenDownloadingPreview() {
+    TachiyomiPreviewTheme {
+        NewUpdateScreen(
+            versionName = "v0.99.9",
+            changelogInfo = """
+                ## Yay
+                Foobar
+            """.trimIndent(),
+            stage = NewUpdateScreenModel.Stage.Downloading,
+            downloadProgress = { 45 },
             onOpenInBrowser = {},
             onAcceptUpdate = {},
             onRejectUpdate = {},
