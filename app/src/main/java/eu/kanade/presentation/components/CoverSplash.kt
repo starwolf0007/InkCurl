@@ -115,7 +115,11 @@ fun CoverSplashHost(
     LaunchedEffect(lastItem) {
         val stackSize = navigator.items.size
         val screen = lastItem as? MangaScreen
-        val isNewOpen = screen != null &&
+        // A shrinking stack is back-navigation — never a new open, even
+        // when the revealed book differs from the last one splashed. A
+        // growing stack is a push; a same-size stack with a different book
+        // is a replacement open.
+        val isNewOpen = screen != null && stackSize >= previousStackSize &&
             (stackSize > previousStackSize || screen.mangaId != lastSplashedMangaId)
         previousStackSize = stackSize
 
