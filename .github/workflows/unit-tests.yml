@@ -17,6 +17,7 @@ on:
       - remy/bubble-stretch
       - remy/sync-hardening-2ab
       - remy/shinku-*
+      - remy/family-mode-*
 
 jobs:
   unit-tests:
