@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.domain.family.FamilyModeGate
@@ -94,7 +95,8 @@ private data class CoverSplashState(
  *
  * The gate is live, not sampled once: collecting [FamilyModeGate.snapshot]
  * recomposes this host whenever the policy or source classifications
- * change, and the content decision is re-derived on every recomposition —
+ * change, the stored title itself is observed for metadata refreshes,
+ * and the content decision is re-derived on every recomposition —
  * a title that loses eligibility mid-splash drops its cover immediately.
  */
 @Composable
@@ -143,6 +145,23 @@ fun CoverSplashHost(
         visible = true
         delay(SPLASH_DURATION_MS)
         visible = false
+    }
+
+    // The eligibility decision follows the CURRENT stored title, not the
+    // copy resolved at open: a background metadata refresh that blocks
+    // the title mid-splash (e.g. an author becoming a parent-blocked
+    // keyword) swaps the retained manga for the fresh one, and the
+    // content decision below re-derives — the cover drops to the neutral
+    // surface. The display timer above is keyed to the navigation event,
+    // so this never restarts it.
+    val stateMangaId = state?.manga?.id
+    LaunchedEffect(stateMangaId) {
+        val id = stateMangaId ?: return@LaunchedEffect
+        getManga.subscribe(id).collect { fresh ->
+            if (state?.manga?.id == id) {
+                state = state?.copy(manga = fresh)
+            }
+        }
     }
 
     AnimatedVisibility(
@@ -224,7 +243,17 @@ fun ReaderCoverSplash(
         visible = !dismissed,
         enter = fadeIn(tween(SPLASH_FADE_IN_MS)),
         exit = fadeOut(tween(SPLASH_FADE_OUT_MS)),
-        modifier = modifier,
+        // The splash obscures the reader, so it owns the input while it
+        // is on screen (including the fade-out): a tap must not reach the
+        // pager and turn a page underneath it. Input restores itself when
+        // the splash leaves composition.
+        modifier = modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    awaitPointerEvent().changes.forEach { it.consume() }
+                }
+            }
+        },
     ) {
         BookCoverSplash(cover = cover, content = content)
     }
