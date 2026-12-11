@@ -147,12 +147,22 @@ object HomeScreen : Screen() {
 
         // Thumb Deck Resume target: the most recent history entry that clears
         // the Family Mode gate. filterHistory is fail-closed, so a blocked or
-        // unresolvable title simply yields no Resume action.
+        // unresolvable title simply yields no Resume action. The collector
+        // combines history with the gate snapshot (the LibraryViewModel
+        // pattern): eligibility is re-evaluated the moment the snapshot
+        // changes — extensions finishing loading, an approval revoked — so a
+        // title that loses eligibility stops being the Resume target at
+        // once, and a newly eligible one is offered without waiting for a
+        // history emission or a recreation.
         val resumeTarget by produceState<HistoryWithRelations?>(initialValue = null, context) {
             val graph = context.appGraph
-            graph.getHistory.subscribe("").collectLatest { entries ->
-                value = graph.familyModeGate.filterHistory(entries).firstOrNull()
-            }
+            combine(
+                graph.getHistory.subscribe(""),
+                graph.familyModeGate.snapshot,
+            ) { entries, _ -> entries }
+                .collectLatest { entries ->
+                    value = graph.familyModeGate.filterHistory(entries).firstOrNull()
+                }
         }
 
         var showFullNav by remember { mutableStateOf(false) }
@@ -389,7 +399,14 @@ object HomeScreen : Screen() {
                                         }
                                     }
                                 },
-                                onExpandToFullNav = { showFullNav = true },
+                                onExpandToFullNav = {
+                                    // Full navigation means the expanded pill:
+                                    // clear the collapsed preference too, or the
+                                    // full nav would render collapsed and hide
+                                    // the other destinations.
+                                    uiPreferences.floatingNavCollapsed.set(false)
+                                    showFullNav = true
+                                },
                                 modifier = Modifier.onSizeChanged { measuredPillHeightPx = it.height },
                             )
                         }
