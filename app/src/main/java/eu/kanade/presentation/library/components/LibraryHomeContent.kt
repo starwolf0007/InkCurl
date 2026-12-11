@@ -176,6 +176,10 @@ fun LibraryHomeContent(
     onInlineDetailTryPageFit: () -> Unit = {},
     onInlineDetailChapterClick: (Chapter) -> Unit = {},
     onInlineDetailClose: () -> Unit = {},
+    readingStats: ReadingStats? = null,
+    showExtensionTrackPromo: Boolean = false,
+    onClickExtensionTrack: () -> Unit = {},
+    onDismissExtensionTrackPromo: () -> Unit = {},
 ) {
     var optionsItem by remember { mutableStateOf<LibraryItem?>(null) }
 
@@ -317,6 +321,16 @@ fun LibraryHomeContent(
                 horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
                 verticalItemSpacing = CommonMangaItemDefaults.GridVerticalSpacer,
             ) {
+                if (showExtensionTrackPromo) {
+                    item(key = "home_extension_track_promo", span = StaggeredGridItemSpan.FullLine) {
+                        ExtensionTrackPromoCard(
+                            onClick = onClickExtensionTrack,
+                            onDismiss = onDismissExtensionTrackPromo,
+                            modifier = Modifier.padding(horizontal = 8.dp, bottom = 8.dp),
+                        )
+                    }
+                }
+
                 if (continueReading.isNotEmpty()) {
                     item(key = "home_continue_reading", span = StaggeredGridItemSpan.FullLine) {
                         ContinueReadingRail(
@@ -326,6 +340,15 @@ fun LibraryHomeContent(
                             getLearnedAspect = getLearnedAspect,
                             onAspectLearned = onAspectLearned,
                             onClickEntry = onContinueReadingClicked,
+                        )
+                    }
+                }
+
+                if (readingStats != null) {
+                    item(key = "home_reading_gently", span = StaggeredGridItemSpan.FullLine) {
+                        ReadingGentlyCard(
+                            stats = readingStats,
+                            modifier = Modifier.padding(top = 16.dp),
                         )
                     }
                 }

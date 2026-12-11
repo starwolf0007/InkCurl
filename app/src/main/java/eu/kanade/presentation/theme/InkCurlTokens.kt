@@ -159,3 +159,21 @@ val MaterialTheme.warmProgressTrackColor: Color
     } else {
         Color(0xFF4A3E30)
     }
+
+/** Mid heat-step for the "Your reading, gently" genre heatmap (warm tan). */
+val MaterialTheme.warmHeatMidColor: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFE0B184)
+    } else {
+        Color(0xFF7A5A38)
+    }
+
+/** High heat-step for the "Your reading, gently" genre heatmap (warm clay, below the vermilion max). */
+val MaterialTheme.warmHeatHighColor: Color
+    @Composable
+    get() = if (colorScheme.background.luminance() > 0.6f) {
+        Color(0xFFC96F4A)
+    } else {
+        Color(0xFFA85A38)
+    }

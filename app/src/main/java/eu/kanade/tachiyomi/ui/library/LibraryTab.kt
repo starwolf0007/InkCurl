@@ -330,6 +330,10 @@ data object LibraryTab : Tab {
                             openChapterInReader(chapter.mangaId, chapter.id)
                         },
                         onInlineDetailClose = viewModel::dismissSeriesDetail,
+                        readingStats = state.readingStats,
+                        showExtensionTrackPromo = !state.extensionTrackPromoDismissed,
+                        onClickExtensionTrack = { navigator.push(ExtensionTrackScreen()) },
+                        onDismissExtensionTrackPromo = viewModel::dismissExtensionTrackPromo,
                     )
                 }
                 else -> {
