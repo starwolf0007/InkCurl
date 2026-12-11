@@ -10,6 +10,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import mihon.domain.extension.interactor.GetExtensionStores
 import mihon.domain.extension.model.ExtensionStore
+import okhttp3.CacheControl
 import okhttp3.Request
 import tachiyomi.domain.diagnostics.DiagnosticRedactor
 import tachiyomi.domain.diagnostics.RepositoryFact
@@ -21,6 +22,8 @@ import java.util.concurrent.TimeUnit
  * reachable when its index URL answers with any HTTP response (the check is
  * about connectivity, not index validity); failures and timeouts count as
  * unreachable for this probe only — never as proof a repository is gone.
+ * Probes force network (no HTTP cache): a fresh cached index response must
+ * not fake reachability for a repository that is actually unreachable.
  * Targets are only ever exposed sanitized. Local, user-triggered, no
  * telemetry.
  */
@@ -53,7 +56,11 @@ class RepositoryProber(
 
     private fun probe(client: okhttp3.OkHttpClient, store: ExtensionStore): Pair<ExtensionStore, Boolean> {
         return store to try {
-            val request = Request.Builder().url(store.indexUrl).get().build()
+            val request = Request.Builder()
+                .url(store.indexUrl)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .get()
+                .build()
             client.newCall(request).execute().use { response ->
                 // Any HTTP answer proves connectivity; drain nothing.
                 response.code in 100..599

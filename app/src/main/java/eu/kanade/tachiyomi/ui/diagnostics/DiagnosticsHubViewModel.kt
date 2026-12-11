@@ -11,6 +11,7 @@ import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.presentation.components.RemoteAiConsent
 import eu.kanade.tachiyomi.data.diagnostics.AppDiagnosticsCollector
 import eu.kanade.tachiyomi.data.diagnostics.RepositoryProber
+import eu.kanade.tachiyomi.data.diagnostics.SourceHealthResultsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +52,7 @@ class DiagnosticsHubViewModel(
     private val repositoryProber: RepositoryProber,
     private val aiDiagnosticsSummarizer: AiDiagnosticsSummarizer,
     private val remoteAiConsent: RemoteAiConsent,
+    private val sourceHealthResultsStore: SourceHealthResultsStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -59,20 +61,26 @@ class DiagnosticsHubViewModel(
     val state: StateFlow<DiagnosticsHubState> = _state.asStateFlow()
 
     private var loadJob: Job? = null
+    private var summaryJob: Job? = null
     private var repositoryFacts: List<RepositoryFact> = emptyList()
 
     fun runLocalCheck(windowState: InkCurlWindowState) {
         loadJob?.cancel()
+        // A refreshed report must never receive a summary of the old one:
+        // cancel any in-flight summary and clear its state up front.
+        summaryJob?.cancel()
         loadJob = viewModelScope.launch {
             _state.update {
                 it.copy(
                     isLoading = true,
+                    isSummarizing = false,
                     aiAvailable = aiDiagnosticsSummarizer.isAvailable,
                 )
             }
             try {
                 val report = appDiagnosticsCollector.collectReport(
                     windowState = windowState,
+                    sourceOutcomes = sourceHealthResultsStore.latestOutcomes,
                     repositoryFacts = repositoryFacts,
                 )
                 _state.update {
@@ -111,7 +119,7 @@ class DiagnosticsHubViewModel(
     fun explainWithAi() {
         val report = _state.value.report ?: return
         if (_state.value.isSummarizing || !aiDiagnosticsSummarizer.isAvailable) return
-        viewModelScope.launch {
+        summaryJob = viewModelScope.launch {
             _state.update { it.copy(isSummarizing = true, aiFailed = false) }
             try {
                 val markdown = AppDiagnosticsCollector.renderMarkdown(report)
@@ -119,11 +127,18 @@ class DiagnosticsHubViewModel(
                     remoteAiConsent.authorize(destination, prompt, MR.strings.diagnostics_ai_consent_title)
                 }
                 _state.update {
-                    it.copy(
-                        isSummarizing = false,
-                        aiSummary = summary,
-                        aiFailed = summary == null,
-                    )
+                    // Publish only if the report this summary explains is
+                    // still the current one; a refresh in the meantime
+                    // discards it instead of contradicting the new report.
+                    if (it.report !== report) {
+                        it.copy(isSummarizing = false)
+                    } else {
+                        it.copy(
+                            isSummarizing = false,
+                            aiSummary = summary,
+                            aiFailed = summary == null,
+                        )
+                    }
                 }
             } catch (e: AiConsentDeclined) {
                 // Declined: nothing was sent, nothing to show.
