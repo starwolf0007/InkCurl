@@ -1,0 +1,84 @@
+package tachiyomi.domain.family
+
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
+import tachiyomi.core.common.preference.Preference
+import tachiyomi.core.common.preference.PreferenceStore
+import java.security.MessageDigest
+
+/**
+ * Family Mode state: the on/off gate, the parent's approved sources and local
+ * titles, the parent's keyword blocks, and the parent PIN hash.
+ *
+ * Every key carries the `__APP_STATE_` prefix (see [Preference.isAppState]),
+ * which keeps the whole state OUT of backups: a backup created anywhere can
+ * never carry Family Mode settings, and [isFamilyKey] lets the preference
+ * restorer skip these keys destination-wins if one ever shows up in a file
+ * anyway. Restoring an unrestricted backup therefore cannot loosen the gate
+ * on a Family-Mode device (Lemmy's shared acceptance fixture, Dec 9, 2026).
+ *
+ * The parent PIN hash is device-local by construction: it is never backed
+ * up, never synced, and never leaves this store.
+ */
+@Inject
+@SingleIn(AppScope::class)
+class FamilyModePreferences(
+    private val preferenceStore: PreferenceStore,
+) {
+
+    /** Anyone may turn Family Mode ON; turning it off is parent-gated in the UI. */
+    val enabled: Preference<Boolean> = preferenceStore.getBoolean(key("enabled"), false)
+
+    /** Stable source IDs the parent approved for Family Mode. Empty on a fresh install. */
+    val approvedSourceIds: Preference<Set<Long>> = preferenceStore.getObjectSetFromStringSet(
+        key("approved_source_ids"),
+        emptySet(),
+        { it.toString() },
+        { it.toLongOrNull() },
+    )
+
+    /** Local/CBZ title IDs the parent approved individually. Local titles are hidden until approved. */
+    val approvedLocalTitleIds: Preference<Set<Long>> = preferenceStore.getObjectSetFromStringSet(
+        key("approved_local_title_ids"),
+        emptySet(),
+        { it.toString() },
+        { it.toLongOrNull() },
+    )
+
+    /** Parent-entered keyword blocks; matched against title, author and artist. Always win. */
+    val blockedKeywords: Preference<Set<String>> = preferenceStore.getStringSet(key("blocked_keywords"), emptySet())
+
+    /** Salted SHA-256 of the parent PIN, or empty when no PIN is set. Device-local only. */
+    val parentPinHash: Preference<String> = preferenceStore.getString(key("parent_pin_hash"), "")
+
+    fun hasParentPin(): Boolean = parentPinHash.get().isNotEmpty()
+
+    fun setParentPin(pin: String) {
+        parentPinHash.set(hashPin(pin))
+    }
+
+    fun clearParentPin() {
+        parentPinHash.delete()
+    }
+
+    fun verifyParentPin(pin: String): Boolean {
+        val stored = parentPinHash.get()
+        return stored.isNotEmpty() && stored == hashPin(pin)
+    }
+
+    companion object {
+        /** All Family Mode keys share this prefix; it starts with the app-state prefix on purpose. */
+        const val KEY_PREFIX = "__APP_STATE_family_"
+
+        fun isFamilyKey(key: String): Boolean = key.startsWith(KEY_PREFIX)
+
+        fun hashPin(pin: String): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest("inkcurl-family-mode:$pin".toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        private fun key(name: String): String = "$KEY_PREFIX$name"
+    }
+}

@@ -1,0 +1,191 @@
+package eu.kanade.domain.family
+
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.SingleIn
+import eu.kanade.tachiyomi.extension.ExtensionManager
+import eu.kanade.tachiyomi.extension.model.Extension
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import mihon.domain.extension.model.ContentWarning
+import tachiyomi.domain.family.FamilyContentFilter
+import tachiyomi.domain.family.FamilyFilterConfig
+import tachiyomi.domain.family.FamilyModePreferences
+import tachiyomi.domain.family.FamilyTitleInput
+import tachiyomi.domain.family.FamilyVerdict
+import tachiyomi.domain.family.SourceClassification
+import tachiyomi.domain.history.model.HistoryWithRelations
+import tachiyomi.domain.manga.interactor.GetManga
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.updates.model.UpdatesWithRelations
+import tachiyomi.source.local.isLocal
+
+/**
+ * The single Family Mode eligibility gate every surface consults (Lemmy
+ * package #dg378v: "use the same eligibility check before rendering Library,
+ * Continue Reading, Shelf, Storefront, Search, Updates, History, and profile
+ * counts, and before opening notifications or deep links").
+ *
+ * Holds a live [Snapshot] of the parent's configuration plus the source
+ * classifications derived from loaded extensions. The snapshot starts
+ * fail-closed: until extensions have loaded, every classification is
+ * [SourceClassification.UNKNOWN], so with Family Mode on nothing renders
+ * before the gate is ready.
+ */
+@Inject
+@SingleIn(AppScope::class)
+class FamilyModeGate(
+    val preferences: FamilyModePreferences,
+    extensionManager: ExtensionManager,
+    private val getManga: GetManga,
+) {
+
+    data class Snapshot(
+        val config: FamilyFilterConfig,
+        val classifications: Map<Long, SourceClassification>,
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    val snapshot: StateFlow<Snapshot> = combine(
+        preferences.enabled.changes(),
+        preferences.approvedSourceIds.changes(),
+        preferences.approvedLocalTitleIds.changes(),
+        preferences.blockedKeywords.changes(),
+        extensionManager.loadedExtensionsFlow,
+    ) { enabled, approvedSources, approvedLocal, blockedKeywords, extensions ->
+        Snapshot(
+            config = FamilyFilterConfig(
+                enabled = enabled,
+                approvedSourceIds = approvedSources,
+                approvedLocalTitleIds = approvedLocal,
+                blockedKeywords = blockedKeywords,
+            ),
+            classifications = classificationsOf(extensions),
+        )
+    }.stateIn(
+        scope,
+        SharingStarted.Eagerly,
+        Snapshot(
+            config = FamilyFilterConfig(
+                enabled = preferences.enabled.get(),
+                approvedSourceIds = preferences.approvedSourceIds.get(),
+                approvedLocalTitleIds = preferences.approvedLocalTitleIds.get(),
+                blockedKeywords = preferences.blockedKeywords.get(),
+            ),
+            classifications = emptyMap(),
+        ),
+    )
+
+    fun current(): Snapshot = snapshot.value
+
+    fun isEnabled(): Boolean = current().config.enabled
+
+    fun classificationOf(sourceId: Long): SourceClassification {
+        return current().classifications[sourceId] ?: SourceClassification.UNKNOWN
+    }
+
+    fun verdict(manga: Manga): FamilyVerdict {
+        val snap = current()
+        return FamilyContentFilter.evaluate(snap.config, classificationOf(manga.source), manga.toFamilyInput())
+    }
+
+    fun isVisible(manga: Manga): Boolean = verdict(manga) == FamilyVerdict.Visible
+
+    fun filterVisible(mangas: List<Manga>): List<Manga> {
+        if (!isEnabled()) return mangas
+        return mangas.filter(::isVisible)
+    }
+
+    /** Whether a source may be entered at all while Family Mode is on. */
+    fun isSourceApproved(sourceId: Long): Boolean {
+        val snap = current()
+        if (!snap.config.enabled) return true
+        return sourceId in snap.config.approvedSourceIds &&
+            FamilyContentFilter.isApprovable(classificationOf(sourceId))
+    }
+
+    fun filterSourceIds(sourceIds: List<Long>): List<Long> {
+        if (!isEnabled()) return sourceIds
+        return sourceIds.filter(::isSourceApproved)
+    }
+
+    /**
+     * History rows carry no metadata of their own, so resolve each title and
+     * keep only visible ones. A title that cannot be resolved is dropped —
+     * fail-closed, never rendered on a guess.
+     */
+    suspend fun filterHistory(entries: List<HistoryWithRelations>): List<HistoryWithRelations> {
+        if (!isEnabled() || entries.isEmpty()) return entries
+        val visibility = entries.map { it.mangaId }.distinct().associateWith { mangaId ->
+            getManga.await(mangaId)?.let(::isVisible) ?: false
+        }
+        return entries.filter { visibility[it.mangaId] == true }
+    }
+
+    /** Same treatment as [filterHistory] for the Updates surface. */
+    suspend fun filterUpdates(entries: List<UpdatesWithRelations>): List<UpdatesWithRelations> {
+        if (!isEnabled() || entries.isEmpty()) return entries
+        val visibility = entries.map { it.mangaId }.distinct().associateWith { mangaId ->
+            getManga.await(mangaId)?.let(::isVisible) ?: false
+        }
+        return entries.filter { visibility[it.mangaId] == true }
+    }
+
+    companion object {
+        /**
+         * Maps loaded extensions to per-source classifications. When two
+         * extensions expose the same source ID, the most restrictive
+         * classification wins.
+         */
+        fun classificationsOf(extensions: List<Extension.Loaded>): Map<Long, SourceClassification> {
+            val result = mutableMapOf<Long, SourceClassification>()
+            for (extension in extensions) {
+                val classification = when (extension.contentWarning) {
+                    ContentWarning.SAFE -> SourceClassification.SAFE
+                    ContentWarning.MIXED -> SourceClassification.MIXED
+                    ContentWarning.NSFW -> SourceClassification.ADULT
+                }
+                for (source in extension.sources) {
+                    val existing = result[source.id]
+                    result[source.id] = if (existing == null) {
+                        classification
+                    } else {
+                        maxOf(existing, classification, compareBy { it.restrictiveness })
+                    }
+                }
+            }
+            return result
+        }
+
+        private val SourceClassification.restrictiveness: Int
+            get() = when (this) {
+                SourceClassification.SAFE -> 0
+                SourceClassification.MIXED -> 1
+                SourceClassification.UNKNOWN -> 2
+                SourceClassification.ADULT -> 3
+            }
+    }
+}
+
+fun Manga.toFamilyInput(): FamilyTitleInput {
+    return FamilyTitleInput(
+        mangaId = id,
+        sourceId = source,
+        isLocal = isLocal(),
+        title = title,
+        author = author,
+        artist = artist,
+        genres = genre,
+        description = description,
+        // No tracker adult flag is stored on local track records in this
+        // build, so the signal is absent (which gives no clearance, and the
+        // genre/source gates still apply in full).
+        trackerAdult = null,
+    )
+}

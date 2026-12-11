@@ -21,6 +21,7 @@ import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
 import tachiyomi.core.common.preference.plusAssign
 import tachiyomi.domain.category.interactor.GetCategories
+import tachiyomi.domain.family.FamilyModePreferences
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
@@ -64,6 +65,12 @@ class PreferenceRestorer(
         val backupCategoriesById = backupCategories?.associateBy { it.id.toString() }.orEmpty()
         val prefs = preferenceStore.getAll()
         toRestore.forEach { (key, value) ->
+            // Family Mode is destination-wins: a backup must never loosen
+            // (or tighten) the gate, approvals, blocks, or parent PIN on the
+            // device being restored onto. Family keys are app-state and so
+            // are never written into backups by this app; skip them here too
+            // in case a file from elsewhere carries them.
+            if (FamilyModePreferences.isFamilyKey(key)) return@forEach
             try {
                 when (value) {
                     is IntPreferenceValue -> {

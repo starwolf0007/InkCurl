@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.Preference
+import tachiyomi.domain.family.FamilyModePreferences
 
 class CloudGeminiEngineTest {
 
@@ -30,9 +31,18 @@ class CloudGeminiEngineTest {
         }
     }
 
-    private fun engine(preferences: AiPreferences, transport: OkHttpClient): CloudGeminiEngine {
+    private fun familyPreferences(enabled: Boolean): FamilyModePreferences {
+        val pref = mockk<Preference<Boolean>> { every { get() } returns enabled }
+        return mockk { every { enabled } returns pref }
+    }
+
+    private fun engine(
+        preferences: AiPreferences,
+        transport: OkHttpClient,
+        familyMode: Boolean = false,
+    ): CloudGeminiEngine {
         val network = mockk<NetworkHelper> { every { client } returns OkHttpClient() }
-        return CloudGeminiEngine(network, preferences).apply {
+        return CloudGeminiEngine(network, preferences, familyPreferences(familyMode)).apply {
             apiFactory = { GeminiApi(transport) }
         }
     }
@@ -60,6 +70,15 @@ class CloudGeminiEngineTest {
     @Test
     fun `engine is available when enabled with a key`() {
         assertTrue(engine(preferences(enabled = true, key = "fixture-key"), fixtureClient()).isAvailable)
+    }
+
+    @Test
+    fun `engine is hard-off in family mode even when enabled with a key`() {
+        val engine = engine(preferences(enabled = true, key = "fixture-key"), fixtureClient(), familyMode = true)
+        assertFalse(engine.isAvailable)
+        val result = runBlocking { engine.generateText("hello") }
+        assertTrue(result.isFailure)
+        assertTrue(requests.isEmpty())
     }
 
     @Test

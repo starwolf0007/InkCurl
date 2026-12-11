@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import tachiyomi.domain.family.FamilyModePreferences
 
 /**
  * A text-generation backend. Implementations must only perform network work
@@ -37,6 +38,7 @@ interface AiEngine {
 class CloudGeminiEngine(
     private val networkHelper: NetworkHelper,
     private val aiPreferences: AiPreferences,
+    private val familyModePreferences: FamilyModePreferences,
 ) : AiEngine {
 
     /** Test seam: lets unit tests substitute a [GeminiApi] backed by a fixture client. */
@@ -46,9 +48,11 @@ class CloudGeminiEngine(
     override val name: String = "Google Gemini (Cloud API)"
 
     override val isAvailable: Boolean
-        // Family Mode: when a family/kid profile lands, it must force this to
-        // false as well — AI features are absent there, not merely unused.
-        get() = aiPreferences.aiEnabled.get() && aiPreferences.geminiApiKey.get().isNotBlank()
+        // Family Mode hard-off: while Family Mode is on, AI is unavailable
+        // regardless of the toggle or key — absent, not merely unused.
+        get() = aiPreferences.aiEnabled.get() &&
+            aiPreferences.geminiApiKey.get().isNotBlank() &&
+            !familyModePreferences.enabled.get()
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -58,6 +62,9 @@ class CloudGeminiEngine(
     private fun api(): GeminiApi = apiFactory(networkHelper.client.forAiContext())
 
     override suspend fun generateText(prompt: String): Result<String> = withContext(Dispatchers.IO) {
+        if (familyModePreferences.enabled.get()) {
+            return@withContext Result.failure(IllegalStateException("AI is unavailable in Family Mode"))
+        }
         try {
             Result.success(
                 api().generateText(
@@ -93,6 +100,9 @@ class CloudGeminiEngine(
 
     /** Sends the fixed [GEMINI_TEST_PROMPT] via [testConnection] plumbing; still consent-gated by callers. */
     suspend fun testConnection(): Result<GeminiText> = withContext(Dispatchers.IO) {
+        if (familyModePreferences.enabled.get()) {
+            return@withContext Result.failure(IllegalStateException("AI is unavailable in Family Mode"))
+        }
         try {
             Result.success(
                 api().testConnection(
