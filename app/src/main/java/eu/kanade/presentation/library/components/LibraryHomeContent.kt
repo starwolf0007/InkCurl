@@ -1065,7 +1065,8 @@ private fun ContinueReadingDeck(
                             val velocityTracker = VelocityTracker()
                             var dragStartY = 0f
                             var totalDx = 0f
-                            detectHorizontalDragGestures(
+                            try {
+                                detectHorizontalDragGestures(
                                 onDragStart = { offset ->
                                     velocityTracker.resetTracking()
                                     dragStartY = offset.y
@@ -1123,7 +1124,20 @@ private fun ContinueReadingDeck(
                                         settle()
                                     }
                                 },
-                            )
+                                )
+                            } finally {
+                                // A restart of this block (reorder / index
+                                // change) cancels the detector without
+                                // firing onDragEnd/onDragCancel: never
+                                // strand the drag state or its offset.
+                                if (isDragging) {
+                                    isDragging = false
+                                    lastDragEndMs = SystemClock.uptimeMillis()
+                                    if (!isFlying) {
+                                        settle()
+                                    }
+                                }
+                            }
                         }
                         .combinedClickable(
                             onClick = {
@@ -1189,22 +1203,19 @@ private fun ContinueReadingDeck(
             }
 
             // Prev / next arrows — the mouse-and-keyboard way through the
-            // deck (prototype deck-arrow buttons, disabled at the ends). In
-            // RTL they swap sides and chevrons with the rest of the deck's
-            // one direction convention.
-            if (entries.size > 1) {
+            // deck (prototype deck-arrow buttons, disabled at the ends).
+            // CenterStart/CenterEnd already follow the layout direction, so
+            // placement mirrors itself in RTL; only the chevrons swap
+            // explicitly. Hidden while a cover is moving (drag or flight):
+            // the moving cover passes the arrow zone, and its glass backing
+            // must never paint over cover art in transit either.
+            if (entries.size > 1 && !isFlying && !isDragging) {
                 IconButton(
                     onClick = { advance(-1, fly = true) },
-                    enabled = index > 0 && !isFlying,
+                    enabled = index > 0,
                     modifier = Modifier
-                        .align(
-                            if (isRtl) {
-                                androidx.compose.ui.Alignment.CenterEnd
-                            } else {
-                                androidx.compose.ui.Alignment.CenterStart
-                            },
-                        )
-                        .padding(if (isRtl) PaddingValues(end = 4.dp) else PaddingValues(start = 4.dp))
+                        .align(androidx.compose.ui.Alignment.CenterStart)
+                        .padding(start = 4.dp)
                         .glassChrome(RoundedCornerShape(50))
                         .zIndex(2f),
                 ) {
@@ -1219,16 +1230,10 @@ private fun ContinueReadingDeck(
                 }
                 IconButton(
                     onClick = { advance(1, fly = true) },
-                    enabled = index < entries.lastIndex && !isFlying,
+                    enabled = index < entries.lastIndex,
                     modifier = Modifier
-                        .align(
-                            if (isRtl) {
-                                androidx.compose.ui.Alignment.CenterStart
-                            } else {
-                                androidx.compose.ui.Alignment.CenterEnd
-                            },
-                        )
-                        .padding(if (isRtl) PaddingValues(start = 4.dp) else PaddingValues(end = 4.dp))
+                        .align(androidx.compose.ui.Alignment.CenterEnd)
+                        .padding(end = 4.dp)
                         .glassChrome(RoundedCornerShape(50))
                         .zIndex(2f),
                 ) {
