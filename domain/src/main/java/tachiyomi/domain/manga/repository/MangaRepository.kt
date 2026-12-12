@@ -1,5 +1,6 @@
 package tachiyomi.domain.manga.repository
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
@@ -11,6 +12,24 @@ import tachiyomi.domain.manga.model.MangaWithChapterCount
 interface MangaRepository {
 
     suspend fun getMangaById(id: Long): Manga
+
+    /**
+     * Batch form of [getMangaById]: one query for a set of ids, returning the
+     * titles that exist (missing ids are simply absent). The default loops
+     * [getMangaById] so simple implementations stay valid; the database
+     * implementation overrides it with a single `IN` query.
+     */
+    suspend fun getMangasByIds(ids: List<Long>): List<Manga> {
+        return ids.distinct().mapNotNull { id ->
+            try {
+                getMangaById(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
 
     fun getMangaByIdAsFlow(id: Long): Flow<Manga>
 

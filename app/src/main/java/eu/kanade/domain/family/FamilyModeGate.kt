@@ -161,19 +161,18 @@ class FamilyModeGate(
      */
     suspend fun filterHistory(entries: List<HistoryWithRelations>): List<HistoryWithRelations> {
         if (!isEnabled() || entries.isEmpty()) return entries
-        val visibility = entries.map { it.mangaId }.distinct().associateWith { mangaId ->
-            getManga.await(mangaId)?.let(::isVisible) ?: false
-        }
-        return entries.filter { visibility[it.mangaId] == true }
+        // One batch resolution for every distinct title instead of a lookup
+        // per title; a title missing from the result is unresolvable and
+        // drops, exactly as a failed per-title lookup did.
+        val mangaById = getManga.await(entries.map { it.mangaId }.distinct())
+        return entries.filter { entry -> mangaById[entry.mangaId]?.let(::isVisible) == true }
     }
 
     /** Same treatment as [filterHistory] for the Updates surface. */
     suspend fun filterUpdates(entries: List<UpdatesWithRelations>): List<UpdatesWithRelations> {
         if (!isEnabled() || entries.isEmpty()) return entries
-        val visibility = entries.map { it.mangaId }.distinct().associateWith { mangaId ->
-            getManga.await(mangaId)?.let(::isVisible) ?: false
-        }
-        return entries.filter { visibility[it.mangaId] == true }
+        val mangaById = getManga.await(entries.map { it.mangaId }.distinct())
+        return entries.filter { entry -> mangaById[entry.mangaId]?.let(::isVisible) == true }
     }
 
     companion object {

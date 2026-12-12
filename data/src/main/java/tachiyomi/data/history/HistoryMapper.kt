@@ -18,6 +18,34 @@ object HistoryMapper {
         readDuration = readDuration,
     )
 
+    /** Mapper for the collapsed `history` query, which also projects the chapter's last page read. */
+    fun mapHistoryWithRelations(
+        historyId: Long,
+        mangaId: Long,
+        chapterId: Long,
+        title: String,
+        thumbnailUrl: String?,
+        sourceId: Long,
+        isFavorite: Boolean,
+        coverLastModified: Long,
+        chapterNumber: Double,
+        readAt: Date?,
+        readDuration: Long,
+        lastPageRead: Long,
+    ): HistoryWithRelations = mapHistoryWithRelations(
+        historyId = historyId,
+        mangaId = mangaId,
+        chapterId = chapterId,
+        title = title,
+        thumbnailUrl = thumbnailUrl,
+        sourceId = sourceId,
+        isFavorite = isFavorite,
+        coverLastModified = coverLastModified,
+        chapterNumber = chapterNumber,
+        readAt = readAt,
+        readDuration = readDuration,
+    ).copy(lastPageRead = lastPageRead)
+
     fun mapHistoryWithRelations(
         historyId: Long,
         mangaId: Long,

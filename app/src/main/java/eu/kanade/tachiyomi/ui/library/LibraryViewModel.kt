@@ -204,16 +204,14 @@ class LibraryViewModel(
         )
     }
         .map { data ->
-            if (data.continueReading.isEmpty()) {
-                data
-            } else {
-                // One extra local read per rail item so the card can say "p. N".
-                data.copy(
-                    continueReadingPages = data.continueReading.associate { entry ->
-                        entry.mangaId to (getChapter.await(entry.chapterId)?.lastPageRead ?: 0L)
-                    },
-                )
-            }
+            // The card's "p. N" comes from the history query itself, which
+            // projects each chapter's last page read — no per-item chapter
+            // reads on the rail's data path.
+            data.copy(
+                continueReadingPages = data.continueReading.associate { entry ->
+                    entry.mangaId to entry.lastPageRead
+                },
+            )
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeData())
 
