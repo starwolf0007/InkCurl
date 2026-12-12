@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -243,6 +244,20 @@ fun LibraryHomeContent(
             gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
         }
     }
+    // Scroll-linked crossfade for the deck -> mini strip handoff: the deck
+    // dissolves as it scrolls away instead of staying solid underneath the
+    // expanding strip. Read in the deck item's graphicsLayer (draw phase), so
+    // scrolling does not recompose the deck.
+    val deckFadeRangePx = with(density) { CONTINUE_DECK_FADE_RANGE_DP.dp.roundToPx() }
+    val deckAlphaState = remember(gridState, deckFadeRangePx) {
+        derivedStateOf {
+            continueReadingDeckAlpha(
+                firstVisibleItemIndex = gridState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffsetPx = gridState.firstVisibleItemScrollOffset,
+                fadeRangePx = deckFadeRangePx,
+            )
+        }
+    }
     val isContinueCollapsed by remember(
         gridState,
         collapseThresholdPx,
@@ -356,10 +371,15 @@ fun LibraryHomeContent(
     ) {
         if (viewMode == LibraryViewMode.Shelf) {
             val windowState = LocalInkCurlWindowState.current
+            // The caller's bottom padding (nav inset + floating-dock clearance
+            // folded in by the Scaffold) becomes a viewport inset on the
+            // shelf/grid below, so no card can rest hidden under the dock;
+            // the in-scroll bottom padding is just the tail gap.
             val shelfContentPadding = PaddingValues(
                 top = contentPadding.calculateTopPadding() + 8.dp + headerHeight + 8.dp,
-                bottom = contentPadding.calculateBottomPadding() + 16.dp,
+                bottom = 16.dp,
             )
+            val bottomViewportInset = contentPadding.calculateBottomPadding()
             if (windowState.canShowTwoPane && inlineDetailData != null) {
                 AdaptiveListDetailPane(
                     startContent = {
@@ -375,6 +395,7 @@ fun LibraryHomeContent(
                             onTapCover = onTapShelfCover,
                             onResumeClick = onResumeShelfItem,
                             contentPadding = shelfContentPadding,
+                            bottomViewportInset = bottomViewportInset,
                     readingStats = readingStats,
                     showExtensionTrackPromo = showExtensionTrackPromo,
                     onClickExtensionTrack = onClickExtensionTrack,
@@ -413,6 +434,7 @@ fun LibraryHomeContent(
                     onTapCover = onTapShelfCover,
                     onResumeClick = onResumeShelfItem,
                     contentPadding = shelfContentPadding,
+                    bottomViewportInset = bottomViewportInset,
                     readingStats = readingStats,
                     showExtensionTrackPromo = showExtensionTrackPromo,
                     onClickExtensionTrack = onClickExtensionTrack,
@@ -458,8 +480,16 @@ fun LibraryHomeContent(
 
                     AnimatedVisibility(
                         visible = showMiniBoxStrip,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut(),
+                        // Tweened, not the default spring: a spring's overshoot
+                        // bounces the header height, which resizes the grid
+                        // viewport mid-scroll and makes the whole list judder
+                        // during the deck -> strip handoff.
+                        enter = expandVertically(
+                            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                        ) + fadeIn(animationSpec = tween(durationMillis = 300)),
+                        exit = shrinkVertically(
+                            animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                        ) + fadeOut(animationSpec = tween(durationMillis = 250)),
                     ) {
                         ContinueReadingMiniBoxStrip(
                             entries = continueReading,
@@ -500,7 +530,15 @@ fun LibraryHomeContent(
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        // Dock-aware viewport inset: the caller's bottom
+                        // padding already carries the floating dock's
+                        // clearance (folded in by the Scaffold), so ending
+                        // the scroll viewport there means no section heading
+                        // or card can rest hidden under the dock at any
+                        // scroll position — content scrolls in the area
+                        // above it instead of sliding underneath.
+                        .padding(bottom = contentPadding.calculateBottomPadding()),
                 ) {
                     LazyVerticalStaggeredGrid(
                         state = gridState,
@@ -514,26 +552,45 @@ fun LibraryHomeContent(
                             start = 8.dp,
                             end = 8.dp,
                             top = 12.dp,
-                            bottom = contentPadding.calculateBottomPadding() + 16.dp,
+                            bottom = 16.dp,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
                         verticalItemSpacing = CommonMangaItemDefaults.GridVerticalSpacer,
                     ) {
                         if (continueReading.isNotEmpty() && manualCollapseOverride != true) {
                             item(key = "home_continue_reading", span = StaggeredGridItemSpan.FullLine) {
-                                ContinueReadingDeck(
-                                    entries = continueReading,
-                                    lastPageReadByManga = continueReadingPages,
-                                    progressByManga = continueReadingProgress,
-                                    getLearnedAspect = getLearnedAspect,
-                                    onAspectLearned = onAspectLearned,
-                                    onClickEntry = onContinueReadingClicked,
-                                    onOpenTitle = onClickManga,
-                                    onMiniBoxesClick = {
-                                        wasScrolledAwayDuringManualCollapse = false
-                                        manualCollapseOverride = true
-                                    },
-                                )
+                                // animateItem: a manual "Mini boxes" collapse
+                                // (or Expand) fades the deck out/in and slides
+                                // the items below into place instead of the
+                                // deck vanishing in one frame while the strip
+                                // is still animating. The graphicsLayer alpha
+                                // is the scroll crossfade (see deckAlphaState).
+                                Box(
+                                    modifier = Modifier
+                                        .animateItem(
+                                            fadeInSpec = tween(durationMillis = 250),
+                                            fadeOutSpec = tween(durationMillis = 250),
+                                            placementSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            ),
+                                        )
+                                        .graphicsLayer { alpha = deckAlphaState.value },
+                                ) {
+                                    ContinueReadingDeck(
+                                        entries = continueReading,
+                                        lastPageReadByManga = continueReadingPages,
+                                        progressByManga = continueReadingProgress,
+                                        getLearnedAspect = getLearnedAspect,
+                                        onAspectLearned = onAspectLearned,
+                                        onClickEntry = onContinueReadingClicked,
+                                        onOpenTitle = onClickManga,
+                                        onMiniBoxesClick = {
+                                            wasScrolledAwayDuringManualCollapse = false
+                                            manualCollapseOverride = true
+                                        },
+                                    )
+                                }
                             }
                         }
 
@@ -1625,21 +1682,29 @@ private fun ContinueReadingMiniBoxStrip(
             .padding(bottom = 10.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
-        LazyRow(
-            state = listState,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(entries, key = { "mini_${it.mangaId}" }) { entry ->
-                ContinueReadingMiniBoxCard(
-                    entry = entry,
-                    lastPageRead = lastPageReadByManga[entry.mangaId] ?: 0L,
-                    progressPercent = progressByManga[entry.mangaId],
-                    learnedAspect = getLearnedAspect(entry.mangaId),
-                    onAspectLearned = { onAspectLearned(entry.mangaId, it) },
-                    onClick = { onClickEntry(entry) },
-                )
+        // Card width is derived from the row's actual width so the next card
+        // always peeks by the same deliberate amount (see
+        // miniStripCardWidthDp); a fixed card width sliced the second card at
+        // whatever remainder the pill and paddings happened to leave.
+        BoxWithConstraints(modifier = Modifier.weight(1f)) {
+            val cardWidth = miniStripCardWidthDp(maxWidth.value).dp
+            LazyRow(
+                state = listState,
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(entries, key = { "mini_${it.mangaId}" }) { entry ->
+                    ContinueReadingMiniBoxCard(
+                        entry = entry,
+                        lastPageRead = lastPageReadByManga[entry.mangaId] ?: 0L,
+                        progressPercent = progressByManga[entry.mangaId],
+                        learnedAspect = getLearnedAspect(entry.mangaId),
+                        onAspectLearned = { onAspectLearned(entry.mangaId, it) },
+                        onClick = { onClickEntry(entry) },
+                        cardWidth = cardWidth,
+                    )
+                }
             }
         }
         Surface(
@@ -1667,6 +1732,7 @@ private fun ContinueReadingMiniBoxCard(
     learnedAspect: Float?,
     onAspectLearned: (Float) -> Unit,
     onClick: () -> Unit,
+    cardWidth: Dp = MINI_STRIP_CARD_PREFERRED_WIDTH_DP.dp,
 ) {
     var aspect by remember(entry.mangaId) {
         mutableFloatStateOf(learnedAspect ?: COVER_PLACEHOLDER_ASPECT)
@@ -1688,7 +1754,7 @@ private fun ContinueReadingMiniBoxCard(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.paperElevatedColor,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.width(216.dp),
+        modifier = Modifier.width(cardWidth),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(

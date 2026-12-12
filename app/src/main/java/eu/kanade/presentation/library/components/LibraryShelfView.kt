@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import eu.kanade.tachiyomi.ui.library.LibraryItem
@@ -185,6 +186,7 @@ fun LibraryShelfView(
     onResumeClick: (LibraryItem) -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    bottomViewportInset: Dp = 0.dp,
     readingStats: ReadingStats? = null,
     showExtensionTrackPromo: Boolean = false,
     onClickExtensionTrack: () -> Unit = {},
@@ -197,6 +199,7 @@ fun LibraryShelfView(
         Column(
             modifier = modifier
                 .fillMaxSize()
+                .padding(bottom = bottomViewportInset)
                 .verticalScroll(rememberScrollState())
                 .padding(contentPadding)
                 .padding(horizontal = 20.dp, vertical = 16.dp),
@@ -274,11 +277,19 @@ fun LibraryShelfView(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(bottom = bottomViewportInset)
                 .verticalScroll(rememberScrollState())
                 .padding(contentPadding)
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+            // Top-aligned on purpose: a centred arrangement inside a
+            // fillMaxSize scrollable column can push the first children (the
+            // deck, then the card's header lines) above the visible origin
+            // when the content is taller than the viewport, and the scroll
+            // range cannot recover them — the deck "vanishes" and the shelf
+            // reads as a sheet over the backdrop art. The empty state above
+            // already uses this top-aligned form.
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             // Shelf-by-posture (Road to 2.0): a wide window — foldable open or
             // tablet — gets the Netflix-style rail of big covers; a narrow one
