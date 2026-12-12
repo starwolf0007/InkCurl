@@ -39,7 +39,6 @@ composeWebview = "0.33.6"
 conscrypt = "2.7.0"
 directionalViewPager = "1.0.0"
 diskLruCache = "2.0.2"
-flexibleAdapter = "5.1.0"
 image-decoder = "15"
 injekt = "1.16.1"
 jsoup = "1.23.2"
@@ -139,7 +138,6 @@ composeWebview = { module = "io.github.kevinnzou:compose-webview", version.ref =
 conscrypt = { module = "org.conscrypt:conscrypt-android", version.ref = "conscrypt" }
 directionalViewPager = { module = "com.github.tachiyomiorg:DirectionalViewPager", version.ref = "directionalViewPager" }
 diskLruCache = { module = "com.jakewharton:disklrucache", version.ref = "diskLruCache" }
-flexibleAdapter = { module = "eu.davidea:flexible-adapter", version.ref = "flexibleAdapter" }
 image-decoder = { module = "ca.mpreg:imagedecoder", version.ref = "image-decoder" }
 injekt = { module = "uy.kohesive.injekt:injekt-core", version.ref = "injekt" }
 jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
