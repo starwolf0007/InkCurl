@@ -45,7 +45,7 @@ class DownloadQueueViewModel(
     private val progressTick = MutableStateFlow(0L)
 
     val isDownloaderRunning: StateFlow<Boolean> = downloadManager.isDownloaderRunning
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val uiState: StateFlow<DownloadQueueUiState> = combine(
         downloadManager.queueState,
@@ -89,7 +89,7 @@ class DownloadQueueViewModel(
         )
     }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), DownloadQueueUiState())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadQueueUiState())
 
     init {
         observeQueueLifecycle()
