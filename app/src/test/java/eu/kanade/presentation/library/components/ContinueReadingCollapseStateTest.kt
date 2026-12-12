@@ -134,6 +134,64 @@ class ContinueReadingCollapseStateTest {
     }
 
     @Test
+    fun `deck alpha fades across the fade range as the deck scrolls away`() {
+        val fadeRangePx = 660 // ~220dp at xxhdpi
+
+        continueReadingDeckAlpha(
+            firstVisibleItemIndex = 0,
+            firstVisibleItemScrollOffsetPx = 0,
+            fadeRangePx = fadeRangePx,
+        ) shouldBe 1f
+
+        continueReadingDeckAlpha(
+            firstVisibleItemIndex = 0,
+            firstVisibleItemScrollOffsetPx = fadeRangePx / 2,
+            fadeRangePx = fadeRangePx,
+        ) shouldBe 0.5f
+
+        continueReadingDeckAlpha(
+            firstVisibleItemIndex = 0,
+            firstVisibleItemScrollOffsetPx = fadeRangePx,
+            fadeRangePx = fadeRangePx,
+        ) shouldBe 0f
+
+        // Past the range the alpha clamps instead of going negative.
+        continueReadingDeckAlpha(
+            firstVisibleItemIndex = 0,
+            firstVisibleItemScrollOffsetPx = fadeRangePx * 2,
+            fadeRangePx = fadeRangePx,
+        ) shouldBe 0f
+
+        // Once the deck is no longer the first visible item it is off screen.
+        continueReadingDeckAlpha(
+            firstVisibleItemIndex = 1,
+            firstVisibleItemScrollOffsetPx = 0,
+            fadeRangePx = fadeRangePx,
+        ) shouldBe 0f
+    }
+
+    @Test
+    fun `mini strip card width keeps a constant peek on phone widths`() {
+        // ~301dp row (cover-screen strip after the Expand pill's slot):
+        // the card shrinks below its preferred width so the peek is exact.
+        val phoneRow = 301f
+        val phoneCard = miniStripCardWidthDp(phoneRow)
+        phoneCard shouldBe 211f
+        miniStripPeekDp(phoneRow, phoneCard) shouldBe MINI_STRIP_PEEK_DP
+
+        // Wide rows keep the preferred card width and simply show more.
+        val wideRow = 600f
+        val wideCard = miniStripCardWidthDp(wideRow)
+        wideCard shouldBe MINI_STRIP_CARD_PREFERRED_WIDTH_DP
+        miniStripPeekDp(wideRow, wideCard) shouldBe
+            wideRow - MINI_STRIP_START_PADDING_DP - MINI_STRIP_SPACING_DP -
+            MINI_STRIP_CARD_PREFERRED_WIDTH_DP
+
+        // Very narrow rows floor the card width instead of crushing it.
+        miniStripCardWidthDp(200f) shouldBe MINI_STRIP_CARD_MIN_WIDTH_DP
+    }
+
+    @Test
     fun `manual collapse override clears only after scrolling away and back to top`() {
         shouldClearManualCollapseOnReturnToTop(
             firstVisibleItemIndex = 0,
