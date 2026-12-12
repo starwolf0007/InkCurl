@@ -1,7 +1,6 @@
 package tachiyomi.data
 
 import app.cash.sqldelight.async.coroutines.awaitAsList
-import app.cash.sqldelight.async.extensions.await
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
