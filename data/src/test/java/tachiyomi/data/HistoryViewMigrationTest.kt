@@ -29,7 +29,7 @@ import org.junit.jupiter.api.Test
 class HistoryViewMigrationTest {
 
     @Test
-    fun `history query survives upgrade from the schema v1_8_33 shipped`() = runBlocking {
+    fun `history query survives upgrade from the schema v1_8_33 shipped`(): Unit = runBlocking {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         try {
             Database.Schema.create(driver).await()
