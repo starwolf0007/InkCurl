@@ -44,4 +44,9 @@ dependencies {
 
     implementation(libs.androidx.sqlite.bundled)
     implementation(libs.bundles.sqldelight)
+
+    // Tests: migration tests run the real schema against a JVM SQLite driver
+    testImplementation(libs.bundles.test)
+    testRuntimeOnly(libs.junit.platform.launcher)
+    testImplementation(libs.sqldelight.sqliteDriver)
 }
