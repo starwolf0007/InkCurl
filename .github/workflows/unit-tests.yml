@@ -24,6 +24,7 @@ on:
       - remy/back-gesture-crash-fix
       - remy/diagnostics-*
       - remy/continue-*
+      - remy/history-*
       - gemini/compose-*
 
 
