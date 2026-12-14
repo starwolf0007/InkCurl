@@ -75,5 +75,37 @@ sdkmanager --install \
     "build-tools;${SDK_MAJOR}.0.0" \
     "ndk;${NDK_VERSION}"
 
+# Match CI's Java toolchain: the workflows build with Temurin JDK 25
+# (actions/setup-java@v6, java-version 25 — see .github/workflows/unit-tests.yml),
+# while the cloud VM's default JDK is 21. Install Temurin 25 under ~/.jdks and
+# select it so local agent builds run the same JDK as CI.
+JDK25_HOME="${HOME}/.jdks/temurin-25"
+if [[ ! -x "${JDK25_HOME}/bin/java" ]]; then
+    echo "Temurin JDK 25 not found — downloading it into ${JDK25_HOME}..."
+    case "$(uname -m)" in
+        x86_64|amd64)  ADOPTIUM_ARCH="x64" ;;
+        aarch64|arm64) ADOPTIUM_ARCH="aarch64" ;;
+        *) echo "ERROR: Unsupported architecture for Temurin JDK 25: $(uname -m)" >&2; exit 1 ;;
+    esac
+    TMP_TGZ="$(mktemp /tmp/temurin-jdk25.XXXXXX.tar.gz)"
+    curl -fsSL "https://api.adoptium.net/v3/binary/latest/25/ga/linux/${ADOPTIUM_ARCH}/jdk/hotspot/normal/eclipse" -o "${TMP_TGZ}"
+    mkdir -p "${JDK25_HOME}"
+    tar -xzf "${TMP_TGZ}" -C "${JDK25_HOME}" --strip-components=1
+    rm -f "${TMP_TGZ}"
+fi
+export JAVA_HOME="${JDK25_HOME}"
+export PATH="${JAVA_HOME}/bin:${PATH}"
+
+# Persist the choice beyond this script's own shell: Gradle honours
+# org.gradle.java.home from ~/.gradle/gradle.properties even in shells where
+# JAVA_HOME was never exported.
+mkdir -p "${HOME}/.gradle"
+touch "${HOME}/.gradle/gradle.properties"
+if grep -q '^org\.gradle\.java\.home=' "${HOME}/.gradle/gradle.properties"; then
+    sed -i "s|^org\.gradle\.java\.home=.*|org.gradle.java.home=${JAVA_HOME}|" "${HOME}/.gradle/gradle.properties"
+else
+    printf '\norg.gradle.java.home=%s\n' "${JAVA_HOME}" >> "${HOME}/.gradle/gradle.properties"
+fi
+
 # Warm up the Gradle wrapper distribution.
 sh ./gradlew --version
