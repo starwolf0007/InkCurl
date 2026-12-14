@@ -327,6 +327,8 @@ dependencies {
     // Tests
     testImplementation(libs.bundles.test)
     testRuntimeOnly(libs.junit.platform.launcher)
+    // Instrumented tests (Performance Lab JaNai device benchmarks in src/androidTest)
+    androidTestImplementation(libs.androidx.test.junit)
 
     // For detecting memory leaks; see https://square.github.io/leakcanary/
     implementation(libs.leakCanary.plumber)
