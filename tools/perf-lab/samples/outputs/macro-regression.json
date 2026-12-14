@@ -1,0 +1,73 @@
+{
+  "format": "macrobenchmark",
+  "format_description": "AndroidX macrobenchmark JSON (androidx.benchmark)",
+  "threshold_pct": 10.0,
+  "baseline_file": "macro-baseline.synthetic.json",
+  "candidate_file": "macro-candidate-regression.synthetic.json",
+  "baseline_label": "macro-baseline.synthetic.json",
+  "candidate_label": "macro-candidate-regression.synthetic.json",
+  "baseline_info": "device Pixel 6, fingerprint synthetic/baseline-fingerprint",
+  "candidate_info": "device Pixel 6, fingerprint synthetic/candidate-fingerprint",
+  "synthetic_inputs": true,
+  "warnings": [],
+  "rows": [
+    {
+      "benchmark": "mihon.baselineprofile.ColdStartupBenchmark.startupCompilationBaselineProfiles",
+      "metric": "timeToInitialDisplayMs",
+      "unit": "ms",
+      "baseline": 1000.0,
+      "candidate": 880.0,
+      "delta_pct": -12.0,
+      "verdict": "improved",
+      "note": ""
+    },
+    {
+      "benchmark": "mihon.baselineprofile.LibraryBenchmarks.gridScrollCoverLoadingFrameTiming",
+      "metric": "frameDurationCpuMs",
+      "unit": "ms",
+      "baseline": 12.0,
+      "candidate": 12.6,
+      "delta_pct": 4.9999999999999964,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "mihon.baselineprofile.LibraryBenchmarks.gridScrollCoverLoadingFrameTiming",
+      "metric": "frameOverrunMs",
+      "unit": "ms",
+      "baseline": 0.8,
+      "candidate": null,
+      "delta_pct": null,
+      "verdict": "missing",
+      "note": "absent in candidate"
+    },
+    {
+      "benchmark": "mihon.baselineprofile.LibraryBenchmarks.shelfDeckCoverLoadingFrameTiming",
+      "metric": "frameDurationCpuMs",
+      "unit": "ms",
+      "baseline": 10.0,
+      "candidate": 12.0,
+      "delta_pct": 20.0,
+      "verdict": "regressed",
+      "note": ""
+    },
+    {
+      "benchmark": "mihon.baselineprofile.MemoryBenchmarks.startupMemory",
+      "metric": "memoryHeapSizeMaxBytes",
+      "unit": "bytes",
+      "baseline": 150000000.0,
+      "candidate": null,
+      "delta_pct": null,
+      "verdict": "missing",
+      "note": "absent in candidate"
+    }
+  ],
+  "counts": {
+    "improved": 1,
+    "unchanged": 1,
+    "regressed": 1,
+    "missing": 2
+  },
+  "has_regression": true,
+  "sustained_detail": {}
+}

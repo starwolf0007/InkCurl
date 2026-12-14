@@ -1,0 +1,333 @@
+{
+  "format": "janai",
+  "format_description": "InkCurl JaNai device benchmark (inkcurl-janai-benchmark/1)",
+  "threshold_pct": 10.0,
+  "baseline_file": "janai-baseline.synthetic.json",
+  "candidate_file": "janai-candidate.synthetic.json",
+  "baseline_label": "janai-baseline.synthetic.json",
+  "candidate_label": "janai-candidate.synthetic.json",
+  "baseline_info": "device motorola SYNTHETIC Razr Fold, app 1.8.35, Android 16, tier FLAGSHIP",
+  "candidate_info": "device motorola SYNTHETIC Razr Fold, app 1.8.36, Android 16, tier FLAGSHIP",
+  "synthetic_inputs": true,
+  "warnings": [
+    "baseline sustained run heated the device (thermal status 0 -> 1); later pages may be throttled.",
+    "candidate sustained run heated the device (thermal status 0 -> 2); later pages may be throttled."
+  ],
+  "rows": [
+    {
+      "benchmark": "boundary_width_1200x800",
+      "metric": "pssPeakKb.max",
+      "unit": "KB",
+      "baseline": 402900.0,
+      "candidate": 403000.0,
+      "delta_pct": 0.02482005460412013,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "boundary_width_1200x800",
+      "metric": "wallMs.median",
+      "unit": "ms",
+      "baseline": 4.0,
+      "candidate": 4.0,
+      "delta_pct": 0.0,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "production_manga_800x1200",
+      "metric": "elapsedMs.median",
+      "unit": "ms",
+      "baseline": 302.0,
+      "candidate": 348.0,
+      "delta_pct": 15.2317880794702,
+      "verdict": "regressed",
+      "note": ""
+    },
+    {
+      "benchmark": "production_manga_800x1200",
+      "metric": "elapsedMs.p90",
+      "unit": "ms",
+      "baseline": 305.0,
+      "candidate": 352.0,
+      "delta_pct": 15.40983606557377,
+      "verdict": "regressed",
+      "note": ""
+    },
+    {
+      "benchmark": "production_manga_800x1200",
+      "metric": "pssPeakKb.max",
+      "unit": "KB",
+      "baseline": 946000.0,
+      "candidate": 953000.0,
+      "delta_pct": 0.7399577167019027,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "production_manga_800x1200",
+      "metric": "wallMs.median",
+      "unit": "ms",
+      "baseline": 322.0,
+      "candidate": 369.0,
+      "delta_pct": 14.596273291925465,
+      "verdict": "regressed",
+      "note": ""
+    },
+    {
+      "benchmark": "tile256_manga_800x1200",
+      "metric": "elapsedMs.median",
+      "unit": "ms",
+      "baseline": 425.0,
+      "candidate": 428.0,
+      "delta_pct": 0.7058823529411765,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "tile256_manga_800x1200",
+      "metric": "elapsedMs.p90",
+      "unit": "ms",
+      "baseline": 432.0,
+      "candidate": 430.0,
+      "delta_pct": -0.4629629629629629,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "tile256_manga_800x1200",
+      "metric": "pssPeakKb.max",
+      "unit": "KB",
+      "baseline": 912000.0,
+      "candidate": 910000.0,
+      "delta_pct": -0.21929824561403508,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "tile256_manga_800x1200",
+      "metric": "wallMs.median",
+      "unit": "ms",
+      "baseline": 448.0,
+      "candidate": 449.0,
+      "delta_pct": 0.2232142857142857,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "tile512_color_800x1200",
+      "metric": "elapsedMs.median",
+      "unit": "ms",
+      "baseline": 910.0,
+      "candidate": 911.5,
+      "delta_pct": 0.16483516483516483,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "tile512_color_800x1200",
+      "metric": "elapsedMs.p90",
+      "unit": "ms",
+      "baseline": 920.0,
+      "candidate": 918.0,
+      "delta_pct": -0.21739130434782608,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "tile512_color_800x1200",
+      "metric": "pssPeakKb.max",
+      "unit": "KB",
+      "baseline": 995000.0,
+      "candidate": 994000.0,
+      "delta_pct": -0.10050251256281408,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "tile512_color_800x1200",
+      "metric": "wallMs.median",
+      "unit": "ms",
+      "baseline": 949.0,
+      "candidate": 950.0,
+      "delta_pct": 0.10537407797681769,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "tile512_manga_800x1200",
+      "metric": "elapsedMs.median",
+      "unit": "ms",
+      "baseline": 305.0,
+      "candidate": 270.0,
+      "delta_pct": -11.475409836065573,
+      "verdict": "improved",
+      "note": ""
+    },
+    {
+      "benchmark": "tile512_manga_800x1200",
+      "metric": "elapsedMs.p90",
+      "unit": "ms",
+      "baseline": 310.0,
+      "candidate": 272.0,
+      "delta_pct": -12.258064516129032,
+      "verdict": "improved",
+      "note": ""
+    },
+    {
+      "benchmark": "tile512_manga_800x1200",
+      "metric": "pssPeakKb.max",
+      "unit": "KB",
+      "baseline": 948000.0,
+      "candidate": 947000.0,
+      "delta_pct": -0.10548523206751054,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "tile512_manga_800x1200",
+      "metric": "wallMs.median",
+      "unit": "ms",
+      "baseline": 324.0,
+      "candidate": 290.0,
+      "delta_pct": -10.493827160493826,
+      "verdict": "improved",
+      "note": ""
+    },
+    {
+      "benchmark": "boundary_width_1200x800",
+      "metric": "outcome",
+      "unit": "",
+      "baseline": "Skipped",
+      "candidate": "Skipped",
+      "delta_pct": null,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "fallback_animated_gif",
+      "metric": "outcome",
+      "unit": "",
+      "baseline": "Skipped",
+      "candidate": "Skipped",
+      "delta_pct": null,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "fallback_missing_weights",
+      "metric": "outcome",
+      "unit": "",
+      "baseline": "MissingWeights",
+      "candidate": "MissingWeights",
+      "delta_pct": null,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "production_manga_800x1200",
+      "metric": "outcome",
+      "unit": "",
+      "baseline": "Upscaled",
+      "candidate": "Upscaled",
+      "delta_pct": null,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "tile256_manga_800x1200",
+      "metric": "outcome",
+      "unit": "",
+      "baseline": "Upscaled",
+      "candidate": "Upscaled",
+      "delta_pct": null,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "tile512_color_800x1200",
+      "metric": "outcome",
+      "unit": "",
+      "baseline": "Upscaled",
+      "candidate": "Upscaled",
+      "delta_pct": null,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "tile512_manga_800x1200",
+      "metric": "outcome",
+      "unit": "",
+      "baseline": "Upscaled",
+      "candidate": "Upscaled",
+      "delta_pct": null,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "sustained (per-page series)",
+      "metric": "perPageElapsedMs.median",
+      "unit": "ms",
+      "baseline": 305.0,
+      "candidate": 319.0,
+      "delta_pct": 4.590163934426229,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "sustained (per-page series)",
+      "metric": "perPageElapsedMs.p90",
+      "unit": "ms",
+      "baseline": 310.0,
+      "candidate": 345.0,
+      "delta_pct": 11.29032258064516,
+      "verdict": "regressed",
+      "note": ""
+    },
+    {
+      "benchmark": "sustained (per-page series)",
+      "metric": "peakPssKb",
+      "unit": "KB",
+      "baseline": 965000.0,
+      "candidate": 975000.0,
+      "delta_pct": 1.0362694300518136,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "sustained (per-page series)",
+      "metric": "perPageElapsedMs.drift",
+      "unit": "%",
+      "baseline": 3.3333333333333335,
+      "candidate": 14.499999999999998,
+      "delta_pct": 11.166666666666664,
+      "verdict": "regressed",
+      "note": "delta is percentage points of drift (last-third vs first-third median)"
+    }
+  ],
+  "counts": {
+    "improved": 3,
+    "unchanged": 21,
+    "regressed": 5,
+    "missing": 0
+  },
+  "has_regression": true,
+  "sustained_detail": {
+    "baseline": {
+      "median": 305.0,
+      "p90": 310.0,
+      "drift_pct": 3.3333333333333335,
+      "first_third_median": 300.0,
+      "last_third_median": 310.0,
+      "peakPssKb": 965000
+    },
+    "candidate": {
+      "median": 319.0,
+      "p90": 345.0,
+      "drift_pct": 14.499999999999998,
+      "first_third_median": 300.0,
+      "last_third_median": 343.5,
+      "peakPssKb": 975000
+    }
+  }
+}

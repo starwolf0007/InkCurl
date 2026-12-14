@@ -1,0 +1,73 @@
+{
+  "format": "macrobenchmark",
+  "format_description": "AndroidX macrobenchmark JSON (androidx.benchmark)",
+  "threshold_pct": 10.0,
+  "baseline_file": "macro-baseline.synthetic.json",
+  "candidate_file": "macro-candidate-clean.synthetic.json",
+  "baseline_label": "macro-baseline.synthetic.json",
+  "candidate_label": "macro-candidate-clean.synthetic.json",
+  "baseline_info": "device Pixel 6, fingerprint synthetic/baseline-fingerprint",
+  "candidate_info": "device Pixel 6, fingerprint synthetic/candidate-fingerprint",
+  "synthetic_inputs": true,
+  "warnings": [],
+  "rows": [
+    {
+      "benchmark": "mihon.baselineprofile.ColdStartupBenchmark.startupCompilationBaselineProfiles",
+      "metric": "timeToInitialDisplayMs",
+      "unit": "ms",
+      "baseline": 1000.0,
+      "candidate": 870.0,
+      "delta_pct": -13.0,
+      "verdict": "improved",
+      "note": ""
+    },
+    {
+      "benchmark": "mihon.baselineprofile.LibraryBenchmarks.gridScrollCoverLoadingFrameTiming",
+      "metric": "frameDurationCpuMs",
+      "unit": "ms",
+      "baseline": 12.0,
+      "candidate": 12.3,
+      "delta_pct": 2.500000000000006,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "mihon.baselineprofile.LibraryBenchmarks.gridScrollCoverLoadingFrameTiming",
+      "metric": "frameOverrunMs",
+      "unit": "ms",
+      "baseline": 0.8,
+      "candidate": 0.82,
+      "delta_pct": 2.4999999999999885,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "mihon.baselineprofile.LibraryBenchmarks.shelfDeckCoverLoadingFrameTiming",
+      "metric": "frameDurationCpuMs",
+      "unit": "ms",
+      "baseline": 10.0,
+      "candidate": 10.4,
+      "delta_pct": 4.0000000000000036,
+      "verdict": "unchanged",
+      "note": ""
+    },
+    {
+      "benchmark": "mihon.baselineprofile.MemoryBenchmarks.startupMemory",
+      "metric": "memoryHeapSizeMaxBytes",
+      "unit": "bytes",
+      "baseline": 150000000.0,
+      "candidate": 148500000.0,
+      "delta_pct": -1.0,
+      "verdict": "unchanged",
+      "note": ""
+    }
+  ],
+  "counts": {
+    "improved": 1,
+    "unchanged": 4,
+    "regressed": 0,
+    "missing": 0
+  },
+  "has_regression": false,
+  "sustained_detail": {}
+}
