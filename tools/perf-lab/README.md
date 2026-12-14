@@ -132,6 +132,47 @@ Caveats:
   device, so a GMD run mostly exercises startup + navigation until device
   seeding exists there.
 
+## One-command device run
+
+`tools/perf-lab/run_device_benchmarks.sh` collapses the Phase 2 device run
+into a single command. Connect the Razr Fold or the TCL tablet (USB
+debugging on), then from the repo root:
+
+```bash
+bash tools/perf-lab/run_device_benchmarks.sh
+```
+
+It preflights the device (exactly one ready device, or the one named by
+`--serial` / `ANDROID_SERIAL` / positional serial), builds and installs
+the target + test APKs (explicit assemble + `adb install -r`, mirroring
+the Phase 3 JaNai runner, so build failures surface as build failures and
+the target app's data survives), runs
+`:baseline-profile:connected<Variant>AndroidTest`, archives the run's
+`*-benchmarkData.json` files under `tools/perf-lab/results/` with the
+naming convention above, captures a post-run `dumpsys meminfo` snapshot
+next to them (`__meminfo.txt`), and prints a summary. It exits non-zero
+with a clear message if there is no usable device, the build fails, or
+the run produces no JSON.
+
+Flags: `--variant BenchmarkRelease|NonMinifiedRelease` (default
+BenchmarkRelease), `--class <fqcn>` for a single benchmark class,
+`--device-slug <slug>` to pin the archive-name slug (keep it stable per
+device — comparisons match on it), `--package <pkg>` for the meminfo
+target. `SKIP_BUILD=1` reuses already-built APKs.
+
+**Target package:** the suite drives the `:app` benchmark variant the
+baseline-profile plugin synthesises — package `app.foldchiyomi` (verified
+2026-12-14 from both variants' merged manifests), *not* the Phase 3
+runner's `.dev` build and not the shipped `.foss.dev`. Onboarding and the
+seeded library must live in `app.foldchiyomi`; the first run installs it
+fresh, so expect startup + navigation coverage until it is seeded, then
+re-run.
+
+**Status:** as of 2026-12-14 this script has only been syntax- and
+`--help`-validated — it has never run against hardware (no device exists
+in the environment that produced it). Treat its first device run as a
+shakedown, like the CI workflow's first dispatch.
+
 ## Validating the comparator
 
 ```bash
