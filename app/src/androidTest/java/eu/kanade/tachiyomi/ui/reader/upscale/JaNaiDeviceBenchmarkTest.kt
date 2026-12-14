@@ -76,7 +76,7 @@ class JaNaiDeviceBenchmarkTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `01 environment and weights inventory`() {
+    fun test01EnvironmentAndWeightsInventory() {
         val ctx = context
         val activityManager = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
@@ -131,7 +131,7 @@ class JaNaiDeviceBenchmarkTest {
     // ------------------------------------------------------------------
 
     @Test(timeout = 120_000)
-    fun `02 fallback when weights are missing passes the original page through`() {
+    fun test02FallbackWhenWeightsMissingPassesOriginalPageThrough() {
         // Deterministic missing-weights path: a lookup that reports no models.
         // The codec/runtime stubs throw if touched, proving the fallback is
         // decided before any decode or ORT work happens (production order:
@@ -178,7 +178,7 @@ class JaNaiDeviceBenchmarkTest {
     }
 
     @Test(timeout = 120_000)
-    fun `03 fallback skips animated pages before any upscale work`() {
+    fun test03FallbackSkipsAnimatedPagesBeforeAnyUpscaleWork() {
         val gif = JaNaiSyntheticPages.tinyGifBytes()
         val result = upscaler.maybeUpscaleStream(
             pageIdentity = null,
@@ -210,7 +210,7 @@ class JaNaiDeviceBenchmarkTest {
     // ------------------------------------------------------------------
 
     @Test(timeout = 300_000)
-    fun `04 policy boundaries skip high-res and upscale just under the caps`() {
+    fun test04PolicyBoundariesSkipHighResAndUpscaleJustUnderCaps() {
         assumeTrue(
             "JaNai B&W weights not installed in this build; skipping boundary tests",
             modelManager.isModelInstalled(JaNaiModelVariant.MANGA_1200P),
@@ -262,7 +262,7 @@ class JaNaiDeviceBenchmarkTest {
     // ------------------------------------------------------------------
 
     @Test(timeout = 600_000)
-    fun `05 tile size comparison on identical pages`() {
+    fun test05TileSizeComparisonOnIdenticalPages() {
         val base = deviceBudget
         val mangaPage = JaNaiSyntheticPages.mangaPagePng(width = 800, height = 1200)
         val colorPage = JaNaiSyntheticPages.colorPagePng(width = 800, height = 1200)
@@ -326,7 +326,7 @@ class JaNaiDeviceBenchmarkTest {
     // ------------------------------------------------------------------
 
     @Test(timeout = 600_000)
-    fun `06 production configuration timings`() {
+    fun test06ProductionConfigurationTimings() {
         val budget = deviceBudget
         val mangaPage = JaNaiSyntheticPages.mangaPagePng(width = 800, height = 1200)
         val colorPage = JaNaiSyntheticPages.colorPagePng(width = 800, height = 1200)
@@ -357,7 +357,7 @@ class JaNaiDeviceBenchmarkTest {
     // ------------------------------------------------------------------
 
     @Test(timeout = 900_000)
-    fun `07 sustained twenty page session`() {
+    fun test07SustainedTwentyPageSession() {
         assumeTrue(
             "JaNai B&W weights not installed in this build; skipping sustained run",
             modelManager.isModelInstalled(JaNaiModelVariant.MANGA_1200P),
