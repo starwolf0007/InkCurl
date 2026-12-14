@@ -75,5 +75,32 @@ sdkmanager --install \
     "build-tools;${SDK_MAJOR}.0.0" \
     "ndk;${NDK_VERSION}"
 
+# Align local Java toolchain with GitHub Actions CI (Temurin JDK 25).
+JDK25_DIR="${HOME}/.jdks/temurin-25"
+if [[ ! -x "${JDK25_DIR}/bin/java" ]]; then
+    echo "Installing Temurin JDK 25 into ${JDK25_DIR}..."
+    mkdir -p "${JDK25_DIR}"
+    ARCH="$(uname -m)"
+    case "${ARCH}" in
+        x86_64|amd64) ADOPTIUM_ARCH="x64" ;;
+        aarch64|arm64) ADOPTIUM_ARCH="aarch64" ;;
+        *) echo "Unsupported architecture for Adoptium JDK 25: ${ARCH}" >&2; exit 1 ;;
+    esac
+    TMP_JDK="$(mktemp /tmp/temurin-jdk25.XXXXXX.tar.gz)"
+    curl -fsSL "https://api.adoptium.net/v3/binary/latest/25/ga/linux/${ADOPTIUM_ARCH}/jdk/hotspot/normal/eclipse?project=jdk" -o "${TMP_JDK}"
+    tar -xzf "${TMP_JDK}" -C "${JDK25_DIR}" --strip-components=1
+    rm -f "${TMP_JDK}"
+fi
+export JAVA_HOME="${JDK25_DIR}"
+export PATH="${JAVA_HOME}/bin:${PATH}"
+
+mkdir -p "${HOME}/.gradle"
+touch "${HOME}/.gradle/gradle.properties"
+if grep -q '^org\.gradle\.java\.home=' "${HOME}/.gradle/gradle.properties"; then
+    sed -i "s|^org\.gradle\.java\.home=.*|org.gradle.java.home=${JAVA_HOME}|" "${HOME}/.gradle/gradle.properties"
+else
+    printf '\norg.gradle.java.home=%s\n' "${JAVA_HOME}" >> "${HOME}/.gradle/gradle.properties"
+fi
+
 # Warm up the Gradle wrapper distribution.
 sh ./gradlew --version
