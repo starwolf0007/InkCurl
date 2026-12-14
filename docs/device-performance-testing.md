@@ -15,9 +15,10 @@ file a device produced.
 
 ### Build and install the .dev build
 
-The benchmarks run against the side-by-side **debug** build
+The JaNai benchmark (§2) runs against the side-by-side **debug** build
 (`app.foldchiyomi.dev`), which installs next to the shipped app and has its
-own storage. From the repo root:
+own storage. The macrobenchmarks (§3) target a different app — see
+"Seed a library" below. From the repo root:
 
 ```bash
 sh gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Dorg.gradle.isolated-projects=false
@@ -46,9 +47,15 @@ JSON records the environment and fallback evidence only.
 
 ### Seed a library (Phase 2 only)
 
-The macrobenchmarks drive the real UI, so the .dev build needs:
+The macrobenchmarks drive the real UI of a different app than the JaNai
+benchmark: the connected test tasks (§3) install a plugin-synthesised
+benchmark variant of `:app` whose package is `app.foldchiyomi` (no `.dev`
+suffix, unsuffixed version name). Seed **that** app — the .dev build's
+library does not carry over. Run either §3 command (or the §3 runner
+script) once to install the variant, then open the `app.foldchiyomi` app
+and set it up:
 
-- Onboarding finished (above).
+- Onboarding finished in the `app.foldchiyomi` app.
 - At least one **in-progress** title with **2+ chapters** (Continue Reading / Resume must exist).
 - One long title of **~150 pages** in a chapter for the long-session stability benchmark.
 
@@ -112,13 +119,23 @@ devices upscale byte-identical inputs), through the real production
 
 ## 3. Macrobenchmark suite (Phase 2)
 
-Check out branch `remy/perf-lab-macrobenchmarks`, seed the library (§1),
-connect the device, then:
+Check out branch `remy/perf-lab-macrobenchmarks`, seed the library (§1 —
+in the `app.foldchiyomi` app, not the .dev build), connect the device,
+then:
 
 ```bash
 sh gradlew :baseline-profile:connectedBenchmarkReleaseAndroidTest -Dorg.gradle.isolated-projects=false
 sh gradlew :baseline-profile:connectedNonMinifiedReleaseAndroidTest -Dorg.gradle.isolated-projects=false
 ```
+
+The connected tasks build and install a plugin-synthesised
+`benchmarkRelease` / `nonMinifiedRelease` variant of `:app` — package
+`app.foldchiyomi`, unsuffixed version name — and run the benchmarks
+against it.
+
+One-command alternative (branch `remy/perf-lab-device-runner`):
+`tools/perf-lab/run_device_benchmarks.sh` builds, installs with `-r`
+(preserving the seeded library), runs the suite, and archives the results.
 
 Single class (append to either command):
 `-Pandroid.testInstrumentationRunnerArguments.class=mihon.baselineprofile.ReaderBenchmarks`
