@@ -6,6 +6,7 @@ import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.internal.runner.junit4.AndroidJUnit4ClassRunner
+import androidx.test.uiautomator.By
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -84,14 +85,13 @@ abstract class AbstractStartupBenchmark(private val startupMode: StartupMode) {
             measureBlock = {
                 startActivityAndWait()
 
-                // TODO Add interactions to wait for when your app is fully drawn.
-                // The app is fully drawn when Activity.reportFullyDrawn is called.
-                // For Jetpack Compose, you can use ReportDrawn, ReportDrawnWhen and ReportDrawnAfter
-                // from the AndroidX Activity library.
-
-                // Check the UiAutomator documentation for more information on how to
-                // interact with the app.
-                // https://d.android.com/training/testing/other-components/ui-automator
+                // InkCurl never calls Activity.reportFullyDrawn(), so there is
+                // no fully-drawn signal for StartupTimingMetric to wait for.
+                // Instead, wait until the first meaningful content is on
+                // screen — the Library tab, or the first-run onboarding
+                // welcome on a fresh install — so the measured window covers
+                // rendering real content, not just the launch splash.
+                device.waitForAnchor(By.desc("Library"), By.text("Welcome!"))
             }
         )
     }
