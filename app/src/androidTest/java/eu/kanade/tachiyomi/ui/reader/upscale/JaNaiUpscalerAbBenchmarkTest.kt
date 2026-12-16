@@ -321,7 +321,7 @@ class JaNaiUpscalerAbBenchmarkTest {
                 policyVariant = JaNaiModelVariant.ILLUSTRATION_V3_SPAN_S_DENOISE,
                 modelScale = 4,
                 outputScale = 2, // 4x tile downsampled 2x into 2x canvas for apples-to-apples comparison & mobile RAM safety
-                tileSize = 256,
+                tileSize = 512,
                 overlapPx = 16,
                 backgroundOnly = true,
             ),
