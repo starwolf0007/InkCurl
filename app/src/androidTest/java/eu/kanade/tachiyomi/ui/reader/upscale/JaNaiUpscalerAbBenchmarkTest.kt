@@ -73,20 +73,32 @@ class JaNaiUpscalerAbBenchmarkTest {
     private val deviceBudget: DevicePerformanceBudget
         get() = DevicePerformanceProfile.fromContext(context)
 
-    private fun stagingDir(): File = File(context.getExternalFilesDir(null), "janai_ab")
+    private fun stagingDir(): File = File(context.cacheDir, "janai_ab").apply { mkdirs() }
 
     private fun benchmarksDir(): File = File(context.getExternalFilesDir(null), "benchmarks").apply { mkdirs() }
 
     private fun cropsDir(): File = File(benchmarksDir(), "crops").apply { mkdirs() }
 
     private fun ensureModelsInstalled() {
-        val srcDir = stagingDir()
+        val dstStage = stagingDir()
+        val testAssets = InstrumentationRegistry.getInstrumentation().context.assets
+        val assetNames = runCatching { testAssets.list("janai_ab").orEmpty() }.getOrDefault(emptyArray())
+        for (name in assetNames) {
+            val out = File(dstStage, name)
+            if (!out.isFile) {
+                testAssets.open("janai_ab/$name").use { input ->
+                    FileOutputStream(out).use { output -> input.copyTo(output) }
+                }
+            }
+        }
+        val extStage = File(context.getExternalFilesDir(null), "janai_ab")
         val dstDir = File(context.filesDir, JaNaiModelCatalog.MODELS_SUBDIR).apply { mkdirs() }
         for (variant in JaNaiModelVariant.entries) {
             val dst = File(dstDir, variant.fileName)
-            val src = File(srcDir, variant.fileName)
-            if (!dst.isFile && src.isFile) {
-                src.copyTo(dst, overwrite = true)
+            if (!dst.isFile) {
+                val src = File(dstStage, variant.fileName).takeIf { it.isFile }
+                    ?: File(extStage, variant.fileName).takeIf { it.isFile }
+                src?.copyTo(dst, overwrite = true)
             }
         }
     }
