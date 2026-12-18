@@ -194,11 +194,15 @@ class LayoutPreferenceStore(
             val profiles = root.obj(PROFILES).orEmptyObject()
             val profile = profiles.obj(posture.name).orEmptyObject()
             val defaults = display(root, posture, isLandscape)
+            // HOME_COLUMNS is deliberately not materialized here: its presence
+            // in the profile is the explicit-choice signal behind
+            // hasCustomHomeColumns, so writing the default on an unrelated
+            // edit would silently disable the width-adaptive Home policy.
+            // display() recomputes the same default while the key is absent.
             val initialized = JsonObject(
                 mapOf(
                     MODE to JsonPrimitive(defaults.mode.serialize()),
                     COLUMNS to JsonPrimitive(defaults.columns),
-                    HOME_COLUMNS to JsonPrimitive(defaults.homeColumns),
                 ) + profile,
             )
             val edited = LayoutPreferenceTransfer.stamp(
