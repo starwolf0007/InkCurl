@@ -280,22 +280,20 @@ data object LibraryTab : Tab {
                         selection = state.selection,
                         contentPadding = contentPadding,
                         columns = display.homeColumns.coerceAtMost(maxColumns),
+                        useAdaptiveHomeDefaults = !display.hasCustomHomeColumns,
                         onRefresh = { onClickRefresh(null) },
                         onClickManga = { navigator.push(MangaScreen(it)) },
                         onContinueReadingClicked = { entry ->
-                            val libraryManga = state.libraryData.favoritesById[entry.mangaId]?.libraryManga
-                            if (libraryManga != null) {
-                                scope.launch {
-                                    val chapter = viewModel.getNextUnreadChapter(libraryManga.manga)
-                                    if (chapter != null) {
-                                        context.startActivity(
-                                            ReaderActivity.newIntent(context, chapter.mangaId, chapter.id),
-                                        )
-                                    } else {
-                                        snackbarHostState.showSnackbar(
-                                            context.stringResource(MR.strings.no_next_chapter),
-                                        )
-                                    }
+                            scope.launch {
+                                val chapter = viewModel.getHomeResumeChapter(entry)
+                                if (chapter != null) {
+                                    context.startActivity(
+                                        ReaderActivity.newIntent(context, chapter.mangaId, chapter.id),
+                                    )
+                                } else {
+                                    snackbarHostState.showSnackbar(
+                                        context.stringResource(MR.strings.no_next_chapter),
+                                    )
                                 }
                             }
                         },
