@@ -61,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -72,6 +73,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -112,8 +114,8 @@ import eu.kanade.presentation.manga.components.BookPresentationFormat
 import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
 import eu.kanade.presentation.manga.components.PhysicalBookCover
 import eu.kanade.presentation.theme.InkSection
-import eu.kanade.presentation.theme.colorscheme.InkCurlColorScheme
 import eu.kanade.presentation.theme.glassChrome
+import eu.kanade.tachiyomi.ui.home.LocalLibraryChromeScrolled
 import eu.kanade.presentation.theme.inkSelectedChipColors
 import eu.kanade.presentation.theme.paperBackground
 import eu.kanade.presentation.theme.paperElevatedColor
@@ -233,6 +235,24 @@ fun LibraryHomeContent(
     var headerHeight by remember { mutableStateOf(GlassHeaderHeightFallback) }
     val gridState = rememberLazyStaggeredGridState()
     val shelfScrollState = rememberScrollState()
+    val reportScrolled = LocalLibraryChromeScrolled.current
+    val tuckSlopPx = with(density) { 12.dp.roundToPx() }
+    LaunchedEffect(viewMode, reportScrolled, tuckSlopPx) {
+        var tucked = false
+        snapshotFlow {
+            if (viewMode == LibraryViewMode.Grid) {
+                gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+            } else {
+                0 to shelfScrollState.value
+            }
+        }.collect { (firstIndex, offsetPx) ->
+            tucked = libraryChromeTucked(tucked, firstIndex, offsetPx, tuckSlopPx)
+            reportScrolled(tucked)
+        }
+    }
+    DisposableEffect(reportScrolled) {
+        onDispose { reportScrolled(false) }
+    }
     val miniStripListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val selectionActive = selection.isNotEmpty()
     var showResumeDeck by rememberSaveable { mutableStateOf(false) }
@@ -280,8 +300,32 @@ fun LibraryHomeContent(
             ),
     ) {
         val viewportWidthDp = maxWidth.value
-        val toggleInCategoryRow = libraryHomeUsesWideControls(viewportWidthDp)
-        val compactToggle = viewportWidthDp < 375f || density.fontScale > 1.3f
+        val compactToggle = viewportWidthDp < 435f || density.fontScale > 1.15f
+        val showToggleInPill = viewportWidthDp >= 315f && density.fontScale <= 1.5f
+        val libraryHeader: @Composable () -> Unit = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        if (size.height > 0) headerHeight = with(density) { size.height.toDp() }
+                    },
+            ) {
+                LibraryHomeHeaderContent(
+                    totalTitles = totalTitles,
+                    chip = chip,
+                    chipCounts = chipCounts,
+                    viewMode = viewMode,
+                    hasActiveFilters = hasActiveFilters,
+                    onChipChange = onChipChange,
+                    onViewModeChange = onViewModeChange,
+                    onClickSearch = onClickSearch,
+                    onClickLayoutSettings = onClickLayoutSettings,
+                    onClickSettings = onClickSettings,
+                    showToggleInPill = showToggleInPill,
+                    compactToggle = compactToggle,
+                )
+            }
+        }
         val resolvedColumns = libraryHomeCoverColumns(
             viewportWidthDp = viewportWidthDp,
             postureColumns = columns,
@@ -295,7 +339,7 @@ fun LibraryHomeContent(
             // shelf/grid below, so no card can rest hidden under the dock;
             // the in-scroll bottom padding is just the tail gap.
             val shelfContentPadding = PaddingValues(
-                top = contentPadding.calculateTopPadding() + 8.dp + headerHeight + 8.dp,
+                top = contentPadding.calculateTopPadding() + 8.dp,
                 bottom = 16.dp,
             )
             val bottomViewportInset = contentPadding.calculateBottomPadding()
@@ -315,6 +359,7 @@ fun LibraryHomeContent(
                             onResumeClick = onResumeShelfItem,
                             contentPadding = shelfContentPadding,
                             scrollState = shelfScrollState,
+                            header = libraryHeader,
                             bottomViewportInset = bottomViewportInset,
                     readingStats = readingStats,
                     showExtensionTrackPromo = showExtensionTrackPromo,
@@ -334,7 +379,7 @@ fun LibraryHomeContent(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(
-                                    top = shelfContentPadding.calculateTopPadding(),
+                                    top = contentPadding.calculateTopPadding() + 16.dp,
                                     bottom = shelfContentPadding.calculateBottomPadding(),
                                 ),
                         )
@@ -355,6 +400,7 @@ fun LibraryHomeContent(
                     onResumeClick = onResumeShelfItem,
                     contentPadding = shelfContentPadding,
                     scrollState = shelfScrollState,
+                    header = libraryHeader,
                     bottomViewportInset = bottomViewportInset,
                     readingStats = readingStats,
                     showExtensionTrackPromo = showExtensionTrackPromo,
@@ -364,44 +410,6 @@ fun LibraryHomeContent(
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.paperBackground)
-                        .onSizeChanged { size ->
-                            if (size.height > 0) {
-                                val measured = with(density) { size.height.toDp() }
-                                if (measured != headerHeight) headerHeight = measured
-                            }
-                        },
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = contentPadding.calculateTopPadding() + 8.dp,
-                                bottom = 8.dp,
-                            ),
-                    ) {
-                        LibraryHomeHeaderContent(
-                            totalTitles = totalTitles,
-                            chip = chip,
-                            chipCounts = chipCounts,
-                            viewMode = viewMode,
-                            hasActiveFilters = hasActiveFilters,
-                            onChipChange = onChipChange,
-                            onViewModeChange = onViewModeChange,
-                            onClickSearch = onClickSearch,
-                            onClickLayoutSettings = onClickLayoutSettings,
-                            onClickSettings = onClickSettings,
-                            showToggle = toggleInCategoryRow,
-                            compactToggle = compactToggle,
-                        )
-                    }
-                }
-
                 PullRefresh(
                     refreshing = isRefreshing,
                     enabled = selection.isEmpty(),
@@ -437,12 +445,16 @@ fun LibraryHomeContent(
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
-                            top = 12.dp,
+                            top = contentPadding.calculateTopPadding() + 8.dp,
                             bottom = 16.dp,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
                         verticalItemSpacing = CommonMangaItemDefaults.GridVerticalSpacer,
                     ) {
+                item(key = "home_library_header", span = StaggeredGridItemSpan.FullLine) {
+                    libraryHeader()
+                }
+
                 // Stable keys and one scroll container: Resume never changes mode when the grid moves.
                 if (showResumeStrip) {
                     item(key = "home_continue_reading", span = StaggeredGridItemSpan.FullLine) {
@@ -459,7 +471,7 @@ fun LibraryHomeContent(
                     }
                 }
 
-                if (items.isNotEmpty() || !toggleInCategoryRow) {
+                if (items.isNotEmpty()) {
                     item(key = "home_grid_header", span = StaggeredGridItemSpan.FullLine) {
                         val sectionLabel = when (chip) {
                             HomeChip.All -> stringResource(MR.strings.home_section_manga_comics)
@@ -479,13 +491,6 @@ fun LibraryHomeContent(
                                 modifier = Modifier.weight(1f),
                                 horizontalPadding = 0.dp,
                             )
-                            if (!toggleInCategoryRow) {
-                                LibraryViewModeToggle(
-                                    compact = compactToggle,
-                                    mode = viewMode,
-                                    onModeChange = onViewModeChange,
-                                )
-                            }
                         }
                     }
                 }
@@ -604,8 +609,7 @@ fun LibraryHomeContent(
             }
         }
 
-        // Open-animation overlay: above the (fully loaded) grid, below the
-        // header, so chip taps still land and a chip switch settles it.
+        // The cover-only overlay uses measured targets below the scrollable header.
         if (introActive && items.isNotEmpty()) {
             LibraryOpenAnimationOverlay(
                 items = items.take(LibraryOpenAnimation.MAX_ITEMS),
@@ -614,7 +618,7 @@ fun LibraryHomeContent(
                 targetBounds = introTargets,
                 rootPosition = rootPosition,
                 topPadding = if (viewMode == LibraryViewMode.Grid) {
-                    headerHeight + 12.dp
+                    contentPadding.calculateTopPadding() + headerHeight + 8.dp
                 } else {
                     contentPadding.calculateTopPadding() + 8.dp + headerHeight + 16.dp
                 },
@@ -622,41 +626,7 @@ fun LibraryHomeContent(
             )
         }
 
-        // Floating fake-glass pill header preserved for Shelf mode; Grid mode docks
-        // the solid warm-paper header + mini-box strip cleanly above the grid.
-        if (viewMode == LibraryViewMode.Shelf) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = 12.dp,
-                        end = 12.dp,
-                        top = contentPadding.calculateTopPadding() + 8.dp,
-                    )
-                    .glassChrome(RoundedCornerShape(28.dp))
-                    .onSizeChanged { size ->
-                        if (size.height > 0) {
-                            val measured = with(density) { size.height.toDp() }
-                            if (measured != headerHeight) headerHeight = measured
-                        }
-                    }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                LibraryHomeHeaderContent(
-                    totalTitles = totalTitles,
-                    chip = chip,
-                    chipCounts = chipCounts,
-                    viewMode = viewMode,
-                    hasActiveFilters = hasActiveFilters,
-                    onChipChange = onChipChange,
-                    onViewModeChange = onViewModeChange,
-                    onClickSearch = onClickSearch,
-                    onClickLayoutSettings = onClickLayoutSettings,
-                    onClickSettings = onClickSettings,
-                    compactToggle = !libraryHomeUsesWideControls(viewportWidthDp) || density.fontScale > 1.3f,
-                )
-            }
-        }
+
     }
 
     if (showResumeDeck && showResumeStrip && viewMode == LibraryViewMode.Grid) {
@@ -779,26 +749,25 @@ private fun LibraryHomeHeaderContent(
     onClickSearch: () -> Unit,
     onClickLayoutSettings: () -> Unit,
     onClickSettings: () -> Unit,
-    showToggle: Boolean = true,
+    showToggleInPill: Boolean,
     compactToggle: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
-    val usePaperHeader = viewMode == LibraryViewMode.Grid &&
-        colors.surface == InkCurlColorScheme.lightScheme.surface &&
-        colors.primary == InkCurlColorScheme.lightScheme.primary
-    val headerShape = RoundedCornerShape(20.dp)
+    val headerShape = RoundedCornerShape(50)
+    val filterIcon: @Composable () -> Unit = {
+        Icon(
+            imageVector = MaterialSymbols.Rounded.FilterList,
+            contentDescription = stringResource(MR.strings.action_filter),
+        )
+    }
 
     Row(
-        modifier = if (usePaperHeader) {
-            Modifier
-                .fillMaxWidth()
-                .shadow(2.dp, headerShape)
-                .background(colors.surfaceContainerLowest, headerShape)
-                .border(1.dp, colors.outlineVariant, headerShape)
-                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
-        } else {
-            Modifier
-        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(2.dp, headerShape)
+            .background(colors.surfaceContainerLowest, headerShape)
+            .border(1.dp, colors.outlineVariant, headerShape)
+            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -816,22 +785,12 @@ private fun LibraryHomeHeaderContent(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconButton(onClick = onClickSearch) {
-            Icon(
-                imageVector = MaterialSymbols.Rounded.Search,
-                contentDescription = stringResource(MR.strings.action_search),
+        if (showToggleInPill) {
+            LibraryViewModeToggle(
+                compact = compactToggle,
+                mode = viewMode,
+                onModeChange = onViewModeChange,
             )
-        }
-        val filterIcon: @Composable () -> Unit = {
-            Icon(
-                imageVector = MaterialSymbols.Rounded.FilterList,
-                contentDescription = stringResource(MR.strings.action_filter),
-            )
-        }
-        if (hasActiveFilters) {
-            FilledIconButton(onClick = onClickLayoutSettings, content = filterIcon)
-        } else {
-            IconButton(onClick = onClickLayoutSettings, content = filterIcon)
         }
         IconButton(onClick = onClickSettings) {
             Icon(
@@ -898,13 +857,24 @@ private fun LibraryHomeHeaderContent(
                 )
             }
         }
-        if (showToggle) {
-            LibraryViewModeToggle(
-                compact = compactToggle,
-                mode = viewMode,
-                onModeChange = onViewModeChange,
+        IconButton(onClick = onClickSearch) {
+            Icon(
+                imageVector = MaterialSymbols.Rounded.Search,
+                contentDescription = stringResource(MR.strings.action_search),
             )
         }
+        if (hasActiveFilters) {
+            FilledIconButton(onClick = onClickLayoutSettings, content = filterIcon)
+        } else {
+            IconButton(onClick = onClickLayoutSettings, content = filterIcon)
+        }
+    }
+    if (!showToggleInPill) {
+        LibraryViewModeToggle(
+            compact = true,
+            mode = viewMode,
+            onModeChange = onViewModeChange,
+        )
     }
 }
 
