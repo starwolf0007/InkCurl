@@ -208,6 +208,7 @@ fun LibraryShelfView(
     onClickExtensionTrack: () -> Unit = {},
     onDismissExtensionTrackPromo: () -> Unit = {},
     scrollState: ScrollState = rememberScrollState(),
+    leadingContent: (@Composable () -> Unit)? = null,
 ) {
     if (items.isEmpty()) {
         // The empty message replaces the deck and metadata, but the
@@ -223,6 +224,7 @@ fun LibraryShelfView(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
+            leadingContent?.invoke()
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -339,6 +341,7 @@ fun LibraryShelfView(
             // already uses this top-aligned form.
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
+            leadingContent?.invoke()
             // Dispose the deck's gesture scope and drag offset if a flick's targets change.
             val coverIds = remember(covers) { covers.map { it.id } }
             key(groups, coverIds) {

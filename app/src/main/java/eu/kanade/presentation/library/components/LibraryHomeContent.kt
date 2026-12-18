@@ -241,6 +241,8 @@ fun LibraryHomeContent(
         derivedStateOf { shelfScrollState.value > 0 }
     }
     val miniStripListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val shelfMiniStripState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    var shelfContinueReadingMode by rememberSaveable { mutableStateOf(ShelfContinueReadingMode.Expanded) }
     val collapseThresholdPx = with(density) { CONTINUE_COLLAPSE_THRESHOLD_DP.dp.roundToPx() }
     val expandThresholdPx = with(density) { CONTINUE_EXPAND_HYSTERESIS_DP.dp.roundToPx() }
 
@@ -411,29 +413,65 @@ fun LibraryHomeContent(
                 bottom = 16.dp,
             )
             val bottomViewportInset = contentPadding.calculateBottomPadding()
-            if (windowState.canShowTwoPane && inlineDetailData != null) {
-                AdaptiveListDetailPane(
-                    startContent = {
-                        LibraryShelfView(
-                            items = items,
-                            magazineIds = magazineIds,
-                            categoryLabelFor = categoryLabelFor,
-                            resumeInfoFor = { item -> shelfResumeInfo[item.id] ?: ShelfResumeInfo() },
+            val shelfContent: @Composable () -> Unit = {
+                ShelfContinueReadingPane(
+                    showContinueReading = continueReading.isNotEmpty() && !selectionActive,
+                    mode = shelfContinueReadingMode,
+                    onModeChange = { shelfContinueReadingMode = it },
+                    scrollState = shelfScrollState,
+                    contentPadding = shelfContentPadding,
+                    bottomViewportInset = bottomViewportInset,
+                    fullDeck = { onCollapse ->
+                        ContinueReadingDeck(
+                            entries = continueReading,
+                            lastPageReadByManga = continueReadingPages,
+                            progressByManga = continueReadingProgress,
                             getLearnedAspect = getLearnedAspect,
                             onAspectLearned = onAspectLearned,
-                            activeIndex = activeShelfIndex,
-                            onActiveIndexChange = onActiveShelfIndexChange,
-                            onTapCover = onTapShelfCover,
-                            onResumeClick = onResumeShelfItem,
-                            contentPadding = shelfContentPadding,
-                            scrollState = shelfScrollState,
-                            bottomViewportInset = bottomViewportInset,
-                    readingStats = readingStats,
-                    showExtensionTrackPromo = showExtensionTrackPromo,
-                    onClickExtensionTrack = onClickExtensionTrack,
-                    onDismissExtensionTrackPromo = onDismissExtensionTrackPromo,
+                            onClickEntry = onContinueReadingClicked,
+                            onOpenTitle = onClickManga,
+                            onMiniBoxesClick = onCollapse,
                         )
                     },
+                    miniStrip = { onExpand ->
+                        ContinueReadingMiniBoxStrip(
+                            entries = continueReading,
+                            lastPageReadByManga = continueReadingPages,
+                            progressByManga = continueReadingProgress,
+                            listState = shelfMiniStripState,
+                            getLearnedAspect = getLearnedAspect,
+                            onAspectLearned = onAspectLearned,
+                            onClickEntry = onContinueReadingClicked,
+                            onExpandClick = onExpand,
+                        )
+                    },
+                ) { modifier, padding, leadingContent ->
+                    LibraryShelfView(
+                        items = items,
+                        magazineIds = magazineIds,
+                        categoryLabelFor = categoryLabelFor,
+                        resumeInfoFor = { item -> shelfResumeInfo[item.id] ?: ShelfResumeInfo() },
+                        getLearnedAspect = getLearnedAspect,
+                        onAspectLearned = onAspectLearned,
+                        activeIndex = activeShelfIndex,
+                        onActiveIndexChange = onActiveShelfIndexChange,
+                        onTapCover = onTapShelfCover,
+                        onResumeClick = onResumeShelfItem,
+                        contentPadding = padding,
+                        scrollState = shelfScrollState,
+                        modifier = modifier,
+                        bottomViewportInset = bottomViewportInset,
+                        readingStats = readingStats,
+                        showExtensionTrackPromo = showExtensionTrackPromo,
+                        onClickExtensionTrack = onClickExtensionTrack,
+                        onDismissExtensionTrackPromo = onDismissExtensionTrackPromo,
+                        leadingContent = leadingContent,
+                    )
+                }
+            }
+            if (windowState.canShowTwoPane && inlineDetailData != null) {
+                AdaptiveListDetailPane(
+                    startContent = { shelfContent() },
                     endContent = {
                         SeriesDetailPaneContent(
                             data = inlineDetailData,
@@ -454,25 +492,7 @@ fun LibraryHomeContent(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                LibraryShelfView(
-                    items = items,
-                    magazineIds = magazineIds,
-                    categoryLabelFor = categoryLabelFor,
-                    resumeInfoFor = { item -> shelfResumeInfo[item.id] ?: ShelfResumeInfo() },
-                    getLearnedAspect = getLearnedAspect,
-                    onAspectLearned = onAspectLearned,
-                    activeIndex = activeShelfIndex,
-                    onActiveIndexChange = onActiveShelfIndexChange,
-                    onTapCover = onTapShelfCover,
-                    onResumeClick = onResumeShelfItem,
-                    contentPadding = shelfContentPadding,
-                    scrollState = shelfScrollState,
-                    bottomViewportInset = bottomViewportInset,
-                    readingStats = readingStats,
-                    showExtensionTrackPromo = showExtensionTrackPromo,
-                    onClickExtensionTrack = onClickExtensionTrack,
-                    onDismissExtensionTrackPromo = onDismissExtensionTrackPromo,
-                )
+                shelfContent()
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
