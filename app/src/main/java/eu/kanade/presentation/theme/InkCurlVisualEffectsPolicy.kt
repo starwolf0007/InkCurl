@@ -43,3 +43,15 @@ internal fun resolveInkCurlEffects(
 // Primary OLED canvas is not interchangeable with a dark tonal surface.
 internal fun isInkCurlAmoledCanvas(backgroundIsBlack: Boolean, surfaceIsBlack: Boolean): Boolean =
     backgroundIsBlack && surfaceIsBlack
+
+internal enum class InkCurlChromeMaterial { Matte, Tonal, EnhancedTonal }
+
+internal fun resolveInkCurlChromeMaterial(
+    profile: InkCurlEffectsProfile,
+    capabilities: InkCurlEffectsCapabilities,
+): InkCurlChromeMaterial = when {
+    !resolveInkCurlEffects(profile, capabilities).tonalGlass -> InkCurlChromeMaterial.Matte
+    profile == InkCurlEffectsProfile.Enhanced || capabilities.budget == InkCurlUiBudget.Flagship ->
+        InkCurlChromeMaterial.EnhancedTonal
+    else -> InkCurlChromeMaterial.Tonal
+}
