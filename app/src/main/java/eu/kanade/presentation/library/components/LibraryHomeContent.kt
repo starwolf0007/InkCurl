@@ -3,7 +3,6 @@ package eu.kanade.presentation.library.components
 import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -514,7 +513,7 @@ fun LibraryHomeContent(
                         )
                     }
 
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = showMiniBoxStrip,
                         // Tweened, not the default spring: a spring's overshoot
                         // bounces the header height, which resizes the grid
