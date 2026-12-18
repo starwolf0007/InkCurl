@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -235,9 +236,10 @@ private fun MoreSummaryCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                painter = painterResource(R.drawable.ic_mihon),
+                painter = painterResource(R.drawable.ic_inkcurl_splash),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
+                // Unspecified: show the InkCurl logo in its own colours, untinted.
+                tint = Color.Unspecified,
                 modifier = Modifier.size(48.dp),
             )
 
