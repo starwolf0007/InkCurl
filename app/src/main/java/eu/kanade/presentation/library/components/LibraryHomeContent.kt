@@ -8,8 +8,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -158,6 +160,14 @@ enum class HomeChip {
     Hot,
     UpdateSoon,
 }
+
+private const val HeaderMotionMillis = 250
+
+private data class HomeHeaderState(
+    val chipsFolded: Boolean,
+    val showMiniStrip: Boolean,
+    val showDeck: Boolean,
+)
 
 // Fallback top reservation used only until the header pill reports its real
 // measured height (see onSizeChanged on the header below) — the pill is a dynamic
@@ -361,6 +371,21 @@ fun LibraryHomeContent(
         !selectionActive &&
         isContinueCollapsed
 
+    // In automatic mode the chips follow the deck's existing hysteresis. A
+    // manually pinned strip still allows the filters to appear at the top.
+    val headerTransition = updateTransition(
+        targetState = HomeHeaderState(
+            chipsFolded = when {
+                viewMode == LibraryViewMode.Shelf -> isShelfScrolled
+                continueReading.isEmpty() || selectionActive || manualCollapseOverride != null -> isGridScrolled
+                else -> isContinueCollapsed
+            },
+            showMiniStrip = showMiniBoxStrip,
+            showDeck = continueReading.isNotEmpty() && manualCollapseOverride != true && !isContinueCollapsed,
+        ),
+        label = "Library header",
+    )
+
     val scope = rememberCoroutineScope()
     var isRefreshing by remember { mutableStateOf(false) }
 
@@ -509,22 +534,22 @@ fun LibraryHomeContent(
                             onClickSettings = onClickSettings,
                             // Dec 14 lock: the filter chips collapse away on
                             // scroll; the title row and view toggle stay.
-                            chipsFolded = isGridScrolled,
+                            headerTransition = headerTransition,
                         )
                     }
 
-                    AnimatedVisibility(
-                        visible = showMiniBoxStrip,
+                    headerTransition.AnimatedVisibility(
+                        visible = { it.showMiniStrip },
                         // Tweened, not the default spring: a spring's overshoot
                         // bounces the header height, which resizes the grid
                         // viewport mid-scroll and makes the whole list judder
                         // during the deck -> strip handoff.
                         enter = expandVertically(
-                            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                        ) + fadeIn(animationSpec = tween(durationMillis = 300)),
+                            animationSpec = tween(durationMillis = HeaderMotionMillis, easing = FastOutSlowInEasing),
+                        ) + fadeIn(animationSpec = tween(durationMillis = HeaderMotionMillis)),
                         exit = shrinkVertically(
-                            animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
-                        ) + fadeOut(animationSpec = tween(durationMillis = 250)),
+                            animationSpec = tween(durationMillis = HeaderMotionMillis, easing = FastOutSlowInEasing),
+                        ) + fadeOut(animationSpec = tween(durationMillis = HeaderMotionMillis)),
                     ) {
                         ContinueReadingMiniBoxStrip(
                             entries = continueReading,
@@ -592,43 +617,58 @@ fun LibraryHomeContent(
                         horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
                         verticalItemSpacing = CommonMangaItemDefaults.GridVerticalSpacer,
                     ) {
-                        if (continueReading.isNotEmpty() && manualCollapseOverride != true && !isContinueCollapsed) {
-                            item(key = "home_continue_reading", span = StaggeredGridItemSpan.FullLine) {
-                                // animateItem: a collapse (manual "Mini boxes"
-                                // or the scroll-driven auto-collapse) fades the
-                                // deck out/in and slides the items below into
-                                // place instead of the deck vanishing in one
-                                // frame while the strip is still animating.
-                                // Crucially the item leaves the grid entirely
-                                // once collapsed, so the grid reclaims its
-                                // height — the Dec 14 lock is full-size at
-                                // rest, collapsed to the pinned mini strip on
-                                // scroll, never a deck-sized blank. The
-                                // graphicsLayer alpha is the scroll crossfade
-                                // (see deckAlphaState).
-                                Box(
-                                    modifier = Modifier
-                                        .animateItem(
-                                            fadeInSpec = tween(durationMillis = 250),
-                                            fadeOutSpec = tween(durationMillis = 250),
-                                            placementSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow,
-                                            ),
-                                        )
-                                        .graphicsLayer { alpha = deckAlphaState.value },
+                        // Keep index zero keyed to the same item in both states. Inserting a
+                        // separate deck before the heading makes the grid retain the heading
+                        // at index one, immediately triggering another collapse at the top.
+                        item(key = "home_grid_header", span = StaggeredGridItemSpan.FullLine) {
+                            Column(Modifier.fillMaxWidth()) {
+                                headerTransition.AnimatedVisibility(
+                                    visible = { it.showDeck },
+                                    enter = expandVertically(
+                                        expandFrom = androidx.compose.ui.Alignment.Top,
+                                        animationSpec = tween(HeaderMotionMillis),
+                                    ),
+                                    exit = shrinkVertically(
+                                        shrinkTowards = androidx.compose.ui.Alignment.Top,
+                                        animationSpec = tween(HeaderMotionMillis),
+                                    ),
                                 ) {
-                                    ContinueReadingDeck(
-                                        entries = continueReading,
-                                        lastPageReadByManga = continueReadingPages,
-                                        progressByManga = continueReadingProgress,
-                                        getLearnedAspect = getLearnedAspect,
-                                        onAspectLearned = onAspectLearned,
-                                        onClickEntry = onContinueReadingClicked,
-                                        onOpenTitle = onClickManga,
-                                        onMiniBoxesClick = {
-                                            wasScrolledAwayDuringManualCollapse = false
-                                            manualCollapseOverride = true
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(bottom = CommonMangaItemDefaults.GridVerticalSpacer)
+                                            .graphicsLayer { alpha = deckAlphaState.value },
+                                    ) {
+                                        ContinueReadingDeck(
+                                            entries = continueReading,
+                                            lastPageReadByManga = continueReadingPages,
+                                            progressByManga = continueReadingProgress,
+                                            getLearnedAspect = getLearnedAspect,
+                                            onAspectLearned = onAspectLearned,
+                                            onClickEntry = onContinueReadingClicked,
+                                            onOpenTitle = onClickManga,
+                                            onMiniBoxesClick = {
+                                                wasScrolledAwayDuringManualCollapse = false
+                                                manualCollapseOverride = true
+                                            },
+                                        )
+                                    }
+                                }
+                                if (items.isEmpty()) {
+                                    Text(
+                                        text = stringResource(MR.strings.home_chip_empty),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 24.dp),
+                                    )
+                                } else {
+                                    InkSection(
+                                        text = when (chip) {
+                                            HomeChip.All -> stringResource(MR.strings.home_section_manga_comics)
+                                            HomeChip.Manga -> stringResource(MR.strings.label_manga)
+                                            HomeChip.Comics -> stringResource(MR.strings.label_comics)
+                                            HomeChip.Magazines -> stringResource(MR.strings.label_your_magazines)
+                                            HomeChip.Hot -> stringResource(MR.strings.label_chip_hot)
+                                            HomeChip.UpdateSoon -> stringResource(MR.strings.label_chip_update_soon)
                                         },
                                     )
                                 }
@@ -636,30 +676,6 @@ fun LibraryHomeContent(
                         }
 
                 if (items.isNotEmpty()) {
-                    item(key = "home_grid_header", span = StaggeredGridItemSpan.FullLine) {
-                        InkSection(
-                            text = when (chip) {
-                                HomeChip.All -> stringResource(MR.strings.home_section_manga_comics)
-                                HomeChip.Manga -> stringResource(MR.strings.label_manga)
-                                HomeChip.Comics -> stringResource(MR.strings.label_comics)
-                                HomeChip.Magazines -> stringResource(MR.strings.label_your_magazines)
-                                HomeChip.Hot -> stringResource(MR.strings.label_chip_hot)
-                                HomeChip.UpdateSoon -> stringResource(MR.strings.label_chip_update_soon)
-                            },
-                        )
-                    }
-                }
-
-                if (items.isEmpty()) {
-                    item(key = "home_chip_empty", span = StaggeredGridItemSpan.FullLine) {
-                        Text(
-                            text = stringResource(MR.strings.home_chip_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 24.dp),
-                        )
-                    }
-                } else {
                     items(
                         items = items,
                         key = { it.id },
@@ -813,7 +829,7 @@ fun LibraryHomeContent(
                     onClickSearch = onClickSearch,
                     onClickLayoutSettings = onClickLayoutSettings,
                     onClickSettings = onClickSettings,
-                    chipsFolded = isShelfScrolled,
+                    headerTransition = headerTransition,
                 )
             }
         }
@@ -898,7 +914,7 @@ private fun LibraryHomeHeaderContent(
     onClickSearch: () -> Unit,
     onClickLayoutSettings: () -> Unit,
     onClickSettings: () -> Unit,
-    chipsFolded: Boolean = false,
+    headerTransition: Transition<HomeHeaderState>,
 ) {
     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f)) {
@@ -944,25 +960,21 @@ private fun LibraryHomeHeaderContent(
         val compactMode = maxWidth < 600.dp || LocalDensity.current.fontScale > 1.3f
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            horizontalArrangement = if (viewMode == LibraryViewMode.Shelf) {
-                Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End)
-            } else {
-                Arrangement.spacedBy(8.dp)
-            },
+            horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
         ) {
             // The chips fold away when their view scrolls off the top.
             // Keep the view-mode toggle available throughout the animation.
-            AnimatedVisibility(
-                visible = !chipsFolded,
+            headerTransition.AnimatedVisibility(
+                visible = { !it.chipsFolded },
                 modifier = Modifier.weight(1f),
-                enter = fadeIn(animationSpec = tween(durationMillis = 200)) +
+                enter = fadeIn(animationSpec = tween(durationMillis = HeaderMotionMillis)) +
                     expandHorizontally(
-                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                        animationSpec = tween(durationMillis = HeaderMotionMillis, easing = FastOutSlowInEasing),
                     ),
-                exit = fadeOut(animationSpec = tween(durationMillis = 150)) +
+                exit = fadeOut(animationSpec = tween(durationMillis = HeaderMotionMillis)) +
                     shrinkHorizontally(
-                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                        animationSpec = tween(durationMillis = HeaderMotionMillis, easing = FastOutSlowInEasing),
                     ),
             ) {
                 Row(
