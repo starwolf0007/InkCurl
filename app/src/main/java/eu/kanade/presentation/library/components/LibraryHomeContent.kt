@@ -3,19 +3,12 @@ package eu.kanade.presentation.library.components
 import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,13 +46,13 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -69,7 +62,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -103,6 +95,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -111,6 +104,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import eu.kanade.presentation.manga.components.BookPresentationFormat
@@ -201,6 +196,7 @@ fun LibraryHomeContent(
     selection: Set<Long>,
     contentPadding: PaddingValues,
     columns: Int,
+    useAdaptiveHomeDefaults: Boolean,
     onRefresh: suspend () -> Boolean,
     onClickManga: (Long) -> Unit,
     onContinueReadingClicked: (HistoryWithRelations) -> Unit,
@@ -237,130 +233,13 @@ fun LibraryHomeContent(
     var headerHeight by remember { mutableStateOf(GlassHeaderHeightFallback) }
     val gridState = rememberLazyStaggeredGridState()
     val shelfScrollState = rememberScrollState()
-    val isShelfScrolled by remember(shelfScrollState) {
-        derivedStateOf { shelfScrollState.value > 0 }
-    }
     val miniStripListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
-    val collapseThresholdPx = with(density) { CONTINUE_COLLAPSE_THRESHOLD_DP.dp.roundToPx() }
-    val expandThresholdPx = with(density) { CONTINUE_EXPAND_HYSTERESIS_DP.dp.roundToPx() }
-
-    var lastAutoCollapsed by rememberSaveable { mutableStateOf(false) }
-    // Start with the compact strip. Expand restores the scroll-linked deck.
-    var manualCollapseOverride by rememberSaveable { mutableStateOf<Boolean?>(true) }
-    var wasScrolledAwayDuringManualCollapse by rememberSaveable { mutableStateOf(false) }
-
     val selectionActive = selection.isNotEmpty()
-    val isGridScrolled by remember(gridState) {
-        derivedStateOf {
-            gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
-        }
+    var showResumeDeck by rememberSaveable { mutableStateOf(false) }
+    val showResumeStrip = continueReading.isNotEmpty() && !selectionActive
+    LaunchedEffect(viewMode, showResumeStrip) {
+        if (viewMode != LibraryViewMode.Grid || !showResumeStrip) showResumeDeck = false
     }
-    // Scroll-linked crossfade for the deck -> mini strip handoff: the deck
-    // dissolves as it scrolls away instead of staying solid underneath the
-    // expanding strip. Read in the deck item's graphicsLayer (draw phase), so
-    // scrolling does not recompose the deck.
-    val deckFadeRangePx = with(density) { CONTINUE_DECK_FADE_RANGE_DP.dp.roundToPx() }
-    // The deck is the grid's first item (the update prompt moved to a
-    // launch splash); the deck's fade/collapse math is deck-relative.
-    val deckIndex = 0
-    val deckAlphaState = remember(gridState, deckFadeRangePx, deckIndex) {
-        derivedStateOf {
-            val (deckFirstIndex, deckFirstOffsetPx) = deckRelativeScroll(
-                firstVisibleItemIndex = gridState.firstVisibleItemIndex,
-                firstVisibleItemScrollOffsetPx = gridState.firstVisibleItemScrollOffset,
-                deckIndex = deckIndex,
-            )
-            continueReadingDeckAlpha(
-                firstVisibleItemIndex = deckFirstIndex,
-                firstVisibleItemScrollOffsetPx = deckFirstOffsetPx,
-                fadeRangePx = deckFadeRangePx,
-            )
-        }
-    }
-    val isContinueCollapsed by remember(
-        gridState,
-        collapseThresholdPx,
-        expandThresholdPx,
-        continueReading.size,
-        selectionActive,
-        deckIndex,
-    ) {
-        derivedStateOf {
-            val (deckFirstIndex, deckFirstOffsetPx) = deckRelativeScroll(
-                firstVisibleItemIndex = gridState.firstVisibleItemIndex,
-                firstVisibleItemScrollOffsetPx = gridState.firstVisibleItemScrollOffset,
-                deckIndex = deckIndex,
-            )
-            computeContinueReadingCollapsed(
-                firstVisibleItemIndex = deckFirstIndex,
-                firstVisibleItemScrollOffsetPx = deckFirstOffsetPx,
-                collapseThresholdPx = collapseThresholdPx,
-                expandThresholdPx = expandThresholdPx,
-                previouslyCollapsed = lastAutoCollapsed,
-                manualOverride = manualCollapseOverride,
-                itemCount = continueReading.size,
-                selectionMode = selectionActive,
-            )
-        }
-    }
-
-    LaunchedEffect(isContinueCollapsed, manualCollapseOverride, continueReading.size, selectionActive) {
-        if (manualCollapseOverride == null && continueReading.isNotEmpty() && !selectionActive) {
-            lastAutoCollapsed = isContinueCollapsed
-        }
-    }
-
-    LaunchedEffect(
-        manualCollapseOverride,
-        gridState.firstVisibleItemIndex,
-        gridState.firstVisibleItemScrollOffset,
-        expandThresholdPx,
-        deckIndex,
-    ) {
-        val (deckFirstIndex, deckFirstOffsetPx) = deckRelativeScroll(
-            firstVisibleItemIndex = gridState.firstVisibleItemIndex,
-            firstVisibleItemScrollOffsetPx = gridState.firstVisibleItemScrollOffset,
-            deckIndex = deckIndex,
-        )
-        when (manualCollapseOverride) {
-            true -> {
-                if (deckFirstIndex > 0 ||
-                    deckFirstOffsetPx >= collapseThresholdPx
-                ) {
-                    wasScrolledAwayDuringManualCollapse = true
-                } else if (
-                    shouldClearManualCollapseOnReturnToTop(
-                        firstVisibleItemIndex = deckFirstIndex,
-                        firstVisibleItemScrollOffsetPx = deckFirstOffsetPx,
-                        expandThresholdPx = expandThresholdPx,
-                        wasScrolledAway = wasScrolledAwayDuringManualCollapse,
-                    )
-                ) {
-                    manualCollapseOverride = null
-                    wasScrolledAwayDuringManualCollapse = false
-                    lastAutoCollapsed = false
-                }
-            }
-            false -> {
-                if (deckFirstIndex == 0 &&
-                    deckFirstOffsetPx < expandThresholdPx
-                ) {
-                    manualCollapseOverride = null
-                    lastAutoCollapsed = false
-                }
-            }
-            null -> {
-                if (wasScrolledAwayDuringManualCollapse) {
-                    wasScrolledAwayDuringManualCollapse = false
-                }
-            }
-        }
-    }
-
-    val showMiniBoxStrip = viewMode != LibraryViewMode.Shelf &&
-        continueReading.isNotEmpty() &&
-        !selectionActive &&
-        isContinueCollapsed
 
     val scope = rememberCoroutineScope()
     var isRefreshing by remember { mutableStateOf(false) }
@@ -391,7 +270,7 @@ fun LibraryHomeContent(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .background(MaterialTheme.paperBackground)
             .onGloballyPositioned { rootPosition = it.positionInRoot() }
@@ -400,6 +279,15 @@ fun LibraryHomeContent(
                 end = contentPadding.calculateEndPadding(LocalLayoutDirection.current),
             ),
     ) {
+        val viewportWidthDp = maxWidth.value
+        val toggleInCategoryRow = libraryHomeUsesWideControls(viewportWidthDp)
+        val compactToggle = viewportWidthDp < 375f || density.fontScale > 1.3f
+        val resolvedColumns = libraryHomeCoverColumns(
+            viewportWidthDp = viewportWidthDp,
+            postureColumns = columns,
+            useAdaptiveHomeDefaults = useAdaptiveHomeDefaults,
+        )
+
         if (viewMode == LibraryViewMode.Shelf) {
             val windowState = LocalInkCurlWindowState.current
             // The caller's bottom padding (nav inset + floating-dock clearance
@@ -508,46 +396,8 @@ fun LibraryHomeContent(
                             onClickSearch = onClickSearch,
                             onClickLayoutSettings = onClickLayoutSettings,
                             onClickSettings = onClickSettings,
-                            // Dec 14 lock: the filter chips collapse away on
-                            // scroll; the title row and view toggle stay.
-                            chipsFolded = isGridScrolled,
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = showMiniBoxStrip,
-                        // Tweened, not the default spring: a spring's overshoot
-                        // bounces the header height, which resizes the grid
-                        // viewport mid-scroll and makes the whole list judder
-                        // during the deck -> strip handoff.
-                        enter = expandVertically(
-                            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                        ) + fadeIn(animationSpec = tween(durationMillis = 300)),
-                        exit = shrinkVertically(
-                            animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
-                        ) + fadeOut(animationSpec = tween(durationMillis = 250)),
-                    ) {
-                        ContinueReadingMiniBoxStrip(
-                            entries = continueReading,
-                            lastPageReadByManga = continueReadingPages,
-                            progressByManga = continueReadingProgress,
-                            listState = miniStripListState,
-                            getLearnedAspect = getLearnedAspect,
-                            onAspectLearned = onAspectLearned,
-                            onClickEntry = onContinueReadingClicked,
-                            onExpandClick = {
-                                manualCollapseOverride = null
-                                wasScrolledAwayDuringManualCollapse = false
-                                lastAutoCollapsed = false
-                                scope.launch { gridState.animateScrollToItem(0) }
-                            },
-                        )
-                    }
-
-                    if (isGridScrolled || showMiniBoxStrip) {
-                        HorizontalDivider(
-                            thickness = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant,
+                            showToggle = toggleInCategoryRow,
+                            compactToggle = compactToggle,
                         )
                     }
                 }
@@ -578,76 +428,65 @@ fun LibraryHomeContent(
                 ) {
                     LazyVerticalStaggeredGrid(
                         state = gridState,
-                        columns = if (columns > 0) {
-                            StaggeredGridCells.Fixed(columns)
+                        columns = if (resolvedColumns > 0) {
+                            StaggeredGridCells.Fixed(resolvedColumns)
                         } else {
                             StaggeredGridCells.Adaptive(160.dp)
                         },
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
-                            start = 8.dp,
-                            end = 8.dp,
+                            start = 16.dp,
+                            end = 16.dp,
                             top = 12.dp,
                             bottom = 16.dp,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
                         verticalItemSpacing = CommonMangaItemDefaults.GridVerticalSpacer,
                     ) {
-                        if (continueReading.isNotEmpty() && manualCollapseOverride != true && !isContinueCollapsed) {
-                            item(key = "home_continue_reading", span = StaggeredGridItemSpan.FullLine) {
-                                // animateItem: a collapse (manual "Mini boxes"
-                                // or the scroll-driven auto-collapse) fades the
-                                // deck out/in and slides the items below into
-                                // place instead of the deck vanishing in one
-                                // frame while the strip is still animating.
-                                // Crucially the item leaves the grid entirely
-                                // once collapsed, so the grid reclaims its
-                                // height — the Dec 14 lock is full-size at
-                                // rest, collapsed to the pinned mini strip on
-                                // scroll, never a deck-sized blank. The
-                                // graphicsLayer alpha is the scroll crossfade
-                                // (see deckAlphaState).
-                                Box(
-                                    modifier = Modifier
-                                        .animateItem(
-                                            fadeInSpec = tween(durationMillis = 250),
-                                            fadeOutSpec = tween(durationMillis = 250),
-                                            placementSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow,
-                                            ),
-                                        )
-                                        .graphicsLayer { alpha = deckAlphaState.value },
-                                ) {
-                                    ContinueReadingDeck(
-                                        entries = continueReading,
-                                        lastPageReadByManga = continueReadingPages,
-                                        progressByManga = continueReadingProgress,
-                                        getLearnedAspect = getLearnedAspect,
-                                        onAspectLearned = onAspectLearned,
-                                        onClickEntry = onContinueReadingClicked,
-                                        onOpenTitle = onClickManga,
-                                        onMiniBoxesClick = {
-                                            wasScrolledAwayDuringManualCollapse = false
-                                            manualCollapseOverride = true
-                                        },
-                                    )
-                                }
+                // Stable keys and one scroll container: Resume never changes mode when the grid moves.
+                if (showResumeStrip) {
+                    item(key = "home_continue_reading", span = StaggeredGridItemSpan.FullLine) {
+                        ContinueReadingMiniBoxStrip(
+                            entries = continueReading,
+                            lastPageReadByManga = continueReadingPages,
+                            progressByManga = continueReadingProgress,
+                            listState = miniStripListState,
+                            getLearnedAspect = getLearnedAspect,
+                            onAspectLearned = onAspectLearned,
+                            onClickEntry = onContinueReadingClicked,
+                            onExpandClick = { showResumeDeck = true },
+                        )
+                    }
+                }
+
+                if (items.isNotEmpty() || !toggleInCategoryRow) {
+                    item(key = "home_grid_header", span = StaggeredGridItemSpan.FullLine) {
+                        val sectionLabel = when (chip) {
+                            HomeChip.All -> stringResource(MR.strings.home_section_manga_comics)
+                            HomeChip.Manga -> stringResource(MR.strings.label_manga)
+                            HomeChip.Comics -> stringResource(MR.strings.label_comics)
+                            HomeChip.Magazines -> stringResource(MR.strings.label_your_magazines)
+                            HomeChip.Hot -> stringResource(MR.strings.label_chip_hot)
+                            HomeChip.UpdateSoon -> stringResource(MR.strings.label_chip_update_soon)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            InkSection(
+                                text = sectionLabel,
+                                modifier = Modifier.weight(1f),
+                                horizontalPadding = 0.dp,
+                            )
+                            if (!toggleInCategoryRow) {
+                                LibraryViewModeToggle(
+                                    compact = compactToggle,
+                                    mode = viewMode,
+                                    onModeChange = onViewModeChange,
+                                )
                             }
                         }
-
-                if (items.isNotEmpty()) {
-                    item(key = "home_grid_header", span = StaggeredGridItemSpan.FullLine) {
-                        InkSection(
-                            text = when (chip) {
-                                HomeChip.All -> stringResource(MR.strings.home_section_manga_comics)
-                                HomeChip.Manga -> stringResource(MR.strings.label_manga)
-                                HomeChip.Comics -> stringResource(MR.strings.label_comics)
-                                HomeChip.Magazines -> stringResource(MR.strings.label_your_magazines)
-                                HomeChip.Hot -> stringResource(MR.strings.label_chip_hot)
-                                HomeChip.UpdateSoon -> stringResource(MR.strings.label_chip_update_soon)
-                            },
-                        )
                     }
                 }
 
@@ -814,8 +653,49 @@ fun LibraryHomeContent(
                     onClickSearch = onClickSearch,
                     onClickLayoutSettings = onClickLayoutSettings,
                     onClickSettings = onClickSettings,
-                    chipsFolded = isShelfScrolled,
+                    compactToggle = !libraryHomeUsesWideControls(viewportWidthDp) || density.fontScale > 1.3f,
                 )
+            }
+        }
+    }
+
+    if (showResumeDeck && showResumeStrip && viewMode == LibraryViewMode.Grid) {
+        Dialog(
+            onDismissRequest = { showResumeDeck = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                contentAlignment = androidx.compose.ui.Alignment.Center,
+            ) {
+                Surface(
+                    modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.paperBackground,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp),
+                    ) {
+                        ContinueReadingDeck(
+                            entries = continueReading,
+                            lastPageReadByManga = continueReadingPages,
+                            progressByManga = continueReadingProgress,
+                            getLearnedAspect = getLearnedAspect,
+                            onAspectLearned = onAspectLearned,
+                            onClickEntry = {
+                                showResumeDeck = false
+                                onContinueReadingClicked(it)
+                            },
+                            onOpenTitle = {
+                                showResumeDeck = false
+                                onClickManga(it)
+                            },
+                            onClose = { showResumeDeck = false },
+                        )
+                    }
+                }
             }
         }
     }
@@ -899,7 +779,8 @@ private fun LibraryHomeHeaderContent(
     onClickSearch: () -> Unit,
     onClickLayoutSettings: () -> Unit,
     onClickSettings: () -> Unit,
-    chipsFolded: Boolean = false,
+    showToggle: Boolean = true,
+    compactToggle: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     val usePaperHeader = viewMode == LibraryViewMode.Grid &&
@@ -959,81 +840,67 @@ private fun LibraryHomeHeaderContent(
             )
         }
     }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val compactMode = maxWidth < 600.dp || LocalDensity.current.fontScale > 1.3f
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
         ) {
-            // Reserve the chip slot even when hidden so the toggle stays at the trailing edge.
-            Row(modifier = Modifier.weight(1f)) {
-                AnimatedVisibility(
-                    visible = !chipsFolded,
-                    enter = fadeIn(animationSpec = tween(durationMillis = 200)) +
-                        expandHorizontally(
-                            animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
-                        ),
-                    exit = fadeOut(animationSpec = tween(durationMillis = 150)) +
-                        shrinkHorizontally(
-                            animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
-                        ),
-                ) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    ) {
-                        HomeChipButton(
-                            label = stringResource(MR.strings.all),
-                            count = chipCounts[HomeChip.All],
-                            selected = chip == HomeChip.All,
-                            onClick = { onChipChange(HomeChip.All) },
-                        )
-                        HomeChipButton(
-                            label = stringResource(MR.strings.label_manga),
-                            count = chipCounts[HomeChip.Manga],
-                            selected = chip == HomeChip.Manga,
-                            onClick = { onChipChange(HomeChip.Manga) },
-                        )
-                        HomeChipButton(
-                            label = stringResource(MR.strings.label_comics),
-                            count = chipCounts[HomeChip.Comics],
-                            selected = chip == HomeChip.Comics,
-                            onClick = { onChipChange(HomeChip.Comics) },
-                        )
-                        val magazineCount = chipCounts[HomeChip.Magazines] ?: 0
-                        if (magazineCount > 0) {
-                            HomeChipButton(
-                                label = stringResource(MR.strings.label_magazines),
-                                count = magazineCount,
-                                selected = chip == HomeChip.Magazines,
-                                onClick = { onChipChange(HomeChip.Magazines) },
-                            )
-                        }
-                        val hotCount = chipCounts[HomeChip.Hot] ?: 0
-                        if (hotCount > 0) {
-                            HomeChipButton(
-                                label = stringResource(MR.strings.label_chip_hot),
-                                count = hotCount,
-                                selected = chip == HomeChip.Hot,
-                                onClick = { onChipChange(HomeChip.Hot) },
-                            )
-                        }
-                        val updateSoonCount = chipCounts[HomeChip.UpdateSoon] ?: 0
-                        if (updateSoonCount > 0) {
-                            HomeChipButton(
-                                label = stringResource(MR.strings.label_chip_update_soon),
-                                count = updateSoonCount,
-                                selected = chip == HomeChip.UpdateSoon,
-                                onClick = { onChipChange(HomeChip.UpdateSoon) },
-                            )
-                        }
-                    }
-                }
+            HomeChipButton(
+                label = stringResource(MR.strings.all),
+                count = chipCounts[HomeChip.All],
+                selected = chip == HomeChip.All,
+                onClick = { onChipChange(HomeChip.All) },
+            )
+            HomeChipButton(
+                label = stringResource(MR.strings.label_manga),
+                count = chipCounts[HomeChip.Manga],
+                selected = chip == HomeChip.Manga,
+                onClick = { onChipChange(HomeChip.Manga) },
+            )
+            HomeChipButton(
+                label = stringResource(MR.strings.label_comics),
+                count = chipCounts[HomeChip.Comics],
+                selected = chip == HomeChip.Comics,
+                onClick = { onChipChange(HomeChip.Comics) },
+            )
+            val magazineCount = chipCounts[HomeChip.Magazines] ?: 0
+            if (magazineCount > 0) {
+                HomeChipButton(
+                    label = stringResource(MR.strings.label_magazines),
+                    count = magazineCount,
+                    selected = chip == HomeChip.Magazines,
+                    onClick = { onChipChange(HomeChip.Magazines) },
+                )
             }
+            val hotCount = chipCounts[HomeChip.Hot] ?: 0
+            if (hotCount > 0) {
+                HomeChipButton(
+                    label = stringResource(MR.strings.label_chip_hot),
+                    count = hotCount,
+                    selected = chip == HomeChip.Hot,
+                    onClick = { onChipChange(HomeChip.Hot) },
+                )
+            }
+            val updateSoonCount = chipCounts[HomeChip.UpdateSoon] ?: 0
+            if (updateSoonCount > 0) {
+                HomeChipButton(
+                    label = stringResource(MR.strings.label_chip_update_soon),
+                    count = updateSoonCount,
+                    selected = chip == HomeChip.UpdateSoon,
+                    onClick = { onChipChange(HomeChip.UpdateSoon) },
+                )
+            }
+        }
+        if (showToggle) {
             LibraryViewModeToggle(
-                compact = compactMode,
+                compact = compactToggle,
                 mode = viewMode,
                 onModeChange = onViewModeChange,
             )
@@ -1141,7 +1008,7 @@ private fun ContinueReadingDeck(
     onAspectLearned: (Long, Float) -> Unit,
     onClickEntry: (HistoryWithRelations) -> Unit,
     onOpenTitle: (Long) -> Unit,
-    onMiniBoxesClick: () -> Unit,
+    onClose: () -> Unit,
 ) {
     if (entries.isEmpty()) return
     val context = LocalContext.current
@@ -1272,9 +1139,6 @@ private fun ContinueReadingDeck(
     }
 
     Column(modifier = Modifier.padding(bottom = 24.dp)) {
-        // Section header with the Mini boxes action, as the rail had it:
-        // collapse Continue Reading to the compact strip from the top of
-        // Library Home, without scrolling first.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1287,13 +1151,13 @@ private fun ContinueReadingDeck(
                 style = SectionHeaderStyle,
             )
             Surface(
-                onClick = onMiniBoxesClick,
+                onClick = onClose,
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.paperElevatedColor,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Text(
-                    text = stringResource(MR.strings.action_mini_boxes),
+                    text = stringResource(MR.strings.action_close),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -1750,48 +1614,29 @@ private fun ContinueReadingMiniBoxStrip(
     onClickEntry: (HistoryWithRelations) -> Unit,
     onExpandClick: () -> Unit,
 ) {
-    val latestEntry = entries.firstOrNull() ?: return
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 10.dp),
-    ) {
+    if (entries.isEmpty()) return
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = stringResource(MR.strings.label_continue_reading),
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.weight(1f),
+                text = stringResource(MR.strings.action_resume),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f).semantics { heading() },
             )
-            TextButton(onClick = { onClickEntry(latestEntry) }) {
-                Text(
-                    text = stringResource(MR.strings.action_resume),
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
             TextButton(onClick = onExpandClick) {
-                Text(
-                    text = stringResource(MR.strings.action_expand),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text(text = stringResource(MR.strings.home_resume_view_all))
             }
         }
-        // Use the carousel's measured width to keep the next card peeking.
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val cardWidth = if (entries.size == 1) {
-                (maxWidth - 32.dp).coerceAtLeast(1.dp)
-            } else {
-                miniStripCardWidthDp(maxWidth.value).dp
-            }
+            val visibleCards = libraryHomeResumePreviewCount(maxWidth.value)
+            val cardWidth = libraryHomeResumeCardWidthDp(maxWidth.value, visibleCards).dp
             LazyRow(
                 state = listState,
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(entries, key = { "mini_${it.mangaId}" }) { entry ->
@@ -1869,7 +1714,7 @@ private fun ContinueReadingMiniBoxCard(
                         text = entry.title,
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(

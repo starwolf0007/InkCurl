@@ -55,6 +55,7 @@ data class LibraryDisplayProfile(
     val mode: LibraryDisplayMode,
     val columns: Int,
     val homeColumns: Int,
+    val hasCustomHomeColumns: Boolean = false,
 )
 
 enum class LibraryFilter(val key: String, val legacy: (LibraryPreferences) -> TriState) {
@@ -124,12 +125,14 @@ class LayoutPreferenceStore(
     fun display(snapshot: JsonObject?, posture: LibraryPosture, isLandscape: Boolean): LibraryDisplayProfile {
         val entry = snapshot?.obj(PROFILES)?.obj(posture.name)
         val legacyHome = if (isLandscape) preferences.homeLandscapeColumns else preferences.homePortraitColumns
+        val savedHomeColumns = entry?.int(HOME_COLUMNS)?.takeIf { it in 0..10 }
+            ?: if (legacyHome.isSet()) legacyHome.get() else null
         return LibraryDisplayProfile(
             mode = entry?.string(MODE)?.let(LibraryDisplayMode::deserialize) ?: preferences.displayMode.get(),
             columns = entry?.int(COLUMNS)?.takeIf { it in 0..10 }
                 ?: (if (isLandscape) preferences.landscapeColumns else preferences.portraitColumns).get(),
-            homeColumns = entry?.int(HOME_COLUMNS)?.takeIf { it in 0..10 }
-                ?: if (legacyHome.isSet()) legacyHome.get() else posture.defaultHomeColumns,
+            homeColumns = savedHomeColumns ?: posture.defaultHomeColumns,
+            hasCustomHomeColumns = savedHomeColumns != null,
         )
     }
 
@@ -191,11 +194,15 @@ class LayoutPreferenceStore(
             val profiles = root.obj(PROFILES).orEmptyObject()
             val profile = profiles.obj(posture.name).orEmptyObject()
             val defaults = display(root, posture, isLandscape)
+            // HOME_COLUMNS is deliberately not materialized here: its presence
+            // in the profile is the explicit-choice signal behind
+            // hasCustomHomeColumns, so writing the default on an unrelated
+            // edit would silently disable the width-adaptive Home policy.
+            // display() recomputes the same default while the key is absent.
             val initialized = JsonObject(
                 mapOf(
                     MODE to JsonPrimitive(defaults.mode.serialize()),
                     COLUMNS to JsonPrimitive(defaults.columns),
-                    HOME_COLUMNS to JsonPrimitive(defaults.homeColumns),
                 ) + profile,
             )
             val edited = LayoutPreferenceTransfer.stamp(

@@ -59,6 +59,20 @@ class LayoutPreferenceStoreTest {
         store.display(store.exportLayout(), LibraryPosture.TabletPortrait, false).homeColumns shouldBe 5
     }
 
+    @Test
+    fun `unrelated profile edit does not mark Home columns as custom`() = runTest {
+        File(files, "layout_prefs_v1.json").writeText("""{"version":1,"categories":{},"profiles":{}}""")
+        val store = createStore(backgroundScope)
+        store.setMode(LibraryPosture.TabletLandscape, isLandscape = true, LibraryDisplayMode.CoverOnlyGrid)
+        val afterModeEdit = store.display(store.exportLayout(), LibraryPosture.TabletLandscape, true)
+        afterModeEdit.hasCustomHomeColumns shouldBe false
+        afterModeEdit.homeColumns shouldBe 4
+        store.setColumns(LibraryPosture.TabletLandscape, isLandscape = true, columns = 6, home = true)
+        val afterHomeEdit = store.display(store.exportLayout(), LibraryPosture.TabletLandscape, true)
+        afterHomeEdit.hasCustomHomeColumns shouldBe true
+        afterHomeEdit.homeColumns shouldBe 6
+    }
+
     private fun createStore(scope: CoroutineScope): LayoutPreferenceStore = LayoutPreferenceStore(
         context = mockk<Context> { every { filesDir } returns files },
         scope = scope,

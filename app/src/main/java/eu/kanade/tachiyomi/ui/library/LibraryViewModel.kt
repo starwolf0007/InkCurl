@@ -11,6 +11,7 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
+import eu.kanade.domain.chapter.model.applyFilters
 import eu.kanade.core.util.fastFilterNot
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.SetReadStatus
@@ -811,6 +812,18 @@ class LibraryViewModel(
             // The library reports no category as 0
             ?.filterTo(mutableSetOf()) { it != 0L }
             ?: getCategories.await(manga.id).mapTo(mutableSetOf()) { it.id }
+    }
+
+    /** Resume the unfinished chapter shown on the card before using next-unread fallback. */
+    suspend fun getHomeResumeChapter(entry: HistoryWithRelations): Chapter? {
+        val snapshot = state.value
+        if (snapshot.continueReading.none { it.mangaId == entry.mangaId && it.chapterId == entry.chapterId }) return null
+        val manga = snapshot.libraryData.favoritesById[entry.mangaId]?.libraryManga?.manga ?: return null
+        val chapters = getChaptersByMangaId.await(manga.id, applyScanlatorFilter = true)
+        return withContext(Dispatchers.Default) {
+            chapters.applyFilters(manga, downloadManager).firstOrNull { it.id == entry.chapterId && !it.read }
+                ?: chapters.getNextUnread(manga, downloadManager)
+        }
     }
 
     suspend fun getNextUnreadChapter(manga: Manga): Chapter? {
