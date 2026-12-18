@@ -653,7 +653,7 @@ fun LibraryHomeContent(
                     onClickSearch = onClickSearch,
                     onClickLayoutSettings = onClickLayoutSettings,
                     onClickSettings = onClickSettings,
-                    compactToggle = maxWidth < 600.dp || density.fontScale > 1.3f,
+                    compactToggle = !libraryHomeUsesWideControls(viewportWidthDp) || density.fontScale > 1.3f,
                 )
             }
         }
