@@ -35,7 +35,6 @@ internal fun ProvideInkCurlEffects(content: @Composable () -> Unit) {
 
     LifecycleResumeEffect(context, power) {
         // Recovery waits for the next foreground session; safety downgrades apply immediately.
-        capabilities = readCapabilities(context, power)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (power?.isPowerSaveMode == true) {
@@ -58,6 +57,8 @@ internal fun ProvideInkCurlEffects(content: @Composable () -> Unit) {
         } else {
             null
         }
+        // Snapshot after registration so changes cannot fall between read and subscription.
+        capabilities = readCapabilities(context, power)
         onPauseOrDispose {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermal != null) {
                 power?.removeThermalStatusListener(thermal)
