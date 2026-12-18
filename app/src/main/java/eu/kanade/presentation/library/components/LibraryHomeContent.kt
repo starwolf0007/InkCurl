@@ -117,6 +117,7 @@ import eu.kanade.presentation.manga.components.BookPresentationFormat
 import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
 import eu.kanade.presentation.manga.components.PhysicalBookCover
 import eu.kanade.presentation.theme.InkSection
+import eu.kanade.presentation.theme.colorscheme.InkCurlColorScheme
 import eu.kanade.presentation.theme.glassChrome
 import eu.kanade.presentation.theme.inkSelectedChipColors
 import eu.kanade.presentation.theme.paperBackground
@@ -900,7 +901,25 @@ private fun LibraryHomeHeaderContent(
     onClickSettings: () -> Unit,
     chipsFolded: Boolean = false,
 ) {
-    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    val colors = MaterialTheme.colorScheme
+    val usePaperHeader = viewMode == LibraryViewMode.Grid &&
+        colors.surface == InkCurlColorScheme.lightScheme.surface &&
+        colors.primary == InkCurlColorScheme.lightScheme.primary
+    val headerShape = RoundedCornerShape(20.dp)
+
+    Row(
+        modifier = if (usePaperHeader) {
+            Modifier
+                .fillMaxWidth()
+                .shadow(2.dp, headerShape)
+                .background(colors.surfaceContainerLowest, headerShape)
+                .border(1.dp, colors.outlineVariant, headerShape)
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+        } else {
+            Modifier
+        },
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = stringResource(MR.strings.label_my_library),
