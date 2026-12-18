@@ -17,14 +17,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 // Keep marks in the margins. Artwork always gets its own unobstructed surface.
 @Composable
-internal fun InkSection(text: String, modifier: Modifier = Modifier) {
+internal fun InkSection(
+    text: String,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 16.dp,
+) {
     Row(
         modifier = modifier.fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
+            .padding(start = horizontalPadding, end = horizontalPadding, top = 16.dp, bottom = 8.dp)
             .semantics(mergeDescendants = true) { heading() },
         verticalAlignment = Alignment.CenterVertically,
     ) {

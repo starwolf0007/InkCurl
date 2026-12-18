@@ -1207,6 +1207,7 @@
     <string name="label_comics">Comics</string>
     <string name="label_your_magazines">Your Magazines</string>
     <string name="label_continue_reading">Continue Reading</string>
+    <string name="home_resume_view_all">View all</string>
     <string name="magazines_empty">Nothing here yet. Long-press a book in your library and choose "Mark as magazine" to put it in this section.</string>
     <string name="home_chip_empty">Nothing in this section yet.</string>
     <string name="action_mark_as_magazine">Mark as magazine</string>
