@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -206,6 +207,8 @@ fun LibraryShelfView(
     showExtensionTrackPromo: Boolean = false,
     onClickExtensionTrack: () -> Unit = {},
     onDismissExtensionTrackPromo: () -> Unit = {},
+    scrollState: ScrollState = rememberScrollState(),
+    leadingContent: (@Composable () -> Unit)? = null,
 ) {
     if (items.isEmpty()) {
         // The empty message replaces the deck and metadata, but the
@@ -215,12 +218,13 @@ fun LibraryShelfView(
             modifier = modifier
                 .fillMaxSize()
                 .padding(bottom = bottomViewportInset)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(contentPadding)
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
+            leadingContent?.invoke()
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -324,7 +328,7 @@ fun LibraryShelfView(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottom = bottomViewportInset)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(contentPadding)
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -337,6 +341,7 @@ fun LibraryShelfView(
             // already uses this top-aligned form.
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
+            leadingContent?.invoke()
             // Dispose the deck's gesture scope and drag offset if a flick's targets change.
             val coverIds = remember(covers) { covers.map { it.id } }
             key(groups, coverIds) {
