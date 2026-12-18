@@ -3,6 +3,7 @@ package eu.kanade.presentation.library.components
 import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -513,7 +514,7 @@ fun LibraryHomeContent(
                         )
                     }
 
-                    androidx.compose.animation.AnimatedVisibility(
+                    AnimatedVisibility(
                         visible = showMiniBoxStrip,
                         // Tweened, not the default spring: a spring's overshoot
                         // bounces the header height, which resizes the grid
@@ -966,7 +967,7 @@ private fun LibraryHomeHeaderContent(
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
         ) {
             // Reserve the chip slot even when hidden so the toggle stays at the trailing edge.
-            Box(modifier = Modifier.weight(1f)) {
+            Row(modifier = Modifier.weight(1f)) {
                 AnimatedVisibility(
                     visible = !chipsFolded,
                     enter = fadeIn(animationSpec = tween(durationMillis = 200)) +
