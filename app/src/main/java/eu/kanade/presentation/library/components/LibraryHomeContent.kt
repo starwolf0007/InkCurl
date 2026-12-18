@@ -117,6 +117,7 @@ import eu.kanade.presentation.manga.components.BookPresentationFormat
 import eu.kanade.presentation.manga.components.COVER_PLACEHOLDER_ASPECT
 import eu.kanade.presentation.manga.components.PhysicalBookCover
 import eu.kanade.presentation.theme.InkSection
+import eu.kanade.presentation.theme.colorscheme.InkCurlColorScheme
 import eu.kanade.presentation.theme.glassChrome
 import eu.kanade.presentation.theme.inkSelectedChipColors
 import eu.kanade.presentation.theme.paperBackground
@@ -900,7 +901,25 @@ private fun LibraryHomeHeaderContent(
     onClickSettings: () -> Unit,
     chipsFolded: Boolean = false,
 ) {
-    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    val colors = MaterialTheme.colorScheme
+    val usePaperHeader = viewMode == LibraryViewMode.Grid &&
+        colors.surface == InkCurlColorScheme.lightScheme.surface &&
+        colors.primary == InkCurlColorScheme.lightScheme.primary
+    val headerShape = RoundedCornerShape(20.dp)
+
+    Row(
+        modifier = if (usePaperHeader) {
+            Modifier
+                .fillMaxWidth()
+                .shadow(2.dp, headerShape)
+                .background(colors.surfaceContainerLowest, headerShape)
+                .border(1.dp, colors.outlineVariant, headerShape)
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+        } else {
+            Modifier
+        },
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = stringResource(MR.strings.label_my_library),
@@ -944,77 +963,73 @@ private fun LibraryHomeHeaderContent(
         val compactMode = maxWidth < 600.dp || LocalDensity.current.fontScale > 1.3f
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            horizontalArrangement = if (viewMode == LibraryViewMode.Shelf) {
-                Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End)
-            } else {
-                Arrangement.spacedBy(8.dp)
-            },
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
         ) {
-            // The chips fold away when their view scrolls off the top.
-            // Keep the view-mode toggle available throughout the animation.
-            AnimatedVisibility(
-                visible = !chipsFolded,
-                modifier = Modifier.weight(1f),
-                enter = fadeIn(animationSpec = tween(durationMillis = 200)) +
-                    expandHorizontally(
-                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
-                    ),
-                exit = fadeOut(animationSpec = tween(durationMillis = 150)) +
-                    shrinkHorizontally(
-                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
-                    ),
-            ) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            // Reserve the chip slot even when hidden so the toggle stays at the trailing edge.
+            Row(modifier = Modifier.weight(1f)) {
+                AnimatedVisibility(
+                    visible = !chipsFolded,
+                    enter = fadeIn(animationSpec = tween(durationMillis = 200)) +
+                        expandHorizontally(
+                            animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                        ),
+                    exit = fadeOut(animationSpec = tween(durationMillis = 150)) +
+                        shrinkHorizontally(
+                            animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                        ),
                 ) {
-                HomeChipButton(
-                    label = stringResource(MR.strings.all),
-                    count = chipCounts[HomeChip.All],
-                    selected = chip == HomeChip.All,
-                    onClick = { onChipChange(HomeChip.All) },
-                )
-                HomeChipButton(
-                    label = stringResource(MR.strings.label_manga),
-                    count = chipCounts[HomeChip.Manga],
-                    selected = chip == HomeChip.Manga,
-                    onClick = { onChipChange(HomeChip.Manga) },
-                )
-                HomeChipButton(
-                    label = stringResource(MR.strings.label_comics),
-                    count = chipCounts[HomeChip.Comics],
-                    selected = chip == HomeChip.Comics,
-                    onClick = { onChipChange(HomeChip.Comics) },
-                )
-                val magazineCount = chipCounts[HomeChip.Magazines] ?: 0
-                if (magazineCount > 0) {
-                    HomeChipButton(
-                        label = stringResource(MR.strings.label_magazines),
-                        count = magazineCount,
-                        selected = chip == HomeChip.Magazines,
-                        onClick = { onChipChange(HomeChip.Magazines) },
-                    )
-                }
-                val hotCount = chipCounts[HomeChip.Hot] ?: 0
-                if (hotCount > 0) {
-                    HomeChipButton(
-                        label = stringResource(MR.strings.label_chip_hot),
-                        count = hotCount,
-                        selected = chip == HomeChip.Hot,
-                        onClick = { onChipChange(HomeChip.Hot) },
-                    )
-                }
-                val updateSoonCount = chipCounts[HomeChip.UpdateSoon] ?: 0
-                if (updateSoonCount > 0) {
-                    HomeChipButton(
-                        label = stringResource(MR.strings.label_chip_update_soon),
-                        count = updateSoonCount,
-                        selected = chip == HomeChip.UpdateSoon,
-                        onClick = { onChipChange(HomeChip.UpdateSoon) },
-                    )
-                }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        HomeChipButton(
+                            label = stringResource(MR.strings.all),
+                            count = chipCounts[HomeChip.All],
+                            selected = chip == HomeChip.All,
+                            onClick = { onChipChange(HomeChip.All) },
+                        )
+                        HomeChipButton(
+                            label = stringResource(MR.strings.label_manga),
+                            count = chipCounts[HomeChip.Manga],
+                            selected = chip == HomeChip.Manga,
+                            onClick = { onChipChange(HomeChip.Manga) },
+                        )
+                        HomeChipButton(
+                            label = stringResource(MR.strings.label_comics),
+                            count = chipCounts[HomeChip.Comics],
+                            selected = chip == HomeChip.Comics,
+                            onClick = { onChipChange(HomeChip.Comics) },
+                        )
+                        val magazineCount = chipCounts[HomeChip.Magazines] ?: 0
+                        if (magazineCount > 0) {
+                            HomeChipButton(
+                                label = stringResource(MR.strings.label_magazines),
+                                count = magazineCount,
+                                selected = chip == HomeChip.Magazines,
+                                onClick = { onChipChange(HomeChip.Magazines) },
+                            )
+                        }
+                        val hotCount = chipCounts[HomeChip.Hot] ?: 0
+                        if (hotCount > 0) {
+                            HomeChipButton(
+                                label = stringResource(MR.strings.label_chip_hot),
+                                count = hotCount,
+                                selected = chip == HomeChip.Hot,
+                                onClick = { onChipChange(HomeChip.Hot) },
+                            )
+                        }
+                        val updateSoonCount = chipCounts[HomeChip.UpdateSoon] ?: 0
+                        if (updateSoonCount > 0) {
+                            HomeChipButton(
+                                label = stringResource(MR.strings.label_chip_update_soon),
+                                count = updateSoonCount,
+                                selected = chip == HomeChip.UpdateSoon,
+                                onClick = { onChipChange(HomeChip.UpdateSoon) },
+                            )
+                        }
+                    }
                 }
             }
             LibraryViewModeToggle(
@@ -1735,26 +1750,48 @@ private fun ContinueReadingMiniBoxStrip(
     onClickEntry: (HistoryWithRelations) -> Unit,
     onExpandClick: () -> Unit,
 ) {
-    Row(
+    val latestEntry = entries.firstOrNull() ?: return
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 10.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
-        // Card width is derived from the row's actual width so the next card
-        // always peeks by the same deliberate amount (see
-        // miniStripCardWidthDp); a fixed card width sliced the second card at
-        // whatever remainder the pill and paddings happened to leave.
-        BoxWithConstraints(modifier = Modifier.weight(1f)) {
-        val cardWidth = if (entries.size == 1) {
-            (maxWidth - 24.dp).coerceAtLeast(1.dp)
-        } else {
-            miniStripCardWidthDp(maxWidth.value).dp
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(MR.strings.label_continue_reading),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { onClickEntry(latestEntry) }) {
+                Text(
+                    text = stringResource(MR.strings.action_resume),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            TextButton(onClick = onExpandClick) {
+                Text(
+                    text = stringResource(MR.strings.action_expand),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+        // Use the carousel's measured width to keep the next card peeking.
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val cardWidth = if (entries.size == 1) {
+                (maxWidth - 32.dp).coerceAtLeast(1.dp)
+            } else {
+                miniStripCardWidthDp(maxWidth.value).dp
+            }
             LazyRow(
                 state = listState,
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(entries, key = { "mini_${it.mangaId}" }) { entry ->
@@ -1769,20 +1806,6 @@ private fun ContinueReadingMiniBoxStrip(
                     )
                 }
             }
-        }
-        Surface(
-            onClick = onExpandClick,
-            shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.paperElevatedColor,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.padding(end = 14.dp),
-        ) {
-            Text(
-                text = stringResource(MR.strings.action_expand),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            )
         }
     }
 }
