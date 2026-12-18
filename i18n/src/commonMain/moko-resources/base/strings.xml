@@ -334,6 +334,10 @@
     <string name="relative_time_today">Today</string>
 
       <!-- Library section -->
+    <string name="pref_inkcurl_visual_effects">Visual effects</string>
+    <string name="effects_profile_automatic">Automatic</string>
+    <string name="effects_profile_enhanced">Enhanced</string>
+    <string name="effects_profile_matte">Matte</string>
     <string name="pref_category_display">Display</string>
     <string name="library_layout_preferences_recovered">Library preferences recovered from the backup.</string>
     <string name="library_layout_preferences_unreadable">Library preferences could not be read. Changes are disabled.</string>

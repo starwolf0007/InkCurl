@@ -2,6 +2,7 @@ package eu.kanade.presentation.theme
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.surfaceColorAtElevation
@@ -28,10 +29,10 @@ val LocalFloatingNavHeight = compositionLocalOf { 0.dp }
  */
 val MaterialTheme.paperBackground: Color
     @Composable
-    get() = if (colorScheme.background.luminance() > 0.6f) {
-        Color(0xFFFBF7F2)
-    } else {
-        Color(0xFF100F12)
+    get() = when {
+        colorScheme.hasInkCurlAmoledCanvas() -> colorScheme.background
+        colorScheme.background.luminance() > 0.6f -> Color(0xFFFBF7F2)
+        else -> Color(0xFF100F12)
     }
 
 /** Signature InkCurl warm red-orange accent for active reading indicators and subtle highlights. */
@@ -78,7 +79,16 @@ val MaterialTheme.shelfLedgeColor: Color
  */
 @Composable
 fun Modifier.glassChrome(shape: Shape): Modifier {
-    val surface = MaterialTheme.colorScheme.surface
+    val colors = MaterialTheme.colorScheme
+    val material = LocalInkCurlChromeMaterial.current
+    if (colors.hasInkCurlAmoledCanvas() || material == InkCurlChromeMaterial.Matte) {
+        return this
+            .clip(shape)
+            .background(colors.surfaceContainerLow, shape)
+            .border(InkCurlStrokes.Hairline, colors.outlineVariant, shape)
+    }
+    val enhanced = material == InkCurlChromeMaterial.EnhancedTonal
+    val surface = colors.surface
     val isLight = surface.luminance() > 0.6f
     val edge = if (isLight) {
         Color.White.copy(alpha = 0.72f)
@@ -86,18 +96,18 @@ fun Modifier.glassChrome(shape: Shape): Modifier {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
     }
     return this
-        .shadow(elevation = 8.dp, shape = shape)
+        .shadow(elevation = InkCurlElevation.FloatingChrome, shape = shape)
         .clip(shape)
         .background(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    surface.copy(alpha = 0.90f),
-                    surface.copy(alpha = 0.78f),
+                    surface.copy(alpha = if (enhanced) 0.90f else 0.97f),
+                    surface.copy(alpha = if (enhanced) 0.78f else 0.94f),
                 ),
             ),
             shape = shape,
         )
-        .border(width = 1.dp, color = edge, shape = shape)
+        .border(width = InkCurlStrokes.Hairline, color = edge, shape = shape)
 }
 
 /**
@@ -109,11 +119,14 @@ fun Modifier.glassChrome(shape: Shape): Modifier {
  */
 val MaterialTheme.paperChromeColor: Color
     @Composable
-    get() = if (colorScheme.background.luminance() > 0.6f) {
-        Color(0xFFFBF7F2).copy(alpha = 0.94f)
-    } else {
-        colorScheme.surfaceColorAtElevation(3.dp).copy(alpha = 0.92f)
+    get() = when {
+        colorScheme.hasInkCurlAmoledCanvas() -> colorScheme.surfaceContainerLow
+        colorScheme.background.luminance() > 0.6f -> Color(0xFFFBF7F2).copy(alpha = 0.94f)
+        else -> colorScheme.surfaceColorAtElevation(3.dp).copy(alpha = 0.92f)
     }
+
+private fun ColorScheme.hasInkCurlAmoledCanvas(): Boolean =
+    isInkCurlAmoledCanvas(background == Color.Black, surface == Color.Black)
 
 /** Chips with an ink-filled selected state (near-black fill, light text) that survives over any cover art. */
 @Composable
