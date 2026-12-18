@@ -416,6 +416,7 @@ fun LibraryHomeContent(
                     onModeChange = { shelfContinueReadingMode = it },
                     scrollState = shelfScrollState,
                     contentPadding = shelfContentPadding,
+                    bottomViewportInset = bottomViewportInset,
                     fullDeck = { onCollapse ->
                         ContinueReadingDeck(
                             entries = continueReading,

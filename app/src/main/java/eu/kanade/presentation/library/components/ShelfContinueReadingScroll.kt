@@ -31,3 +31,14 @@ internal fun updateShelfContinueReadingMode(
             if (returnedToTop) ShelfContinueReadingMode.Expanded else mode
     }
 }
+
+/** Keep Resume reachable before removing the full deck in a short pane. */
+internal fun shelfAutoCollapseThreshold(
+    defaultPx: Int,
+    deckHeightPx: Int,
+    viewportHeightPx: Int,
+    revealMarginPx: Int,
+): Int {
+    if (deckHeightPx <= 0 || viewportHeightPx <= 0) return Int.MAX_VALUE
+    return maxOf(defaultPx, deckHeightPx - viewportHeightPx + revealMarginPx)
+}

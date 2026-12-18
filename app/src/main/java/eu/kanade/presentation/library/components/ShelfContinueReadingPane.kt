@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,15 +18,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.theme.paperBackground
 import kotlinx.coroutines.launch
@@ -37,6 +42,7 @@ internal fun ShelfContinueReadingPane(
     onModeChange: (ShelfContinueReadingMode) -> Unit,
     scrollState: ScrollState,
     contentPadding: PaddingValues,
+    bottomViewportInset: Dp,
     fullDeck: @Composable (onCollapse: () -> Unit) -> Unit,
     miniStrip: @Composable (onExpand: () -> Unit) -> Unit,
     shelf: @Composable (Modifier, PaddingValues, (@Composable () -> Unit)?) -> Unit,
@@ -47,11 +53,23 @@ internal fun ShelfContinueReadingPane(
     }
 
     val density = LocalDensity.current
-    val collapsePx = with(density) { CONTINUE_COLLAPSE_THRESHOLD_DP.dp.roundToPx().coerceAtLeast(1) }
+    var deckHeightPx by remember { mutableIntStateOf(0) }
+    var shelfHeightPx by remember { mutableIntStateOf(0) }
+    val collapsePx by rememberUpdatedState(
+        with(density) {
+            shelfAutoCollapseThreshold(
+                defaultPx = CONTINUE_COLLAPSE_THRESHOLD_DP.dp.roundToPx(),
+                deckHeightPx = deckHeightPx,
+                viewportHeightPx = (shelfHeightPx - bottomViewportInset.roundToPx()).coerceAtLeast(0),
+                // 16dp above the deck plus 24dp of room to tap Resume.
+                revealMarginPx = 40.dp.roundToPx(),
+            )
+        },
+    )
     val expandPx = with(density) { CONTINUE_EXPAND_HYSTERESIS_DP.dp.roundToPx().coerceAtLeast(1) }
     val latestMode by rememberUpdatedState(mode)
     val changeMode by rememberUpdatedState(onModeChange)
-    val scrollObserver = remember(scrollState, collapsePx, expandPx) {
+    val scrollObserver = remember(scrollState, expandPx) {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 val next = updateShelfContinueReadingMode(
@@ -73,7 +91,11 @@ internal fun ShelfContinueReadingPane(
     val leadingContent: (@Composable () -> Unit)? = if (collapsed) {
         null
     } else {
-        { fullDeck { onModeChange(ShelfContinueReadingMode.ManualCollapsed) } }
+        {
+            Box(Modifier.fillMaxWidth().onSizeChanged { deckHeightPx = it.height }) {
+                fullDeck { onModeChange(ShelfContinueReadingMode.ManualCollapsed) }
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding())) {
@@ -95,7 +117,10 @@ internal fun ShelfContinueReadingPane(
             }
         }
         shelf(
-            Modifier.weight(1f).nestedScroll(scrollObserver),
+            Modifier
+                .weight(1f)
+                .onSizeChanged { shelfHeightPx = it.height }
+                .nestedScroll(scrollObserver),
             PaddingValues(bottom = contentPadding.calculateBottomPadding()),
             leadingContent,
         )

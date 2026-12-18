@@ -41,6 +41,26 @@ class ShelfContinueReadingScrollTest {
     }
 
     @Test
+    fun `short panes keep the deck until Resume can be reached`() {
+        val short = shelfAutoCollapseThreshold(48, 350, 240, 40)
+        val expanded = ShelfContinueReadingMode.Expanded
+        assertEquals(150, short)
+        assertEquals(expanded, updateShelfContinueReadingMode(expanded, 48, -48f, 0f, short, 16))
+        assertEquals(expanded, updateShelfContinueReadingMode(expanded, 126, -1f, 0f, short, 16))
+        assertEquals(
+            ShelfContinueReadingMode.AutoCollapsed,
+            updateShelfContinueReadingMode(expanded, 150, -1f, 0f, short, 16),
+        )
+    }
+
+    @Test
+    fun `roomy panes keep the grid threshold and unmeasured panes wait`() {
+        assertEquals(48, shelfAutoCollapseThreshold(48, 350, 520, 40))
+        assertEquals(Int.MAX_VALUE, shelfAutoCollapseThreshold(48, 0, 240, 40))
+        assertEquals(Int.MAX_VALUE, shelfAutoCollapseThreshold(48, 350, 0, 40))
+    }
+
+    @Test
     fun `horizontal movement and unconsumed forward drag never collapse the section`() {
         val expanded = ShelfContinueReadingMode.Expanded
         assertEquals(expanded, update(expanded, offset = 48))
