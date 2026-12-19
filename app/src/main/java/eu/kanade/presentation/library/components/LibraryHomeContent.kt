@@ -237,8 +237,11 @@ fun LibraryHomeContent(
     val shelfScrollState = rememberScrollState()
     val reportScrolled = LocalLibraryChromeScrolled.current
     val tuckSlopPx = with(density) { 12.dp.roundToPx() }
+    // Hoisted out of the effect: switching view modes restarts the effect,
+    // and the hysteresis must survive the restart or the chrome pops back
+    // while the scroll position sits inside the tuck slop band.
+    var chromeTucked by remember { mutableStateOf(false) }
     LaunchedEffect(viewMode, reportScrolled, tuckSlopPx) {
-        var tucked = false
         snapshotFlow {
             if (viewMode == LibraryViewMode.Grid) {
                 gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
@@ -246,8 +249,8 @@ fun LibraryHomeContent(
                 0 to shelfScrollState.value
             }
         }.collect { (firstIndex, offsetPx) ->
-            tucked = libraryChromeTucked(tucked, firstIndex, offsetPx, tuckSlopPx)
-            reportScrolled(tucked)
+            chromeTucked = libraryChromeTucked(chromeTucked, firstIndex, offsetPx, tuckSlopPx)
+            reportScrolled(chromeTucked)
         }
     }
     DisposableEffect(reportScrolled) {
@@ -300,30 +303,33 @@ fun LibraryHomeContent(
             ),
     ) {
         val viewportWidthDp = maxWidth.value
-        val compactToggle = viewportWidthDp < 435f || density.fontScale > 1.15f
-        val showToggleInPill = viewportWidthDp >= 315f && density.fontScale <= 1.5f
         val libraryHeader: @Composable () -> Unit = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onSizeChanged { size ->
-                        if (size.height > 0) headerHeight = with(density) { size.height.toDp() }
-                    },
-            ) {
-                LibraryHomeHeaderContent(
-                    totalTitles = totalTitles,
-                    chip = chip,
-                    chipCounts = chipCounts,
-                    viewMode = viewMode,
-                    hasActiveFilters = hasActiveFilters,
-                    onChipChange = onChipChange,
-                    onViewModeChange = onViewModeChange,
-                    onClickSearch = onClickSearch,
-                    onClickLayoutSettings = onClickLayoutSettings,
-                    onClickSettings = onClickSettings,
-                    showToggleInPill = showToggleInPill,
-                    compactToggle = compactToggle,
-                )
+            // The header measures its own width: in two-pane Shelf it renders
+            // inside the start pane, not at window width.
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val placement = libraryHeaderTogglePlacement(maxWidth.value, density.fontScale)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { size ->
+                            if (size.height > 0) headerHeight = with(density) { size.height.toDp() }
+                        },
+                ) {
+                    LibraryHomeHeaderContent(
+                        totalTitles = totalTitles,
+                        chip = chip,
+                        chipCounts = chipCounts,
+                        viewMode = viewMode,
+                        hasActiveFilters = hasActiveFilters,
+                        onChipChange = onChipChange,
+                        onViewModeChange = onViewModeChange,
+                        onClickSearch = onClickSearch,
+                        onClickLayoutSettings = onClickLayoutSettings,
+                        onClickSettings = onClickSettings,
+                        showToggleInPill = placement.showInPill,
+                        compactToggle = placement.compact,
+                    )
+                }
             }
         }
         val resolvedColumns = libraryHomeCoverColumns(
