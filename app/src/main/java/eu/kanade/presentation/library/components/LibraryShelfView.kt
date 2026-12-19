@@ -1,6 +1,7 @@
 package eu.kanade.presentation.library.components
 
 import android.os.SystemClock
+import tachiyomi.i18n.MR
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -88,6 +89,7 @@ import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.CollectionsBookmark
 import mihon.icons.materialsymbols.rounded.ViewModule
 import tachiyomi.domain.manga.model.MangaCover as MangaCoverModel
+import tachiyomi.presentation.core.i18n.stringResource
 
 enum class LibraryViewMode {
     Grid,
@@ -355,6 +357,28 @@ fun LibraryShelfView(
                     onTapCover = { onTapCover(activeItem) },
                     onExpand = expand,
                 )
+            }
+
+            if (groups.size > 1) {
+                Row(
+                    modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(
+                        onClick = { groups.getOrNull(seriesIndex - 1)?.firstOrNull()?.let(onActiveIndexChange) },
+                        enabled = seriesIndex > 0,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(MR.strings.shelf_previous_cover), textAlign = TextAlign.Center)
+                    }
+                    TextButton(
+                        onClick = { groups.getOrNull(seriesIndex + 1)?.firstOrNull()?.let(onActiveIndexChange) },
+                        enabled = seriesIndex < groups.lastIndex,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(MR.strings.shelf_next_cover), textAlign = TextAlign.Center)
+                    }
+                }
             }
 
             ShelfMetadataCard(
