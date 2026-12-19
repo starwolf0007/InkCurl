@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -39,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -103,6 +105,8 @@ import tachiyomi.presentation.core.components.adaptive.WindowWidthClass
 import tachiyomi.presentation.core.components.material.LocalFloatingBottomPadding
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
+
+internal val LocalLibraryChromeScrolled = compositionLocalOf<(Boolean) -> Unit> { {} }
 
 object HomeScreen : Screen() {
 
@@ -192,6 +196,9 @@ object HomeScreen : Screen() {
 
         var requestedVisible by remember { mutableStateOf(true) }
         var measuredPillHeightPx by remember { mutableIntStateOf(0) }
+        var measuredRailWidthPx by remember { mutableIntStateOf(0) }
+        var libraryScrolled by remember { mutableStateOf(false) }
+        val reportLibraryScroll = remember { { scrolled: Boolean -> libraryScrolled = scrolled } }
 
         // Sheets composed inside the tabs register here while visible; the pill
         // is drawn after the tab content in the box below, so it would sit on
@@ -223,7 +230,9 @@ object HomeScreen : Screen() {
             tab = LibraryTab,
             key = TabNavigatorKey,
         ) { tabNavigator ->
+            val libraryChromeTucked = tabNavigator.current == LibraryTab && libraryScrolled
             CompositionLocalProvider(
+                LocalLibraryChromeScrolled provides reportLibraryScroll,
                 LocalNavigator provides navigator,
                 LocalFloatingBottomPadding provides floatingBottomClearance,
                 LocalFloatingNavHeight provides floatingBottomClearance,
@@ -232,8 +241,13 @@ object HomeScreen : Screen() {
                 if (useNavigationRail) {
                     val scope = rememberCoroutineScope()
                     Row(modifier = Modifier.fillMaxSize()) {
-                        if (requestedVisible && !modalOverlayVisible) {
+                        if (requestedVisible && !modalOverlayVisible && libraryChromeTucked) {
+                            // Keep Library width and cover columns fixed while the rail is tucked.
+                            val railWidth = with(density) { measuredRailWidthPx.toDp() }
+                            Spacer(Modifier.width(if (measuredRailWidthPx > 0) railWidth else 80.dp))
+                        } else if (requestedVisible && !modalOverlayVisible) {
                             NavigationRail(
+                                modifier = Modifier.onSizeChanged { measuredRailWidthPx = it.width },
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             ) {
                                 Spacer(modifier = Modifier.weight(1f))
@@ -343,7 +357,7 @@ object HomeScreen : Screen() {
                         }
 
                         AnimatedVisibility(
-                            visible = navState.isVisible && !modalOverlayVisible && !deckState.isVisible,
+                            visible = navState.isVisible && !modalOverlayVisible && !deckState.isVisible && !libraryChromeTucked,
                             enter = fadeIn() + slideInVertically { it / 2 },
                             exit = fadeOut() + slideOutVertically { it / 2 },
                             modifier = Modifier
@@ -364,7 +378,7 @@ object HomeScreen : Screen() {
                         }
 
                         AnimatedVisibility(
-                            visible = deckState.isVisible && !deckState.isScrollHidden && !modalOverlayVisible,
+                            visible = deckState.isVisible && !deckState.isScrollHidden && !modalOverlayVisible && !libraryChromeTucked,
                             enter = fadeIn() + slideInVertically { it / 2 },
                             exit = fadeOut() + slideOutVertically { it / 2 },
                             modifier = Modifier
@@ -420,7 +434,7 @@ object HomeScreen : Screen() {
                         }
 
                         AnimatedVisibility(
-                            visible = deckState.isScrollHidden && !modalOverlayVisible,
+                            visible = deckState.isScrollHidden && !modalOverlayVisible && !libraryChromeTucked,
                             enter = fadeIn() + slideInVertically { it / 2 },
                             exit = fadeOut() + slideOutVertically { it / 2 },
                             modifier = Modifier
