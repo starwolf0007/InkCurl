@@ -260,8 +260,8 @@ fun LibraryHomeContent(
     val selectionActive = selection.isNotEmpty()
     var showResumeDeck by rememberSaveable { mutableStateOf(false) }
     val showResumeStrip = continueReading.isNotEmpty() && !selectionActive
-    LaunchedEffect(viewMode, showResumeStrip) {
-        if (viewMode != LibraryViewMode.Grid || !showResumeStrip) showResumeDeck = false
+    LaunchedEffect(showResumeStrip) {
+        if (!showResumeStrip) showResumeDeck = false
     }
 
     val scope = rememberCoroutineScope()
@@ -332,6 +332,18 @@ fun LibraryHomeContent(
                 }
             }
         }
+        val resumeStrip: @Composable () -> Unit = {
+            ContinueReadingMiniBoxStrip(
+                entries = continueReading,
+                lastPageReadByManga = continueReadingPages,
+                progressByManga = continueReadingProgress,
+                listState = miniStripListState,
+                getLearnedAspect = getLearnedAspect,
+                onAspectLearned = onAspectLearned,
+                onClickEntry = onContinueReadingClicked,
+                onExpandClick = { showResumeDeck = true },
+            )
+        }
         val resolvedColumns = libraryHomeCoverColumns(
             viewportWidthDp = viewportWidthDp,
             postureColumns = columns,
@@ -339,6 +351,19 @@ fun LibraryHomeContent(
         )
 
         if (viewMode == LibraryViewMode.Shelf) {
+            val shelfHeader: @Composable () -> Unit = {
+                if (showResumeStrip) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        libraryHeader()
+                        resumeStrip()
+                    }
+                } else {
+                    libraryHeader()
+                }
+            }
             val windowState = LocalInkCurlWindowState.current
             // The caller's bottom padding (nav inset + floating-dock clearance
             // folded in by the Scaffold) becomes a viewport inset on the
@@ -365,7 +390,7 @@ fun LibraryHomeContent(
                             onResumeClick = onResumeShelfItem,
                             contentPadding = shelfContentPadding,
                             scrollState = shelfScrollState,
-                            header = libraryHeader,
+                            header = shelfHeader,
                             bottomViewportInset = bottomViewportInset,
                     readingStats = readingStats,
                     showExtensionTrackPromo = showExtensionTrackPromo,
@@ -406,7 +431,7 @@ fun LibraryHomeContent(
                     onResumeClick = onResumeShelfItem,
                     contentPadding = shelfContentPadding,
                     scrollState = shelfScrollState,
-                    header = libraryHeader,
+                    header = shelfHeader,
                     bottomViewportInset = bottomViewportInset,
                     readingStats = readingStats,
                     showExtensionTrackPromo = showExtensionTrackPromo,
@@ -464,16 +489,7 @@ fun LibraryHomeContent(
                 // Stable keys and one scroll container: Resume never changes mode when the grid moves.
                 if (showResumeStrip) {
                     item(key = "home_continue_reading", span = StaggeredGridItemSpan.FullLine) {
-                        ContinueReadingMiniBoxStrip(
-                            entries = continueReading,
-                            lastPageReadByManga = continueReadingPages,
-                            progressByManga = continueReadingProgress,
-                            listState = miniStripListState,
-                            getLearnedAspect = getLearnedAspect,
-                            onAspectLearned = onAspectLearned,
-                            onClickEntry = onContinueReadingClicked,
-                            onExpandClick = { showResumeDeck = true },
-                        )
+                        resumeStrip()
                     }
                 }
 
@@ -635,7 +651,7 @@ fun LibraryHomeContent(
 
     }
 
-    if (showResumeDeck && showResumeStrip && viewMode == LibraryViewMode.Grid) {
+    if (showResumeDeck && showResumeStrip) {
         Dialog(
             onDismissRequest = { showResumeDeck = false },
             properties = DialogProperties(usePlatformDefaultWidth = false),
