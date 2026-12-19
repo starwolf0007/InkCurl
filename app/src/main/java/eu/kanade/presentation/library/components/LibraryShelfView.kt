@@ -369,14 +369,14 @@ fun LibraryShelfView(
                         enabled = seriesIndex > 0,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
-                        Text(stringResource(MR.strings.home_deck_previous_cover), textAlign = TextAlign.Center)
+                        Text(stringResource(MR.strings.shelf_previous_cover), textAlign = TextAlign.Center)
                     }
                     TextButton(
                         onClick = { groups.getOrNull(seriesIndex + 1)?.firstOrNull()?.let(onActiveIndexChange) },
                         enabled = seriesIndex < groups.lastIndex,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
-                        Text(stringResource(MR.strings.home_deck_next_cover), textAlign = TextAlign.Center)
+                        Text(stringResource(MR.strings.shelf_next_cover), textAlign = TextAlign.Center)
                     }
                 }
             }
