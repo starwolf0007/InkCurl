@@ -19,6 +19,7 @@ import eu.kanade.presentation.more.settings.screen.appearance.AppLanguageScreen
 import eu.kanade.presentation.more.settings.screen.appearance.launcherIconPreference
 import eu.kanade.presentation.more.settings.widget.AppThemeModePreferenceWidget
 import eu.kanade.presentation.more.settings.widget.AppThemePreferenceWidget
+import eu.kanade.presentation.theme.InkCurlEffectsProfile
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toJavaLocalDateTime
@@ -84,6 +85,15 @@ object SettingsAppearanceScreen : SearchableSettings {
                         )
                     }
                 },
+                Preference.PreferenceItem.ListPreference(
+                    preference = uiPreferences.effectsProfile,
+                    entries = mapOf(
+                        InkCurlEffectsProfile.Automatic to stringResource(MR.strings.effects_profile_automatic),
+                        InkCurlEffectsProfile.Enhanced to stringResource(MR.strings.effects_profile_enhanced),
+                        InkCurlEffectsProfile.Matte to stringResource(MR.strings.effects_profile_matte),
+                    ),
+                    title = stringResource(MR.strings.pref_inkcurl_visual_effects),
+                ),
                 launcherIconPreference(),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = amoledPref,

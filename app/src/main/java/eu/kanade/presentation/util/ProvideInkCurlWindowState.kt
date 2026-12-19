@@ -18,6 +18,7 @@ import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowMetricsCalculator
 import eu.kanade.domain.ui.model.TabletUiMode
+import eu.kanade.presentation.theme.ProvideInkCurlEffects
 import kotlinx.coroutines.flow.collectLatest
 import mihon.app.di.appGraph
 import tachiyomi.presentation.core.components.adaptive.FoldPosture
@@ -100,8 +101,9 @@ fun ProvideInkCurlWindowState(
 
     CompositionLocalProvider(
         LocalInkCurlWindowState provides windowState,
-        content = content,
-    )
+    ) {
+        ProvideInkCurlEffects(content)
+    }
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

@@ -56,6 +56,20 @@ class InkCurlVisualEffectsPolicyTest {
     }
 
     @Test
+    fun `balanced hardware can opt into richer tonal chrome without backdrop blur`() {
+        val balanced = capable.copy(budget = InkCurlUiBudget.Balanced, efficientBackdropAvailable = false)
+        assertEquals(InkCurlChromeMaterial.Tonal, resolveInkCurlChromeMaterial(InkCurlEffectsProfile.Automatic, balanced))
+        assertEquals(
+            InkCurlChromeMaterial.EnhancedTonal,
+            resolveInkCurlChromeMaterial(InkCurlEffectsProfile.Enhanced, balanced),
+        )
+        assertEquals(
+            InkCurlChromeMaterial.Matte,
+            resolveInkCurlChromeMaterial(InkCurlEffectsProfile.Enhanced, balanced.copy(powerSaver = true)),
+        )
+    }
+
+    @Test
     fun `only the black background and black surface use the OLED fallback`() {
         assertTrue(isInkCurlAmoledCanvas(backgroundIsBlack = true, surfaceIsBlack = true))
         assertFalse(isInkCurlAmoledCanvas(backgroundIsBlack = true, surfaceIsBlack = false))

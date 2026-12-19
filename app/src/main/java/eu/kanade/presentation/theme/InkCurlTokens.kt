@@ -80,12 +80,14 @@ val MaterialTheme.shelfLedgeColor: Color
 @Composable
 fun Modifier.glassChrome(shape: Shape): Modifier {
     val colors = MaterialTheme.colorScheme
-    if (colors.hasInkCurlAmoledCanvas()) {
+    val material = LocalInkCurlChromeMaterial.current
+    if (colors.hasInkCurlAmoledCanvas() || material == InkCurlChromeMaterial.Matte) {
         return this
             .clip(shape)
             .background(colors.surfaceContainerLow, shape)
             .border(InkCurlStrokes.Hairline, colors.outlineVariant, shape)
     }
+    val enhanced = material == InkCurlChromeMaterial.EnhancedTonal
     val surface = colors.surface
     val isLight = surface.luminance() > 0.6f
     val edge = if (isLight) {
@@ -99,8 +101,8 @@ fun Modifier.glassChrome(shape: Shape): Modifier {
         .background(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    surface.copy(alpha = 0.90f),
-                    surface.copy(alpha = 0.78f),
+                    surface.copy(alpha = if (enhanced) 0.90f else 0.97f),
+                    surface.copy(alpha = if (enhanced) 0.78f else 0.94f),
                 ),
             ),
             shape = shape,
