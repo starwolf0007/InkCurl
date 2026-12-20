@@ -158,6 +158,9 @@ class MainActivity : BaseActivity() {
             return
         }
 
+        // Start the private cover migration even if the first screen doesn't load any cover art.
+        graph.coverCache
+
         setComposeContent {
             val context = LocalContext.current
 

@@ -7,7 +7,9 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -21,9 +23,72 @@ class CoverCacheFastPathTest {
     @TempDir
     lateinit var tempDir: File
 
-    private fun fakeContext(): Context = mockk {
-        every { getExternalFilesDir(any()) } returns null
+    private fun fakeContext(externalDir: File? = null): Context = mockk {
+        every { getExternalFilesDir(any()) } returns externalDir
         every { filesDir } returns tempDir
+    }
+
+    @Test
+    fun `legacy custom covers move to private storage and new covers are private`() = runTest {
+        val external = File(tempDir, "external")
+        val legacyDir = File(external, "covers/custom").apply { mkdirs() }
+        val privateDir = File(tempDir, "covers/custom").apply { mkdirs() }
+        val legacyOnly = File(legacyDir, DiskUtil.hashKeyForDisk("1")).apply { writeText("legacy cover") }
+        val duplicate = File(legacyDir, DiskUtil.hashKeyForDisk("2")).apply { writeText("old cover") }
+        File(privateDir, duplicate.name).writeText("current cover")
+
+        val cache = CoverCache(CoroutineScope(UnconfinedTestDispatcher(testScheduler)), fakeContext(external))
+        cache.hasCustomCover(1L) shouldBe true
+        cache.getCustomCoverFile(1L).parentFile shouldBe privateDir
+        cache.getCustomCoverFile(1L).readText() shouldBe "legacy cover"
+        legacyOnly.exists() shouldBe false
+        cache.getCustomCoverFile(2L).readText() shouldBe "current cover"
+        duplicate.exists() shouldBe false
+
+        cache.setCustomCoverToCache(Manga.create().copy(id = 3L), "new cover".byteInputStream())
+        File(privateDir, DiskUtil.hashKeyForDisk("3")).readText() shouldBe "new cover"
+        legacyDir.list().orEmpty().isEmpty() shouldBe true
+        cache.deleteCustomCover(1L) shouldBe true
+        cache.hasCustomCover(1L) shouldBe false
+    }
+
+    @Test
+    fun `legacy covers can be read or removed before the background index runs`() = runTest {
+        val external = File(tempDir, "external")
+        val legacyDir = File(external, "covers/custom").apply { mkdirs() }
+        val removed = File(legacyDir, DiskUtil.hashKeyForDisk("1")).apply { writeText("remove me") }
+        val kept = File(legacyDir, DiskUtil.hashKeyForDisk("2")).apply { writeText("keep me") }
+        val cache = CoverCache(CoroutineScope(StandardTestDispatcher(testScheduler)), fakeContext(external))
+
+        cache.hasCustomCover(1L) shouldBe true
+        cache.deleteCustomCover(1L) shouldBe true
+        cache.getCustomCoverFile(2L).readText() shouldBe "keep me"
+        runCurrent()
+
+        removed.exists() shouldBe false
+        kept.exists() shouldBe false
+        cache.hasCustomCover(1L) shouldBe false
+        cache.hasCustomCover(2L) shouldBe true
+    }
+
+    @Test
+    fun `failed migration keeps the legacy copy for retry`() = runTest {
+        val external = File(tempDir, "external")
+        val name = DiskUtil.hashKeyForDisk("1")
+        val legacy = File(external, "covers/custom/$name").apply {
+            parentFile?.mkdirs()
+            writeText("legacy cover")
+        }
+        val blockedDestination = File(tempDir, "covers/custom/$name").apply { mkdirs() }
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+
+        CoverCache(scope, fakeContext(external))
+        legacy.readText() shouldBe "legacy cover"
+        blockedDestination.delete() shouldBe true
+
+        val retried = CoverCache(scope, fakeContext(external))
+        retried.getCustomCoverFile(1L).readText() shouldBe "legacy cover"
+        legacy.exists() shouldBe false
     }
 
     @Test
