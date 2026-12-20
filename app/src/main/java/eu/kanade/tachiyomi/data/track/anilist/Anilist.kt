@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.DeletableTracker
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALOAuth
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import tachiyomi.i18n.*
 import tachiyomi.i18n.MR
@@ -226,13 +227,15 @@ class Anilist(id: Long) : BaseTracker(id, "AniList"), DeletableTracker {
     suspend fun login(token: String) {
         try {
             val oauth = ALOAuth(token)
+            val currentUser = api.getCurrentUser(oauth.accessToken)
             interceptor.setAuth(oauth)
-            val currentUser = api.getCurrentUser()
             scorePreference.set(currentUser.scoreFormat)
             saveDisplayUsername(currentUser.name)
             saveCredentials(currentUser.id.toString(), oauth.accessToken)
-        } catch (_: Throwable) {
-            logout()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A failed login must preserve the existing connection.
         }
     }
 

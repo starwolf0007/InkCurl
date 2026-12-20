@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.DeletableTracker
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.data.track.shikimori.dto.SMOAuth
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import tachiyomi.i18n.*
 import tachiyomi.i18n.MR
@@ -128,12 +129,14 @@ class Shikimori(id: Long) : BaseTracker(id, "Shikimori"), DeletableTracker {
     suspend fun login(code: String) {
         try {
             val oauth = api.accessToken(code)
+            val user = api.getCurrentUser(oauth.accessToken)
             interceptor.newAuth(oauth)
-            val user = api.getCurrentUser()
             saveDisplayUsername(user.nickname)
             saveCredentials(user.id, oauth.accessToken)
-        } catch (_: Throwable) {
-            logout()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A failed login must preserve the existing connection.
         }
     }
 

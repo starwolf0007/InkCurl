@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMOAuth
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import tachiyomi.i18n.*
 import tachiyomi.i18n.MR
@@ -109,15 +110,17 @@ class Bangumi(id: Long) : BaseTracker(id, "Bangumi") {
     suspend fun login(code: String) {
         try {
             val oauth = api.accessToken(code)
-            interceptor.newAuth(oauth)
             // Users can set a 'username' (not nickname) once which effectively
             // replaces the stringified ID in certain queries.
             // If no username is set, the API returns the user ID as a strings
-            val currentUser = api.getCurrentUser()
+            val currentUser = api.getCurrentUser(oauth.accessToken)
+            interceptor.newAuth(oauth)
             saveDisplayUsername(currentUser.nickname?.takeIf { it.isNotBlank() } ?: currentUser.username)
             saveCredentials(currentUser.username, oauth.accessToken)
-        } catch (_: Throwable) {
-            logout()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A failed login must preserve the existing connection.
         }
     }
 

@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.core.net.toUri
 import com.apollographql.apollo.ApolloClient
 import com.apollographql.apollo.network.okHttpClient
+import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.data.track.shikimori.dto.SMLibraryIdResponse
@@ -42,15 +43,17 @@ class ShikimoriApi(
 
     private val authClient = client.newBuilder().addInterceptor(interceptor).build()
 
-    private val graphQlClient by lazy {
+    private val graphQlClient by lazy { graphQlClient(authClient) }
+    private val loginGraphQlClient by lazy { graphQlClient(client) }
+
+    private fun graphQlClient(httpClient: OkHttpClient): ApolloClient =
         ApolloClient.Builder()
             .serverUrl("$API_URL/graphql")
-            .okHttpClient(authClient)
+            .okHttpClient(httpClient)
             .dispatcher(Dispatchers.IO)
             // required to log the error body in dataOrElse, which also properly closes it
             .httpExposeErrorBody(true)
             .build()
-    }
 
     suspend fun addLibManga(track: Track, userId: String): Track {
         return withContext(Dispatchers.IO) {
@@ -174,11 +177,16 @@ class ShikimoriApi(
             }
     }
 
-    suspend fun getCurrentUser(): SMUser {
-        return graphQlClient
-            .query(
-                ShikimoriGetCurrentUserQuery(),
-            )
+    suspend fun getCurrentUser(accessToken: String? = null): SMUser {
+        val client = if (accessToken == null) graphQlClient else loginGraphQlClient
+        return client
+            .query(ShikimoriGetCurrentUserQuery())
+            .apply {
+                if (accessToken != null) {
+                    addHttpHeader("Authorization", "Bearer $accessToken")
+                    addHttpHeader("User-Agent", "Mihon v${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})")
+                }
+            }
             .execute()
             .dataOrElse(
                 errorLog = "Shikimori: Failed to get current user",
@@ -223,10 +231,11 @@ class ShikimoriApi(
         private const val CLIENT_ID = "PB9dq8DzI405s7wdtwTdirYqHiyVMh--djnP7lBUqSA"
         private const val CLIENT_SECRET = "NajpZcOBKB9sJtgNcejf8OB9jBN1OYYoo-k4h2WWZus"
 
-        fun authUrl(): Uri = LOGIN_URL.toUri().buildUpon()
+        fun authUrl(state: String): Uri = LOGIN_URL.toUri().buildUpon()
             .appendQueryParameter("client_id", CLIENT_ID)
             .appendQueryParameter("redirect_uri", REDIRECT_URL)
             .appendQueryParameter("response_type", "code")
+            .appendQueryParameter("state", state)
             .build()
 
         fun refreshTokenRequest(token: String) = POST(

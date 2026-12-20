@@ -50,6 +50,8 @@ import eu.kanade.tachiyomi.data.track.hikka.HikkaApi
 import eu.kanade.tachiyomi.data.track.mangabaka.MangaBakaApi
 import eu.kanade.tachiyomi.data.track.myanimelist.MyAnimeListApi
 import eu.kanade.tachiyomi.data.track.shikimori.ShikimoriApi
+import eu.kanade.tachiyomi.ui.setting.track.OAuthTracker
+import eu.kanade.tachiyomi.ui.setting.track.TrackerOAuthAttempts
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.Dispatchers
@@ -152,7 +154,10 @@ object SettingsTrackingScreen : SearchableSettings {
                     ),
                     Preference.PreferenceItem.TrackerPreference(
                         tracker = trackerManager.aniList,
-                        login = { context.openInBrowser(AnilistApi.authUrl(), forceDefaultBrowser = true) },
+                        login = {
+                            val state = TrackerOAuthAttempts.current.start(OAuthTracker.ANILIST)
+                            context.openInBrowser(AnilistApi.authUrl(state), forceDefaultBrowser = true)
+                        },
                         logout = { dialog = LogoutDialog(trackerManager.aniList) },
                     ),
                     Preference.PreferenceItem.TrackerPreference(
@@ -167,12 +172,18 @@ object SettingsTrackingScreen : SearchableSettings {
                     ),
                     Preference.PreferenceItem.TrackerPreference(
                         tracker = trackerManager.shikimori,
-                        login = { context.openInBrowser(ShikimoriApi.authUrl(), forceDefaultBrowser = true) },
+                        login = {
+                            val state = TrackerOAuthAttempts.current.start(OAuthTracker.SHIKIMORI)
+                            context.openInBrowser(ShikimoriApi.authUrl(state), forceDefaultBrowser = true)
+                        },
                         logout = { dialog = LogoutDialog(trackerManager.shikimori) },
                     ),
                     Preference.PreferenceItem.TrackerPreference(
                         tracker = trackerManager.bangumi,
-                        login = { context.openInBrowser(BangumiApi.authUrl(), forceDefaultBrowser = true) },
+                        login = {
+                            val state = TrackerOAuthAttempts.current.start(OAuthTracker.BANGUMI)
+                            context.openInBrowser(BangumiApi.authUrl(state), forceDefaultBrowser = true)
+                        },
                         logout = { dialog = LogoutDialog(trackerManager.bangumi) },
                     ),
                     Preference.PreferenceItem.TrackerPreference(

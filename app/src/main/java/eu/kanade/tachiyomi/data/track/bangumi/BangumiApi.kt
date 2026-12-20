@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.track.bangumi
 
 import android.net.Uri
 import androidx.core.net.toUri
+import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMCollectionResponse
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMOAuth
@@ -169,10 +170,16 @@ class BangumiApi(
         }
     }
 
-    suspend fun getCurrentUser(): BGMUser {
+    suspend fun getCurrentUser(accessToken: String? = null): BGMUser {
         return withContext(Dispatchers.IO) {
             with(json) {
-                authClient.newCall(GET("$API_URL/v0/me"))
+                val call = if (accessToken == null) {
+                    authClient.newCall(GET("$API_URL/v0/me"))
+                } else {
+                    val headers = headersOf("User-Agent", USER_AGENT, "Authorization", "Bearer $accessToken")
+                    client.newCall(GET("$API_URL/v0/me", headers, CacheControl.FORCE_NETWORK))
+                }
+                call
                     .awaitSuccess()
                     .parseAs<BGMUser>()
             }
@@ -183,6 +190,9 @@ class BangumiApi(
         private const val CLIENT_ID = "bgm291665acbd06a4c28"
         private const val CLIENT_SECRET = "43e5ce36b207de16e5d3cfd3e79118db"
 
+        internal val USER_AGENT =
+            "antsylich/Mihon/v${BuildConfig.VERSION_NAME} (Android) (http://github.com/mihonapp/mihon)"
+
         private const val API_URL = "https://api.bgm.tv"
         private const val OAUTH_URL = "https://bgm.tv/oauth/access_token"
         private const val LOGIN_URL = "https://bgm.tv/oauth/authorize"
@@ -191,11 +201,12 @@ class BangumiApi(
 
         private const val APP_JSON = "application/json"
 
-        fun authUrl(): Uri =
+        fun authUrl(state: String): Uri =
             LOGIN_URL.toUri().buildUpon()
                 .appendQueryParameter("client_id", CLIENT_ID)
                 .appendQueryParameter("response_type", "code")
                 .appendQueryParameter("redirect_uri", REDIRECT_URL)
+                .appendQueryParameter("state", state)
                 .build()
 
         fun refreshTokenRequest(token: String) = POST(

@@ -39,15 +39,17 @@ class AnilistApi(
         .rateLimit(permits = 25, period = 1.minutes)
         .build()
 
-    private val graphQlClient by lazy {
+    private val graphQlClient by lazy { graphQlClient(authClient) }
+    private val loginGraphQlClient by lazy { graphQlClient(client) }
+
+    private fun graphQlClient(httpClient: OkHttpClient): ApolloClient =
         ApolloClient.Builder()
             .serverUrl("https://graphql.anilist.co")
-            .okHttpClient(authClient)
+            .okHttpClient(httpClient)
             .dispatcher(Dispatchers.IO)
             // required to log the error body in dataOrElse, which also properly closes it
             .httpExposeErrorBody(true)
             .build()
-    }
 
     suspend fun addLibManga(track: Track): Track {
         return graphQlClient
@@ -158,9 +160,15 @@ class AnilistApi(
             }
     }
 
-    suspend fun getCurrentUser(): ALUser {
-        return graphQlClient
+    suspend fun getCurrentUser(accessToken: String? = null): ALUser {
+        val client = if (accessToken == null) graphQlClient else loginGraphQlClient
+        return client
             .query(AniListGetCurrentUserQuery())
+            .apply {
+                if (accessToken != null) {
+                    addHttpHeader("Authorization", "Bearer $accessToken")
+                }
+            }
             .execute()
             .dataOrElse(
                 errorLog = "AniList: Failed to get current user",
@@ -202,9 +210,10 @@ class AnilistApi(
     companion object {
         private const val CLIENT_ID = "16329"
 
-        fun authUrl(): Uri = "https://anilist.co/api/v2/oauth/authorize".toUri().buildUpon()
+        fun authUrl(state: String): Uri = "https://anilist.co/api/v2/oauth/authorize".toUri().buildUpon()
             .appendQueryParameter("client_id", CLIENT_ID)
             .appendQueryParameter("response_type", "token")
+            .appendQueryParameter("state", state)
             .build()
     }
 }

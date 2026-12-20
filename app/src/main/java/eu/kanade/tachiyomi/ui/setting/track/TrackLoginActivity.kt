@@ -9,6 +9,12 @@ import tachiyomi.core.common.util.system.logcat
 class TrackLoginActivity : BaseOAuthLoginActivity() {
 
     override fun handleResult(uri: Uri) {
+        val tracker = OAuthTracker.entries.firstOrNull { it.callbackHost == uri.host }
+        if (tracker != null) {
+            handleBoundResult(tracker, uri)
+            return
+        }
+
         val data = when {
             !uri.encodedQuery.isNullOrBlank() -> uri.encodedQuery
             !uri.encodedFragment.isNullOrBlank() -> uri.encodedFragment
@@ -24,30 +30,47 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
 
         lifecycleScope.launch {
             when (uri.host) {
-                "anilist-auth" -> handleAniList(data["access_token"])
-                "bangumi-auth" -> handleBangumi(data["code"])
                 "mangabaka-auth" -> handleMangaBaka(data["code"], data["state"])
                 "myanimelist-auth" -> handleMyAnimeList(data["code"])
-                "shikimori-auth" -> handleShikimori(data["code"])
                 "hikka-auth" -> handleHikka(data["reference"])
             }
             returnToSettings()
         }
     }
 
-    private suspend fun handleAniList(accessToken: String?) {
-        if (accessToken != null) {
-            trackerManager.aniList.login(accessToken)
-        } else {
-            trackerManager.aniList.logout()
+    private fun handleBoundResult(tracker: OAuthTracker, uri: Uri) {
+        if (uri.scheme != "mihon" || uri.encodedAuthority != tracker.callbackHost || !uri.encodedPath.isNullOrEmpty()) {
+            finish()
+            return
         }
-    }
 
-    private suspend fun handleBangumi(code: String?) {
-        if (code != null) {
-            trackerManager.bangumi.login(code)
-        } else {
-            trackerManager.bangumi.logout()
+        val parameters = when (tracker) {
+            OAuthTracker.ANILIST -> uri.encodedFragment
+            OAuthTracker.BANGUMI, OAuthTracker.SHIKIMORI -> uri.encodedQuery
+        }
+            .orEmpty()
+            .split('&')
+            .map { it.split('=', limit = 2).map(Uri::decode) }
+
+        fun uniqueValue(key: String): String? = parameters
+            .singleOrNull { it[0] == key }
+            ?.getOrNull(1)
+            ?.takeIf { it.isNotBlank() }
+
+        val credential = uniqueValue(tracker.credentialKey)
+        val state = uniqueValue("state")
+        if (credential == null || !TrackerOAuthAttempts.current.consume(tracker, state)) {
+            finish()
+            return
+        }
+
+        lifecycleScope.launch {
+            when (tracker) {
+                OAuthTracker.ANILIST -> trackerManager.aniList.login(credential)
+                OAuthTracker.BANGUMI -> trackerManager.bangumi.login(credential)
+                OAuthTracker.SHIKIMORI -> trackerManager.shikimori.login(credential)
+            }
+            returnToSettings()
         }
     }
 
@@ -72,14 +95,6 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
             trackerManager.myAnimeList.login(code)
         } else {
             trackerManager.myAnimeList.logout()
-        }
-    }
-
-    private suspend fun handleShikimori(code: String?) {
-        if (code != null) {
-            trackerManager.shikimori.login(code)
-        } else {
-            trackerManager.shikimori.logout()
         }
     }
 
