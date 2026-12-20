@@ -84,7 +84,9 @@ object SettingsFamilyModeScreen : SearchableSettings {
             items += Preference.PreferenceItem.TextPreference(
                 title = stringResource(MR.strings.family_mode_parent_pin_set),
                 subtitle = stringResource(MR.strings.family_mode_parent_pin_summary),
-                onClick = { showSetPin = true },
+                onClick = {
+                    authorizer.authorize { showSetPin = true }
+                },
             )
         }
 
