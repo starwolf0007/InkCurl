@@ -9,7 +9,9 @@ import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.protobuf.ProtoBuf
+import okio.Buffer
 import okio.BufferedSource
+import okio.ForwardingSource
 import okio.buffer
 import okio.gzip
 import java.io.EOFException
@@ -40,7 +42,7 @@ internal object BackupProtoStream {
     private const val FIELD_BACKUP_PREFERENCES = 104
     private const val FIELD_BACKUP_SOURCE_PREFERENCES = 105
     private const val FIELD_BACKUP_EXTENSION_STORES = 106
-    // Field 107 (layoutPreferences) and any other unknown fields are skipped generically.
+    private const val FIELD_BACKUP_LAYOUT = 107
 
     // BackupManga field numbers from BackupManga.kt
     private const val FIELD_MANGA_CHAPTERS = 16
@@ -55,8 +57,23 @@ internal object BackupProtoStream {
     private const val WIRE_LENGTH_DELIMITED = 2
     private const val WIRE_32BIT = 5
 
-    // Guard against corrupt varints attempting multi-gigabyte single-message allocations.
-    private const val MAX_SINGLE_MESSAGE_BYTES = 64L * 1024L * 1024L
+    // Large libraries can span many records. Keep limits on both total work and live data.
+    private const val MAX_PAYLOAD_BYTES = 512L * 1024 * 1024
+    private const val MAX_SINGLE_MESSAGE_BYTES = 4L * 1024 * 1024
+    private const val MAX_METADATA_BYTES = 4L * 1024 * 1024
+    private const val MAX_TRACKER_IDS = 4_096
+
+    private class MetadataBudget {
+        private var remaining = MAX_METADATA_BYTES
+
+        fun charge(length: Long) {
+            // Account for collection entries and decoded objects even for tiny records.
+            remaining -= length + 256
+            if (remaining < 0) throw BackupSizeException()
+        }
+    }
+
+    internal class BackupSizeException : IOException("Backup exceeds the restore size limit")
 
     data class InspectionResult(
         val sources: List<BackupSource>,
@@ -71,12 +88,14 @@ internal object BackupProtoStream {
         val backupPreferences: List<BackupPreference>,
         val backupSourcePreferences: List<BackupSourcePreferences>,
         val backupExtensionStores: List<BackupExtensionStore>,
+        val layoutPreferences: String? = null,
     )
 
     fun openPayloadSource(
         rawSource: BufferedSource,
         jsonErrorMessage: String,
         unknownErrorMessage: String,
+        maxPayloadBytes: Long = MAX_PAYLOAD_BYTES,
     ): BufferedSource {
         val peeked = rawSource.peek()
         try {
@@ -84,13 +103,30 @@ internal object BackupProtoStream {
         } catch (e: EOFException) {
             throw IOException(unknownErrorMessage, e)
         }
-        return when (peeked.readShort().toInt() and 0xFFFF) {
-            MAGIC_GZIP -> rawSource.gzip().buffer()
+        val payload = when (peeked.readShort().toInt() and 0xFFFF) {
+            MAGIC_GZIP -> rawSource.gzip()
             MAGIC_JSON_SIGNATURE1, MAGIC_JSON_SIGNATURE2, MAGIC_JSON_SIGNATURE3 -> {
                 throw IOException(jsonErrorMessage)
             }
             else -> rawSource
         }
+
+        // Count bytes before handing them to the parser, including data it skips.
+        return object : ForwardingSource(payload) {
+            private var remaining = maxPayloadBytes
+
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                if (byteCount == 0L) return 0L
+                if (remaining == 0L) {
+                    // Distinguish a file exactly at the limit from one with more data.
+                    if (super.read(Buffer(), 1L) == -1L) return -1L
+                    throw BackupSizeException()
+                }
+                val read = super.read(sink, minOf(byteCount, remaining))
+                if (read > 0L) remaining -= read
+                return read
+            }
+        }.buffer()
     }
 
     fun inspect(
@@ -105,6 +141,7 @@ internal object BackupProtoStream {
         var categories = 0
         var historyEntries = 0L
         var settings = 0
+        val metadataBudget = MetadataBudget()
 
         readTopLevelFields(source, unknownErrorMessage) { fieldNumber, wireType ->
             when {
@@ -115,19 +152,19 @@ internal object BackupProtoStream {
                     chapters += counts.first
                     historyEntries += counts.second
                 }
-                fieldNumber == FIELD_BACKUP_CATEGORIES && wireType == WIRE_LENGTH_DELIMITED -> {
-                    categories++
-                    val len = readBoundedLength(source, unknownErrorMessage)
-                    source.skip(len)
-                }
-                fieldNumber == FIELD_BACKUP_SOURCES && wireType == WIRE_LENGTH_DELIMITED -> {
-                    val bytes = readMessageBytes(source, unknownErrorMessage)
-                    sources.add(decodeMessage(parser, BackupSource.serializer(), bytes, unknownErrorMessage))
-                }
-                fieldNumber == FIELD_BACKUP_PREFERENCES && wireType == WIRE_LENGTH_DELIMITED -> {
-                    settings++
-                    val len = readBoundedLength(source, unknownErrorMessage)
-                    source.skip(len)
+                isMetadataField(fieldNumber) && wireType == WIRE_LENGTH_DELIMITED -> {
+                    val length = readBoundedLength(source, unknownErrorMessage)
+                    metadataBudget.charge(length)
+                    when (fieldNumber) {
+                        FIELD_BACKUP_CATEGORIES -> categories++
+                        FIELD_BACKUP_PREFERENCES -> settings++
+                    }
+                    if (fieldNumber == FIELD_BACKUP_SOURCES) {
+                        val bytes = source.readByteArray(length)
+                        sources.add(decodeMessage(parser, BackupSource.serializer(), bytes, unknownErrorMessage))
+                    } else {
+                        source.skip(length)
+                    }
                 }
                 else -> source.skipProtobufField(wireType)
             }
@@ -150,6 +187,7 @@ internal object BackupProtoStream {
         source: BufferedSource,
         parser: ProtoBuf,
         unknownErrorMessage: String,
+        checkActive: () -> Unit = {},
     ): MetadataResult {
         var mangaCount = 0
         val categories = mutableListOf<BackupCategory>()
@@ -157,37 +195,56 @@ internal object BackupProtoStream {
         val preferences = mutableListOf<BackupPreference>()
         val sourcePreferences = mutableListOf<BackupSourcePreferences>()
         val extensionStores = mutableListOf<BackupExtensionStore>()
+        var layoutPreferences: String? = null
+        val metadataBudget = MetadataBudget()
 
         readTopLevelFields(source, unknownErrorMessage) { fieldNumber, wireType ->
+            checkActive()
             when {
                 fieldNumber == FIELD_BACKUP_MANGA && wireType == WIRE_LENGTH_DELIMITED -> {
                     mangaCount++
-                    val len = readBoundedLength(source, unknownErrorMessage)
-                    source.skip(len)
+                    val length = readBoundedLength(source, unknownErrorMessage)
+                    // Verify every record before restore starts mutating data.
+                    val bytes = source.readByteArray(length)
+                    decodeMessage(parser, BackupManga.serializer(), bytes, unknownErrorMessage)
                 }
-                fieldNumber == FIELD_BACKUP_CATEGORIES && wireType == WIRE_LENGTH_DELIMITED -> {
-                    val bytes = readMessageBytes(source, unknownErrorMessage)
-                    categories.add(decodeMessage(parser, BackupCategory.serializer(), bytes, unknownErrorMessage))
-                }
-                fieldNumber == FIELD_BACKUP_SOURCES && wireType == WIRE_LENGTH_DELIMITED -> {
-                    val bytes = readMessageBytes(source, unknownErrorMessage)
-                    sources.add(decodeMessage(parser, BackupSource.serializer(), bytes, unknownErrorMessage))
-                }
-                fieldNumber == FIELD_BACKUP_PREFERENCES && wireType == WIRE_LENGTH_DELIMITED -> {
-                    val bytes = readMessageBytes(source, unknownErrorMessage)
-                    preferences.add(decodeMessage(parser, BackupPreference.serializer(), bytes, unknownErrorMessage))
-                }
-                fieldNumber == FIELD_BACKUP_SOURCE_PREFERENCES && wireType == WIRE_LENGTH_DELIMITED -> {
-                    val bytes = readMessageBytes(source, unknownErrorMessage)
-                    sourcePreferences.add(
-                        decodeMessage(parser, BackupSourcePreferences.serializer(), bytes, unknownErrorMessage),
-                    )
-                }
-                fieldNumber == FIELD_BACKUP_EXTENSION_STORES && wireType == WIRE_LENGTH_DELIMITED -> {
-                    val bytes = readMessageBytes(source, unknownErrorMessage)
-                    extensionStores.add(
-                        decodeMessage(parser, BackupExtensionStore.serializer(), bytes, unknownErrorMessage),
-                    )
+                isMetadataField(fieldNumber) && wireType == WIRE_LENGTH_DELIMITED -> {
+                    val length = readBoundedLength(source, unknownErrorMessage)
+                    metadataBudget.charge(length)
+                    if (fieldNumber == FIELD_BACKUP_LAYOUT) {
+                        layoutPreferences = source.readUtf8(length)
+                    } else {
+                        val bytes = source.readByteArray(length)
+                        when (fieldNumber) {
+                            FIELD_BACKUP_CATEGORIES -> categories.add(
+                                decodeMessage(parser, BackupCategory.serializer(), bytes, unknownErrorMessage),
+                            )
+                            FIELD_BACKUP_SOURCES -> sources.add(
+                                decodeMessage(parser, BackupSource.serializer(), bytes, unknownErrorMessage),
+                            )
+                            FIELD_BACKUP_PREFERENCES -> preferences.add(
+                                decodeMessage(parser, BackupPreference.serializer(), bytes, unknownErrorMessage),
+                            )
+                            FIELD_BACKUP_SOURCE_PREFERENCES ->
+                                sourcePreferences.add(
+                                    decodeMessage(
+                                        parser,
+                                        BackupSourcePreferences.serializer(),
+                                        bytes,
+                                        unknownErrorMessage,
+                                    ),
+                                )
+                            FIELD_BACKUP_EXTENSION_STORES ->
+                                extensionStores.add(
+                                    decodeMessage(
+                                        parser,
+                                        BackupExtensionStore.serializer(),
+                                        bytes,
+                                        unknownErrorMessage,
+                                    ),
+                                )
+                        }
+                    }
                 }
                 else -> source.skipProtobufField(wireType)
             }
@@ -200,6 +257,7 @@ internal object BackupProtoStream {
             backupPreferences = preferences,
             backupSourcePreferences = sourcePreferences,
             backupExtensionStores = extensionStores,
+            layoutPreferences = layoutPreferences,
         )
     }
 
@@ -207,26 +265,24 @@ internal object BackupProtoStream {
         source: BufferedSource,
         parser: ProtoBuf,
         unknownErrorMessage: String,
-        onManga: suspend (BackupManga) -> Unit,
+        onManga: suspend (BackupManga, Long) -> Unit,
     ) {
-        try {
-            while (!source.exhausted()) {
-                val tag = source.readVarint64()
-                val fieldNumber = (tag ushr 3).toInt()
-                val wireType = (tag and 0x07L).toInt()
-                if (fieldNumber == FIELD_BACKUP_MANGA && wireType == WIRE_LENGTH_DELIMITED) {
-                    val bytes = readMessageBytes(source, unknownErrorMessage)
-                    val manga = decodeMessage(parser, BackupManga.serializer(), bytes, unknownErrorMessage)
-                    onManga(manga)
-                } else {
-                    source.skipProtobufField(wireType)
-                }
+        readTopLevelFields(source, unknownErrorMessage) { fieldNumber, wireType ->
+            if (fieldNumber == FIELD_BACKUP_MANGA && wireType == WIRE_LENGTH_DELIMITED) {
+                val length = readBoundedLength(source, unknownErrorMessage)
+                val bytes = source.readByteArray(length)
+                onManga(decodeMessage(parser, BackupManga.serializer(), bytes, unknownErrorMessage), length)
+            } else {
+                source.skipProtobufField(wireType)
             }
-        } catch (e: IOException) {
-            throw e
-        } catch (e: SerializationException) {
-            throw IOException(unknownErrorMessage, e)
         }
+    }
+
+    private fun isMetadataField(fieldNumber: Int): Boolean = when (fieldNumber) {
+        FIELD_BACKUP_CATEGORIES, FIELD_BACKUP_SOURCES, FIELD_BACKUP_PREFERENCES,
+        FIELD_BACKUP_SOURCE_PREFERENCES, FIELD_BACKUP_EXTENSION_STORES, FIELD_BACKUP_LAYOUT,
+        -> true
+        else -> false
     }
 
     private inline fun readTopLevelFields(
@@ -286,6 +342,7 @@ internal object BackupProtoStream {
                         throw IOException("Malformed tracking length in backup")
                     }
                     scanTrackingSyncId(source, len)?.let { trackerIds.add(it) }
+                    if (trackerIds.size > MAX_TRACKER_IDS) throw BackupSizeException()
                     remaining -= lenBytes + len
                 }
                 else -> {
@@ -335,16 +392,10 @@ internal object BackupProtoStream {
         }
     }
 
-    private fun readMessageBytes(source: BufferedSource, unknownErrorMessage: String): ByteArray {
-        val len = readBoundedLength(source, unknownErrorMessage)
-        return source.readByteArray(len)
-    }
-
     private fun readBoundedLength(source: BufferedSource, unknownErrorMessage: String): Long {
         val len = source.readVarint64()
-        if (len < 0L || len > MAX_SINGLE_MESSAGE_BYTES) {
-            throw IOException(unknownErrorMessage)
-        }
+        if (len < 0L) throw IOException(unknownErrorMessage)
+        if (len > MAX_SINGLE_MESSAGE_BYTES) throw BackupSizeException()
         return len
     }
 

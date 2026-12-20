@@ -37,7 +37,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
@@ -64,9 +63,22 @@ class BackupRestorer(
         fun create(notifier: BackupNotifier, isSync: Boolean): BackupRestorer
     }
 
+    private companion object {
+        const val MAX_BATCH_BYTES = 4L * 1024 * 1024
+        const val MAX_LOGGED_ERRORS = 1_000
+        const val MAX_ERROR_LENGTH = 1_024
+    }
+
     private var restoreAmount = 0
     private val restoreProgress = AtomicInt(0)
-    private val errors = CopyOnWriteArrayList<Pair<Date, String>>()
+    private val errors = mutableListOf<Pair<Date, String>>()
+    private var errorCount = 0
+
+    @Synchronized
+    private fun recordError(message: String) {
+        errorCount++
+        if (errors.size < MAX_LOGGED_ERRORS) errors.add(Date() to message.take(MAX_ERROR_LENGTH))
+    }
 
     /**
      * Mapping of source ID to source name from backup data
@@ -109,22 +121,25 @@ class BackupRestorer(
 
         notifier.showRestoreComplete(
             time,
-            errors.size,
+            errorCount,
             logFile.parent,
             logFile.name,
             isSync,
         )
     }
 
-    private suspend fun restoreFromFile(uri: Uri, options: RestoreOptions) {
-        val backup = backupDecoder.decode(uri)
+    private suspend fun restoreFromFile(
+        uri: Uri,
+        options: RestoreOptions,
+    ) = backupDecoder.withRestorePayload(uri) { payload ->
+        val backup = payload.metadata
 
         // Store source mapping for error messages
         val backupMaps = backup.backupSources
         sourceMapping = backupMaps.associate { it.sourceId to it.name }
 
         if (options.libraryEntries) {
-            restoreAmount += backup.backupManga.size
+            restoreAmount += backup.mangaCount
         }
         if (options.categories) {
             restoreAmount += 1
@@ -157,7 +172,7 @@ class BackupRestorer(
             }
             if (options.libraryEntries) {
                 restoreManga(
-                    backup.backupManga,
+                    payload,
                     if (options.categories) backup.backupCategories else emptyList(),
                     restoreCategoriesJob,
                 )
@@ -198,44 +213,62 @@ class BackupRestorer(
     }
 
     private fun CoroutineScope.restoreManga(
-        backupMangas: List<BackupManga>,
+        payload: BackupDecoder.RestorePayload,
         backupCategories: List<BackupCategory>,
         categoriesRestoreJob: Job?,
     ) = launch {
         categoriesRestoreJob?.join()
-        mangaRestorer.sortByNew(backupMangas)
-            .chunked(100)
-            .forEach { chunk ->
-                val restoredAsBatch = try {
-                    ensureActive()
-                    mangaRestorer.restore(chunk, backupCategories)
-                    true
-                } catch (e: Exception) {
-                    ensureActive()
-                    logcat(LogPriority.WARN, e) { "Batch restore failed, retrying entry by entry" }
-                    false
-                }
+        val urlsBySource = mangaRestorer.getMangaUrlsBySourceId()
+        val chunk = mutableListOf<BackupManga>()
+        var chunkBytes = 0L
 
-                if (restoredAsBatch) {
-                    restoreProgress.addAndFetch(chunk.size)
-                } else {
-                    chunk.forEach {
-                        ensureActive()
-
-                        try {
-                            mangaRestorer.restore(listOf(it), backupCategories)
-                        } catch (e: Exception) {
-                            ensureActive()
-                            val sourceName = sourceMapping[it.source] ?: it.source.toString()
-                            errors.add(Date() to "${it.title} [$sourceName]: ${e.message}")
-                        }
-
-                        restoreProgress.incrementAndFetch()
-                    }
-                }
-
-                notifier.showRestoreProgress(chunk.last().title, restoreProgress.load(), restoreAmount, isSync)
+        suspend fun restoreChunk() {
+            if (chunk.isEmpty()) return
+            val restoredAsBatch = try {
+                ensureActive()
+                mangaRestorer.restore(chunk, backupCategories)
+                true
+            } catch (e: Exception) {
+                ensureActive()
+                logcat(LogPriority.WARN, e) { "Batch restore failed, retrying entry by entry" }
+                false
             }
+
+            if (restoredAsBatch) {
+                restoreProgress.addAndFetch(chunk.size)
+            } else {
+                chunk.forEach {
+                    ensureActive()
+
+                    try {
+                        mangaRestorer.restore(listOf(it), backupCategories)
+                    } catch (e: Exception) {
+                        ensureActive()
+                        val sourceName = sourceMapping[it.source] ?: it.source.toString()
+                        recordError("${it.title} [$sourceName]: ${e.message}")
+                    }
+
+                    restoreProgress.incrementAndFetch()
+                }
+            }
+
+            notifier.showRestoreProgress(chunk.last().title, restoreProgress.load(), restoreAmount, isSync)
+            chunk.clear()
+            chunkBytes = 0L
+        }
+
+        // Preserve new titles first, with file order within each group.
+        for (existing in listOf(false, true)) {
+            if (existing && urlsBySource.isEmpty()) break
+            payload.forEachManga { manga, bytes ->
+                if ((manga.url in urlsBySource[manga.source].orEmpty()) == existing) {
+                    if (chunk.size == 100 || chunkBytes + bytes > MAX_BATCH_BYTES) restoreChunk()
+                    chunk.add(manga)
+                    chunkBytes += bytes
+                }
+            }
+            restoreChunk()
+        }
     }
 
     private fun CoroutineScope.restoreAppPreferences(
@@ -284,7 +317,7 @@ class BackupRestorer(
                     try {
                         extensionStoreRestorer(it)
                     } catch (e: Exception) {
-                        errors.add(Date() to "Error Adding Repo: ${it.name} : ${e.message}")
+                        recordError("Error Adding Repo: ${it.name} : ${e.message}")
                     }
 
                     restoreProgress.incrementAndFetch()
@@ -307,6 +340,9 @@ class BackupRestorer(
                 file.bufferedWriter().use { out ->
                     errors.forEach { (date, message) ->
                         out.write("[${sdf.format(date)}] $message\n")
+                    }
+                    if (errorCount > errors.size) {
+                        out.write("${errorCount - errors.size} more errors omitted\n")
                     }
                 }
                 return file

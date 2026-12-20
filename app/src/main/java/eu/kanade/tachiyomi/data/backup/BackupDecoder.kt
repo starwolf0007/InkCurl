@@ -3,16 +3,19 @@ package eu.kanade.tachiyomi.data.backup
 import android.content.Context
 import android.net.Uri
 import dev.zacsweers.metro.Inject
-import eu.kanade.tachiyomi.data.backup.models.Backup
-import kotlinx.serialization.SerializationException
+import eu.kanade.tachiyomi.data.backup.models.BackupManga
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.protobuf.ProtoBuf
+import okio.Buffer
 import okio.BufferedSource
 import okio.buffer
-import okio.gzip
+import okio.sink
 import okio.source
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.*
 import tachiyomi.i18n.MR
+import java.io.File
 import java.io.IOException
 
 @Inject
@@ -20,33 +23,6 @@ class BackupDecoder(
     private val context: Context,
     private val parser: ProtoBuf,
 ) {
-    /**
-     * Decode a potentially-gzipped backup.
-     */
-    fun decode(uri: Uri): Backup {
-        return context.contentResolver.openInputStream(uri)!!.use { inputStream ->
-            val source = inputStream.source().buffer()
-
-            val peeked = source.peek().apply {
-                require(2)
-            }
-            val id1id2 = peeked.readShort()
-            val backupString = when (id1id2.toInt()) {
-                0x1f8b -> source.gzip().buffer() // 0x1f8b is gzip magic bytes
-                MAGIC_JSON_SIGNATURE1, MAGIC_JSON_SIGNATURE2, MAGIC_JSON_SIGNATURE3 -> {
-                    throw IOException(context.stringResource(MR.strings.invalid_backup_file_json))
-                }
-                else -> source
-            }.use { it.readByteArray() }
-
-            try {
-                parser.decodeFromByteArray(Backup.serializer(), backupString)
-            } catch (_: SerializationException) {
-                throw IOException(context.stringResource(MR.strings.invalid_backup_file_unknown))
-            }
-        }
-    }
-
     /**
      * Stream-inspect backup contents for validation without buffering the full payload in memory.
      *
@@ -64,16 +40,50 @@ class BackupDecoder(
     }
 
     /**
-     * Stream-decode non-manga metadata and count manga entries without materializing
-     * [eu.kanade.tachiyomi.data.backup.models.BackupManga]s.
+     * Stage and check a private copy before restore writes anything. Subsequent passes never
+     * reopen a caller-controlled URI or see different bytes from the preflight pass.
      */
-    internal fun decodeMetadata(uri: Uri): BackupProtoStream.MetadataResult {
-        return usePayloadSource(uri) { payloadSource ->
-            BackupProtoStream.decodeMetadata(
-                source = payloadSource,
-                parser = parser,
-                unknownErrorMessage = context.stringResource(MR.strings.invalid_backup_file_unknown),
-            )
+    internal suspend fun withRestorePayload(uri: Uri, block: suspend (RestorePayload) -> Unit) {
+        val coroutineContext = currentCoroutineContext()
+        val file = File.createTempFile("restore-", ".backup", context.cacheDir)
+        try {
+            usePayloadSource(uri) { source ->
+                file.sink().buffer().use { sink ->
+                    val buffer = Buffer()
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val count = source.read(buffer, 8192)
+                        if (count == -1L) break
+                        sink.write(buffer, count)
+                    }
+                }
+            }
+            val unknownErrorMessage = context.stringResource(MR.strings.invalid_backup_file_unknown)
+            val metadata = file.source().buffer().use { source ->
+                BackupProtoStream.decodeMetadata(source, parser, unknownErrorMessage) {
+                    coroutineContext.ensureActive()
+                }
+            }
+            block(RestorePayload(metadata, file, parser, unknownErrorMessage))
+        } finally {
+            file.delete()
+        }
+    }
+
+    internal class RestorePayload(
+        val metadata: BackupProtoStream.MetadataResult,
+        private val file: File,
+        private val parser: ProtoBuf,
+        private val unknownErrorMessage: String,
+    ) {
+        suspend fun forEachManga(onManga: suspend (BackupManga, Long) -> Unit) {
+            val coroutineContext = currentCoroutineContext()
+            file.source().buffer().use { source ->
+                BackupProtoStream.forEachManga(source, parser, unknownErrorMessage) { manga, length ->
+                    coroutineContext.ensureActive()
+                    onManga(manga, length)
+                }
+            }
         }
     }
 
@@ -91,11 +101,5 @@ class BackupDecoder(
                 unknownErrorMessage = context.stringResource(MR.strings.invalid_backup_file_unknown),
             ).use(block)
         }
-    }
-
-    companion object {
-        private const val MAGIC_JSON_SIGNATURE1 = 0x7b7d // `{}`
-        private const val MAGIC_JSON_SIGNATURE2 = 0x7b22 // `{"`
-        private const val MAGIC_JSON_SIGNATURE3 = 0x7b0a // `{\n`
     }
 }

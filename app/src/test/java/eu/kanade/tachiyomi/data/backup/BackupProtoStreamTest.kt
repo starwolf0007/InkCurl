@@ -15,6 +15,7 @@ import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.protobuf.ProtoBuf
 import okio.Buffer
+import okio.GzipSink
 import okio.buffer
 import org.junit.jupiter.api.Test
 import java.io.IOException
@@ -52,6 +53,7 @@ class BackupProtoStreamTest {
     @Test
     fun `decodeMetadata and forEachManga stream every entry accurately`() = runTest {
         val backup = sampleBackup(mangaCount = 15, chaptersPerManga = 10)
+            .copy(layoutPreferences = """{"name":"読書"}""")
         val rawBytes = protoBuf.encodeToByteArray(Backup.serializer(), backup)
 
         val metadata = BackupProtoStream.openPayloadSource(
@@ -62,6 +64,7 @@ class BackupProtoStreamTest {
             BackupProtoStream.decodeMetadata(payload, protoBuf, "unknown")
         }
 
+        metadata.layoutPreferences shouldBe backup.layoutPreferences
         metadata.mangaCount shouldBe backup.backupManga.size
         metadata.backupCategories.map { it.name to it.order } shouldContainExactly
             backup.backupCategories.map { it.name to it.order }
@@ -74,7 +77,7 @@ class BackupProtoStreamTest {
             jsonErrorMessage = "json",
             unknownErrorMessage = "unknown",
         ).use { payload ->
-            BackupProtoStream.forEachManga(payload, protoBuf, "unknown") { manga ->
+            BackupProtoStream.forEachManga(payload, protoBuf, "unknown") { manga, _ ->
                 streamedManga.add(manga)
             }
         }
@@ -123,6 +126,31 @@ class BackupProtoStreamTest {
     }
 
     @Test
+    fun `expanded byte budget applies to raw and gzipped backups including skipped fields`() = runTest {
+        val backup = sampleBackup(mangaCount = 3, chaptersPerManga = 2)
+        val raw = Buffer().write(protoBuf.encodeToByteArray(Backup.serializer(), backup))
+        writeUnknownFields(raw, baseField = 500)
+        val gzipped = Buffer().apply {
+            GzipSink(this).buffer().use { it.writeAll(raw.clone()) }
+        }
+
+        for (input in listOf(raw, gzipped)) {
+            fun open(limit: Long) = BackupProtoStream.openPayloadSource(input.clone(), "json", "unknown", limit)
+
+            open(raw.size).use { BackupProtoStream.inspect(it, protoBuf, "unknown") }.summary.titles shouldBe 3
+            shouldThrow<BackupProtoStream.BackupSizeException> {
+                open(raw.size - 1).use { BackupProtoStream.inspect(it, protoBuf, "unknown") }
+            }
+            shouldThrow<BackupProtoStream.BackupSizeException> {
+                open(raw.size - 1).use { BackupProtoStream.decodeMetadata(it, protoBuf, "unknown") }
+            }
+            shouldThrow<BackupProtoStream.BackupSizeException> {
+                open(raw.size - 1).use { BackupProtoStream.forEachManga(it, protoBuf, "unknown") { _, _ -> } }
+            }
+        }
+    }
+
+    @Test
     fun `inspect rejects truncated protobuf stream with IOException`() {
         val rawBytes = protoBuf.encodeToByteArray(Backup.serializer(), sampleBackup(5, 5))
         val truncated = Buffer().write(rawBytes, 0, rawBytes.size / 2)
@@ -165,8 +193,8 @@ class BackupProtoStreamTest {
         metadata.backupSources shouldContainExactly backup.backupSources
 
         val streamed = mutableListOf<BackupManga>()
-        BackupProtoStream.forEachManga(Buffer().write(rawBytes), protoBuf, "unknown") {
-            streamed.add(it)
+        BackupProtoStream.forEachManga(Buffer().write(rawBytes), protoBuf, "unknown") { manga, _ ->
+            streamed.add(manga)
         }
         streamed.size shouldBe 3
         streamed.last().title shouldBe backup.backupManga.first().title
@@ -176,7 +204,7 @@ class BackupProtoStreamTest {
     fun `inspect, decodeMetadata, and forEachManga reject oversized record length before allocation`() = runTest {
         val oversizedHeader = Buffer().apply {
             writeVarint(this, ((1 shl 3) or 2).toLong())
-            writeVarint(this, 65L * 1024L * 1024L) // > 64 MiB guard
+            writeVarint(this, 5L * 1024L * 1024L) // > 4 MiB guard
             writeInt(0x12345678)
         }.readByteArray()
 
@@ -187,7 +215,7 @@ class BackupProtoStreamTest {
             BackupProtoStream.decodeMetadata(Buffer().write(oversizedHeader), protoBuf, "unknown")
         }
         shouldThrow<IOException> {
-            BackupProtoStream.forEachManga(Buffer().write(oversizedHeader), protoBuf, "unknown") {}
+            BackupProtoStream.forEachManga(Buffer().write(oversizedHeader), protoBuf, "unknown") { _, _ -> }
         }
     }
 
@@ -206,7 +234,7 @@ class BackupProtoStreamTest {
         var singleRestored = 0
         val t1 = System.nanoTime()
         BackupProtoStream.openPayloadSource(singleHeavy, "json", "unknown").use {
-            BackupProtoStream.forEachManga(it, protoBuf, "unknown") { manga ->
+            BackupProtoStream.forEachManga(it, protoBuf, "unknown") { manga, _ ->
                 singleRestored += manga.chapters.size
             }
         }
@@ -235,7 +263,7 @@ class BackupProtoStreamTest {
         var streamedChapters = 0L
         val t3 = System.nanoTime()
         BackupProtoStream.openPayloadSource(largeGzipped, "json", "unknown").use {
-            BackupProtoStream.forEachManga(it, protoBuf, "unknown") { manga ->
+            BackupProtoStream.forEachManga(it, protoBuf, "unknown") { manga, _ ->
                 streamedTitles++
                 streamedChapters += manga.chapters.size
             }
