@@ -4,6 +4,7 @@ import ca.mpreg.webgpuviewer.renderer.Image
 import ca.mpreg.webgpuviewer.renderer.InkMap
 import ca.mpreg.webgpuviewer.renderer.WebGpuRenderer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.min
 
@@ -127,7 +128,7 @@ class GuidedReadingSession private constructor(
                     // Detector bounds are padded past the image edge, so balloons
                     // convert through clippedRegion - padding alone must never
                     // drop a successful detection (e.g. one touching the seam).
-                    val balloons = BubbleZoom.findAll(map, source.openEdge)
+                    val balloons = BubbleZoom.findAll(map, source.openEdge) { ensureActive() }
                         .mapNotNull {
                             GuidedReadingSource.clippedRegion(
                                 intArrayOf(it.x0, it.y0, it.x0 + it.width, it.y0 + it.height),

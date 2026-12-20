@@ -350,7 +350,7 @@ object BubbleDetector {
     }
 
     /**
-     * Exact zero-allocation baseline full-page scan, exported for benchmarks.
+     * Baseline full-page scan, exported for benchmarks.
      */
     fun findAllBaselineOnly(map: InkMap, openEdge: Int = NO_EDGE): List<DetectedBubble> {
         val w = map.width
@@ -361,6 +361,7 @@ object BubbleDetector {
         val seen = BooleanArray(w * h)
         val queue = IntArray(w * h)
         val out = ArrayList<DetectedBubble>()
+        val refinement = ScanRefinement(w, h)
         scanComponentMask(
             luma = luma,
             w = w,
@@ -373,6 +374,7 @@ object BubbleDetector {
             minCompactness = MIN_COMPACTNESS,
             seen = seen,
             queue = queue,
+            refinement = refinement,
             claimedBoxes = null,
             out = out,
         )
@@ -382,9 +384,15 @@ object BubbleDetector {
     /**
      * Cache-backed fast-first whole-page scan: serves cached results immediately on repeat
      * lookups and gates morphology / tinted / dark fallback scans on cheap Pass-0 statistics
-     * while skipping regions already matched by earlier passes.
+     * while skipping regions already matched by earlier passes. Mask refinement has a
+     * page-wide work limit; on unusually complex pages some candidates may be skipped.
      */
-    fun findAllFastFirst(map: InkMap, openEdge: Int = NO_EDGE): List<DetectedBubble> {
+    fun findAllFastFirst(
+        map: InkMap,
+        openEdge: Int = NO_EDGE,
+        checkCancelled: () -> Unit = {},
+    ): List<DetectedBubble> {
+        checkCancelled()
         val w = map.width
         val h = map.height
         if (w <= 0 || h <= 0) return emptyList()
@@ -397,6 +405,7 @@ object BubbleDetector {
         val seen = BooleanArray(n)
         val queue = IntArray(n)
         val out = ArrayList<DetectedBubble>()
+        val refinement = ScanRefinement(w, h, checkCancelled)
 
         val stats = scanComponentMask(
             luma = luma,
@@ -410,6 +419,7 @@ object BubbleDetector {
             minCompactness = MIN_COMPACTNESS,
             seen = seen,
             queue = queue,
+            refinement = refinement,
             claimedBoxes = null,
             out = out,
         )
@@ -432,6 +442,7 @@ object BubbleDetector {
                 minCompactness = MIN_COMPACTNESS,
                 seen = seen,
                 queue = queue,
+                refinement = refinement,
                 claimedBoxes = out,
                 out = out,
             )
@@ -451,6 +462,7 @@ object BubbleDetector {
                 minCompactness = MIN_COMPACTNESS,
                 seen = seen,
                 queue = queue,
+                refinement = refinement,
                 claimedBoxes = out,
                 out = out,
             )
@@ -484,6 +496,7 @@ object BubbleDetector {
                 minCompactness = FALLBACK_MIN_COMPACTNESS,
                 seen = seen,
                 queue = queue,
+                refinement = refinement,
                 claimedBoxes = out,
                 out = out,
             )
@@ -506,13 +519,47 @@ object BubbleDetector {
                 minCompactness = FALLBACK_MIN_COMPACTNESS,
                 seen = seen,
                 queue = queue,
+                refinement = refinement,
                 claimedBoxes = out,
                 out = out,
             )
         }
 
+        checkCancelled()
         val frozen = out.toList()
         return BubbleDetectionCache.putBubbles(map, openEdge, frozen)
+    }
+
+    private class FloodScratch(gridArea: Int, maxArea: Int) {
+        val inside = BooleanArray(gridArea)
+        val queue = IntArray(min(gridArea, maxArea + 1))
+        var size = 0
+            private set
+
+        fun reset() {
+            for (i in 0 until size) inside[queue[i]] = false
+            size = 0
+        }
+
+        fun add(index: Int) {
+            inside[index] = true
+            queue[size++] = index
+        }
+    }
+
+    private class ScanRefinement(w: Int, h: Int, val checkCancelled: () -> Unit = {}) {
+        private val gridArea = w * h
+        val scratch by lazy { FloodScratch(gridArea, (MAX_AREA * w * h).toInt()) }
+
+        // Leave room for padded masks and fallback passes, but cap their combined
+        // cost even when many disconnected components have overlapping bounds.
+        private var remaining = 4L * gridArea
+
+        fun reserve(maskArea: Int): Boolean {
+            if (maskArea > remaining) return false
+            remaining -= maskArea
+            return true
+        }
     }
 
     private class ScanStats(val hasLeakedBrightPatch: Boolean)
@@ -529,6 +576,7 @@ object BubbleDetector {
         minCompactness: Float,
         seen: BooleanArray,
         queue: IntArray,
+        refinement: ScanRefinement,
         claimedBoxes: List<DetectedBubble>?,
         out: MutableList<DetectedBubble>,
     ): ScanStats {
@@ -539,6 +587,7 @@ object BubbleDetector {
         var hasLeaked = false
 
         for (start in 0 until n) {
+            if ((start and 4095) == 0) refinement.checkCancelled()
             if (seen[start]) continue
             val inRegion = if (floodMask != null) {
                 floodMask[start]
@@ -562,6 +611,7 @@ object BubbleDetector {
             var y1 = sy
 
             while (head < tail) {
+                if ((head and 4095) == 0) refinement.checkCancelled()
                 val i = queue[head++]
                 val px = i % w
                 val py = i / w
@@ -618,6 +668,8 @@ object BubbleDetector {
             if (brightestVal < minSeedLuma) continue
             if (claimedBoxes != null && overlapsAny(x0, y0, compW, compH, claimedBoxes)) continue
 
+            // The seed-specific flood stays inside this component: it uses the same
+            // mask or a luma threshold at least as high as the scan threshold.
             val found = findInGrid(
                 luma = luma,
                 gridW = w,
@@ -634,6 +686,7 @@ object BubbleDetector {
                 minSeedLuma = minSeedLuma,
                 paperFraction = paperFraction,
                 minCompactness = minCompactness,
+                refinement = refinement,
             ) ?: continue
 
             if (!overlapsAny(found.x0, found.y0, found.width, found.height, out)) {
@@ -689,6 +742,7 @@ object BubbleDetector {
         minSeedLuma: Int,
         paperFraction: Float,
         minCompactness: Float,
+        refinement: ScanRefinement? = null,
     ): DetectedBubble? {
         if (localX !in 0 until gridW || localY !in 0 until gridH) return null
 
@@ -722,18 +776,19 @@ object BubbleDetector {
         if (floodMask != null && !floodMask[seedIdx]) return null
 
         val maxArea = (MAX_AREA * fullW * fullH).toInt()
-        val inside = BooleanArray(gridW * gridH)
-        val queue = IntArray(maxArea + 1)
+        val scratch = refinement?.scratch ?: FloodScratch(gridW * gridH, maxArea)
+        scratch.reset()
+        val inside = scratch.inside
+        val queue = scratch.queue
         var head = 0
-        var tail = 0
         var x0 = seedX
         var x1 = seedX
         var y0 = seedY
         var y1 = seedY
-        inside[seedIdx] = true
-        queue[tail++] = seedIdx
+        scratch.add(seedIdx)
 
-        while (head < tail) {
+        while (head < scratch.size) {
+            if ((head and 4095) == 0) refinement?.checkCancelled?.invoke()
             val i = queue[head++]
             val px = i % gridW
             val py = i / gridW
@@ -753,57 +808,50 @@ object BubbleDetector {
             if (px > 0) {
                 val n = i - 1
                 if (!inside[n] && (luma[n].toInt() and 0xFF) >= paper && (floodMask == null || floodMask[n])) {
-                    if (tail >= maxArea) return null
-                    inside[n] = true
-                    queue[tail++] = n
+                    if (scratch.size >= maxArea) return null
+                    scratch.add(n)
                 }
             }
             if (px < gridW - 1) {
                 val n = i + 1
                 if (!inside[n] && (luma[n].toInt() and 0xFF) >= paper && (floodMask == null || floodMask[n])) {
-                    if (tail >= maxArea) return null
-                    inside[n] = true
-                    queue[tail++] = n
+                    if (scratch.size >= maxArea) return null
+                    scratch.add(n)
                 }
             }
             if (py > 0) {
                 val n = i - gridW
                 if (!inside[n] && (luma[n].toInt() and 0xFF) >= paper && (floodMask == null || floodMask[n])) {
-                    if (tail >= maxArea) return null
-                    inside[n] = true
-                    queue[tail++] = n
+                    if (scratch.size >= maxArea) return null
+                    scratch.add(n)
                 }
             }
             if (py < gridH - 1) {
                 val n = i + gridW
                 if (!inside[n] && (luma[n].toInt() and 0xFF) >= paper && (floodMask == null || floodMask[n])) {
-                    if (tail >= maxArea) return null
-                    inside[n] = true
-                    queue[tail++] = n
+                    if (scratch.size >= maxArea) return null
+                    scratch.add(n)
                 }
             }
         }
-        var paperArea = tail
+        var paperArea = scratch.size
         val bw = x1 - x0 + 1
         val bh = y1 - y0 + 1
         if (bw < 0.03f * fullW || bh < 0.02f * fullH || paperArea < 200) return null
+
+        val minFilledArea = MIN_FILL * bw * bh
+        if (minFilledArea > maxArea) return null
 
         val outW = bw + 2 * PAD
         val outH = bh + 2 * PAD
         val ox = x0 - PAD
         val oy = y0 - PAD
-        val shape = BooleanArray(outW * outH)
-        for (sy in 0 until outH) {
-            val my = oy + sy
-            if (my !in 0 until gridH) continue
-            val srcRow = my * gridW
-            val dstRow = sy * outW
-            for (sx in 0 until outW) {
-                val mx = ox + sx
-                if (mx in 0 until gridW && inside[srcRow + mx]) {
-                    shape[dstRow + sx] = true
-                }
-            }
+        val maskArea = outW * outH
+        if (refinement != null && !refinement.reserve(maskArea)) return null
+        val shape = BooleanArray(maskArea)
+        for (i in 0 until scratch.size) {
+            val pixel = queue[i]
+            shape[(pixel / gridW - oy) * outW + pixel % gridW - ox] = true
         }
 
         // In gap-bridge mode, recover any 1px dilated hull pixels meeting the paper luma threshold.
@@ -831,7 +879,7 @@ object BubbleDetector {
         var filledArea = 0
         for (i in shape.indices) if (!outside[i]) filledArea++
 
-        if (filledArea < MIN_FILL * bw * bh || filledArea > maxArea) return null
+        if (filledArea < minFilledArea || filledArea > maxArea) return null
         val ink = (filledArea - paperArea).toFloat() / filledArea
         if (ink < MIN_INK || ink > MAX_INK) return null
         if (largestMark(shape, outside, outW, outH) > MAX_MARK * filledArea) return null

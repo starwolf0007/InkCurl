@@ -53,6 +53,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -367,7 +368,7 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
             delay(150L)
             if (getPage(0) !== page || pageOffset != 0f) return@launch
             try {
-                BubbleZoom.prewarmPageCache(page, isReversed)
+                BubbleZoom.prewarmPageCache(page, isReversed) { ensureActive() }
             } catch (_: Throwable) {
             }
         }
@@ -385,6 +386,7 @@ open class ImageViewerState(var isVertical: Boolean = false, var isReversed: Boo
                     BubbleZoom.detectAll(
                         page, w, h, isReversed, include = current,
                         chromeTopPx = bubbleChromeTopPx, chromeBottomPx = bubbleChromeBottomPx,
+                        checkCancelled = { ensureActive() },
                     )
                 }
                     .onFailure { Log.w("ImageViewerState", "Bubble sequence failed", it) }

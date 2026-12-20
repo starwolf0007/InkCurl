@@ -6,9 +6,11 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
+import java.util.concurrent.CancellationException
 
 class BubbleDetectorOptimizationTest {
 
@@ -133,6 +135,7 @@ class BubbleDetectorOptimizationTest {
         assertNull(BubbleDetector.findFastFirst(clean, 450, 620))
         val cleanScan = BubbleDetector.findAllFastFirst(clean)
         assertEquals(1, cleanScan.size)
+        assertArrayEquals(tapCleanBaseline.mask, cleanScan.single().mask)
 
         // Challenging page: baseline misses all 3; fast-first finds all 3!
         BubbleDetectionCache.clearForTests()
@@ -155,6 +158,20 @@ class BubbleDetectorOptimizationTest {
         assertNotNull(cachedHit)
         assertTrue(cachedHit!!.mask.isNotEmpty())
         assertEquals(allFast, BubbleDetector.findAllFastFirst(tricky))
+    }
+
+    @Test
+    fun `cancelling a whole-page scan leaves the cache empty and permits a fresh scan`() {
+        val map = buildCleanPage()
+        var checkpoints = 0
+        assertThrows(CancellationException::class.java) {
+            BubbleDetector.findAllFastFirst(map) {
+                if (++checkpoints == 10) throw CancellationException()
+            }
+        }
+
+        assertNull(BubbleDetectionCache.getBubbles(map, BubbleDetector.NO_EDGE))
+        assertEquals(1, BubbleDetector.findAllFastFirst(map).size)
     }
 
     @Test

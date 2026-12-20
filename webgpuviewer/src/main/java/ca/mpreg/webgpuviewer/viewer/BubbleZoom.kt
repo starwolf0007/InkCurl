@@ -332,7 +332,11 @@ internal object BubbleZoom {
      * Warms [BubbleDetectionCache] for every ready [InkMap] on [page] off the GPU thread so
      * subsequent taps, panel zooms, and bubble stepping hit cached results with zero stutter.
      */
-    fun prewarmPageCache(page: ImagePage.ImageSingle, rightToLeft: Boolean) {
+    fun prewarmPageCache(
+        page: ImagePage.ImageSingle,
+        rightToLeft: Boolean,
+        checkCancelled: () -> Unit,
+    ) {
         page.forEachImage { image, offsetX, _ ->
             val map = image.inkMap ?: return@forEachImage
             val openEdge = when {
@@ -340,13 +344,13 @@ internal object BubbleZoom {
                 offsetX < 0f -> RIGHT_EDGE
                 else -> LEFT_EDGE
             }
-            BubbleDetector.findAllFastFirst(map, openEdge)
+            BubbleDetector.findAllFastFirst(map, openEdge, checkCancelled)
             PanelZoom.panelOrder(map, rightToLeft)
         }
     }
 
     /**
-     * Every bubble on [page], in reading order: right to left where [rightToLeft], else left to
+     * Detected bubbles on [page], in reading order: right to left where [rightToLeft], else left to
      * right, page by page in a spread, panel by panel within a page - see [PanelZoom.panelOrder]
      * - and top to bottom within a panel. For stepping from one bubble to the next.
      */
@@ -360,6 +364,7 @@ internal object BubbleZoom {
         /** The reader chrome's height in screen pixels, above and below - see [overlay]. */
         chromeTopPx: Float = 0f,
         chromeBottomPx: Float = 0f,
+        checkCancelled: () -> Unit = {},
     ): List<BubbleOverlay> {
         class Placed(val overlay: BubbleOverlay, val panel: Int, val top: Int, val bottom: Int, val centerX: Int)
 
@@ -383,7 +388,7 @@ internal object BubbleZoom {
             }
             val panels = PanelZoom.panelOrder(map, rightToLeft)
             val placed = ArrayList<Placed>()
-            for (found in findAll(map, openEdge)) {
+            for (found in findAll(map, openEdge, checkCancelled)) {
                 val overlay = overlay(
                     page, screenWidth, screenHeight, image, map, imageRect, found, chromeTopPx, chromeBottomPx
                 ) ?: continue
@@ -507,10 +512,11 @@ internal object BubbleZoom {
     }
 
     /**
-     * Every bubble on [map], cached per [InkMap] via [BubbleDetector.findAllFastFirst].
+     * Bubbles detected on [map] within the scan budget, cached per [InkMap] via [BubbleDetector.findAllFastFirst].
      */
-    fun findAll(map: InkMap, openEdge: Int = NO_EDGE): List<Found> =
-        BubbleDetector.findAllFastFirst(map, openEdge).map { Found(it.x0, it.y0, it.width, it.height, it.mask) }
+    fun findAll(map: InkMap, openEdge: Int = NO_EDGE, checkCancelled: () -> Unit = {}): List<Found> =
+        BubbleDetector.findAllFastFirst(map, openEdge, checkCancelled)
+            .map { Found(it.x0, it.y0, it.width, it.height, it.mask) }
 
     /** One of [page]'s images and where it sits on screen - see [imageAt]. */
     class Hit(val image: Image, val rect: FloatArray, val offsetX: Float)
