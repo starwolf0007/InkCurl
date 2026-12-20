@@ -49,6 +49,7 @@ import tachiyomi.source.local.image.LocalCoverManager
 import tachiyomi.source.local.io.Archive
 import tachiyomi.source.local.io.Format
 import tachiyomi.source.local.io.LocalSourceFileSystem
+import tachiyomi.source.local.io.publishImportedFile
 import tachiyomi.source.local.metadata.fillMetadata
 import uy.kohesive.injekt.injectLazy
 import java.io.InputStream
@@ -215,9 +216,9 @@ class LocalSource(
                 noXmlFile == null -> {
                     val chapterArchives = mangaDirFiles.filter(Archive::isSupported)
 
-                    val copiedFile = copyComicInfoFileFromChapters(chapterArchives, mangaDir)
-                    if (copiedFile != null) {
-                        setMangaDetailsFromComicInfoFile(copiedFile.openInputStream(), manga)
+                    val comicInfo = importComicInfoFromChapters(chapterArchives, mangaDir)
+                    if (comicInfo != null) {
+                        manga.copyFromComicInfo(comicInfo)
                     } else {
                         // Avoid re-scanning
                         mangaDir.createFile(".noxml")
@@ -241,22 +242,16 @@ class LocalSource(
         }
     }
 
-    private fun copyComicInfoFileFromChapters(chapterArchives: List<UniFile>, folder: UniFile): UniFile? {
+    private fun importComicInfoFromChapters(chapterArchives: List<UniFile>, folder: UniFile): ComicInfo? {
         for (chapter in chapterArchives) {
-            val file = getComicInfoForChapter(chapter) f@{ stream ->
-                return@f copyComicInfoFile(stream, folder)
+            val imported = getComicInfoForChapter(chapter) { stream ->
+                folder.publishImportedFile(COMIC_INFO_FILE, stream, MAX_COMIC_INFO_BYTES) { staged ->
+                    staged.openInputStream().use(::parseComicInfo)
+                }
             }
-            if (file != null) return file
+            if (imported != null) return imported.second
         }
         return null
-    }
-
-    private fun copyComicInfoFile(comicInfoFileStream: InputStream, folder: UniFile): UniFile? {
-        return folder.createFile(COMIC_INFO_FILE)?.apply {
-            openOutputStream().use { outputStream ->
-                comicInfoFileStream.use { it.copyTo(outputStream) }
-            }
-        }
     }
 
     private fun parseComicInfo(stream: InputStream): ComicInfo {
@@ -370,7 +365,7 @@ class LocalSource(
                             !it.isDirectory && ImageUtil.isImage(it.name) { it.openInputStream() }
                         }
 
-                    entry?.let { coverManager.update(manga, it.openInputStream()) }
+                    entry?.let { coverManager.generate(manga, it.openInputStream()) }
                 }
                 is Format.Archive -> {
                     format.file.archiveReader(context).use { reader ->
@@ -380,14 +375,14 @@ class LocalSource(
                                 .find { it.isFile && ImageUtil.isImage(it.name) { reader.getInputStream(it.name)!! } }
                         }
 
-                        entry?.let { coverManager.update(manga, reader.getInputStream(it.name)!!) }
+                        entry?.let { coverManager.generate(manga, reader.getInputStream(it.name)!!) }
                     }
                 }
                 is Format.Epub -> {
                     format.file.epubReader(context).use { epub ->
                         val entry = epub.getImagesFromPages().firstOrNull()
 
-                        entry?.let { coverManager.update(manga, epub.getInputStream(it)!!) }
+                        entry?.let { coverManager.generate(manga, epub.getInputStream(it)!!) }
                     }
                 }
             }
@@ -400,6 +395,8 @@ class LocalSource(
     companion object {
         const val ID = 0L
         const val HELP_URL = "https://mihon.app/docs/guides/local-source/"
+
+        private const val MAX_COMIC_INFO_BYTES = 1024L * 1024
 
         private val LATEST_THRESHOLD = 7.days.inWholeMilliseconds
     }

@@ -10,9 +10,12 @@ import eu.kanade.tachiyomi.util.storage.DiskUtil
 import tachiyomi.core.common.storage.nameWithoutExtension
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.source.local.io.LocalSourceFileSystem
+import tachiyomi.source.local.io.publishImportedFile
+import java.io.IOException
 import java.io.InputStream
 
 private const val DEFAULT_COVER_NAME = "cover.jpg"
+private const val MAX_GENERATED_COVER_BYTES = 32L * 1024 * 1024
 
 @Inject
 @SingleIn(AppScope::class)
@@ -27,6 +30,26 @@ class LocalCoverManager(
             .filter { it.isFile && it.nameWithoutExtension.equals("cover", ignoreCase = true) }
             // Get the first actual image
             .firstOrNull { ImageUtil.isImage(it.name) { it.openInputStream() } }
+    }
+
+    internal fun generate(manga: SManga, inputStream: InputStream): UniFile? {
+        val targetFile = inputStream.use { input ->
+            val directory = fileSystem.getMangaDirectory(manga.url) ?: return null
+            val cover = find(manga.url) ?: directory.publishImportedFile(
+                DEFAULT_COVER_NAME,
+                input,
+                MAX_GENERATED_COVER_BYTES,
+            ) { staged ->
+                if (ImageUtil.findImageType { staged.openInputStream() } == null) {
+                    throw IOException("Generated cover is not a supported image")
+                }
+            }.first
+            DiskUtil.createNoMediaFile(directory, context)
+            cover
+        }
+
+        manga.thumbnail_url = targetFile.uri.toString()
+        return targetFile
     }
 
     fun update(
