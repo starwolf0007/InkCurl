@@ -306,7 +306,8 @@ class BackupRestorer(
 
                 file.bufferedWriter().use { out ->
                     errors.forEach { (date, message) ->
-                        out.write("[${sdf.format(date)}] $message\n")
+                        val singleLineMessage = message.replace("\r", "\\r").replace("\n", "\\n")
+                        out.write("[${sdf.format(date)}] $singleLineMessage\n")
                     }
                 }
                 return file
