@@ -26,7 +26,24 @@ class AiPreferences(
 
     val aiEnabled: Preference<Boolean> = preferenceStore.getBoolean("pref_ai_enabled", false)
 
-    val geminiApiKey: Preference<String> = preferenceStore.getString("pref_gemini_api_key", "")
+    val geminiApiKey: Preference<String> = preferenceStore.getString(GEMINI_API_KEY).also { current ->
+        val legacy = preferenceStore.getString(LEGACY_GEMINI_API_KEY)
+        if (legacy.isSet()) {
+            if (!current.isSet()) {
+                current.set(legacy.get())
+            }
+            legacy.delete()
+        }
+    }
 
     val geminiModel: Preference<String> = preferenceStore.getString("pref_gemini_model", "auto")
+
+    companion object {
+        private const val LEGACY_GEMINI_API_KEY = "pref_gemini_api_key"
+
+        // This key stays on the device even when sensitive settings are included in backups.
+        private val GEMINI_API_KEY = Preference.appStateKey(LEGACY_GEMINI_API_KEY)
+
+        fun isGeminiApiKey(key: String): Boolean = key == GEMINI_API_KEY || key == LEGACY_GEMINI_API_KEY
+    }
 }

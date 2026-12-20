@@ -14,6 +14,7 @@ import eu.kanade.tachiyomi.source.preferenceKey
 import eu.kanade.tachiyomi.source.sourcePreferences
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
+import tachiyomi.domain.ai.AiPreferences
 import tachiyomi.domain.source.service.SourceManager
 
 @Inject
@@ -23,7 +24,9 @@ class PreferenceBackupCreator(
 ) {
 
     fun createApp(includePrivatePreferences: Boolean): List<BackupPreference> {
-        return preferenceStore.getAll().toBackupPreferences()
+        return preferenceStore.getAll()
+            .filterKeys { !AiPreferences.isGeminiApiKey(it) }
+            .toBackupPreferences()
             .withPrivatePreferences(includePrivatePreferences)
     }
 

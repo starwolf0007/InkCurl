@@ -20,10 +20,11 @@ import tachiyomi.core.common.preference.AndroidPreferenceStore
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
 import tachiyomi.core.common.preference.plusAssign
+import tachiyomi.domain.ai.AiPreferences
 import tachiyomi.domain.category.interactor.GetCategories
-import tachiyomi.domain.family.FamilyModePreferences
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.DownloadPreferences
+import tachiyomi.domain.family.FamilyModePreferences
 import tachiyomi.domain.library.service.LibraryPreferences
 
 private const val CROP_BORDERS_KEY = "crop_borders"
@@ -39,7 +40,7 @@ class PreferenceRestorer(
         backupCategories: List<BackupCategory>?,
     ) {
         restorePreferences(
-            preferences,
+            preferences.filterNot { AiPreferences.isGeminiApiKey(it.key) },
             preferenceStore,
             backupCategories,
         )
