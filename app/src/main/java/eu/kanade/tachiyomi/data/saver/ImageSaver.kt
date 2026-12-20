@@ -28,6 +28,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.nio.file.Files
 import kotlin.time.Clock
 
 @Inject
@@ -41,6 +42,19 @@ class ImageSaver(
 
         val type = ImageUtil.findImageType(data) ?: throw IllegalArgumentException("Not an image")
         val filename = DiskUtil.buildValidFilename("${image.name}.${type.extension}")
+
+        if (image is Image.Cover && image.location is Location.Cache) {
+            val cacheDir = image.location.directory(context)
+            cacheDir.mkdirs()
+            // Give each share its own URI while keeping the title as the displayed filename.
+            val shareDir = Files.createTempDirectory(cacheDir.toPath(), "cover-").toFile()
+            try {
+                return save(data(), shareDir, filename)
+            } catch (e: Exception) {
+                shareDir.deleteRecursively()
+                throw e
+            }
+        }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || image.location !is Location.Pictures) {
             return save(data(), image.location.directory(context), filename)
