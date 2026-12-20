@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.data.track.shikimori
 
-import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.track.shikimori.dto.SMOAuth
 import eu.kanade.tachiyomi.network.parseAs
 import kotlinx.serialization.json.Json
@@ -11,6 +10,7 @@ import uy.kohesive.injekt.injectLazy
 class ShikimoriInterceptor(private val shikimori: Shikimori) : Interceptor {
 
     private val json: Json by injectLazy()
+    private val refreshLock = Any()
 
     /**
      * OAuth object used for authenticated requests.
@@ -25,13 +25,18 @@ class ShikimoriInterceptor(private val shikimori: Shikimori) : Interceptor {
 
         // Refresh access token if expired, once for all the requests that found it expired.
         if (currAuth.isExpired()) {
-            currAuth = synchronized(this) {
+            currAuth = synchronized(refreshLock) {
                 val latest = oauth ?: throw Exception("Not authenticated with Shikimori")
                 if (!latest.isExpired()) return@synchronized latest
 
                 val response = chain.proceed(ShikimoriApi.refreshTokenRequest(latest.refreshToken!!))
                 if (response.isSuccessful) {
-                    with(json) { response.parseAs<SMOAuth>() }.also(::newAuth)
+                    val refreshed = with(json) { response.parseAs<SMOAuth>() }
+                    synchronized(this) {
+                        // A login or logout may have changed auth while the refresh was in flight.
+                        if (oauth === latest) newAuth(refreshed)
+                        oauth ?: throw Exception("Not authenticated with Shikimori")
+                    }
                 } else {
                     response.close()
                     latest
@@ -41,12 +46,13 @@ class ShikimoriInterceptor(private val shikimori: Shikimori) : Interceptor {
         // Add the authorization header to the original request.
         val authRequest = originalRequest.newBuilder()
             .addHeader("Authorization", "Bearer ${currAuth.accessToken}")
-            .header("User-Agent", "Mihon v${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})")
+            .header("User-Agent", ShikimoriApi.USER_AGENT)
             .build()
 
         return chain.proceed(authRequest)
     }
 
+    @Synchronized
     fun newAuth(oauth: SMOAuth?) {
         this.oauth = oauth
         shikimori.saveToken(oauth)

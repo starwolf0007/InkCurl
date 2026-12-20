@@ -28,7 +28,14 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
                 "bangumi-auth" -> handleBangumi(data["code"])
                 "mangabaka-auth" -> handleMangaBaka(data["code"], data["state"])
                 "myanimelist-auth" -> handleMyAnimeList(data["code"])
-                "shikimori-auth" -> handleShikimori(data["code"])
+                "shikimori-auth" -> {
+                    if (uri.scheme == "mihon" && uri.encodedAuthority == "shikimori-auth" && uri.path.isNullOrEmpty() &&
+                        !uri.encodedQuery.isNullOrBlank() && uri.encodedFragment == null
+                    ) {
+                        val code = data["code"].takeUnless { "error" in data }
+                        trackerManager.shikimori.completeLogin(code, data["state"])
+                    }
+                }
                 "hikka-auth" -> handleHikka(data["reference"])
             }
             returnToSettings()
@@ -72,14 +79,6 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
             trackerManager.myAnimeList.login(code)
         } else {
             trackerManager.myAnimeList.logout()
-        }
-    }
-
-    private suspend fun handleShikimori(code: String?) {
-        if (code != null) {
-            trackerManager.shikimori.login(code)
-        } else {
-            trackerManager.shikimori.logout()
         }
     }
 

@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.track.shikimori
 
+import android.net.Uri
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Track
@@ -7,7 +8,10 @@ import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.DeletableTracker
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.data.track.shikimori.dto.SMOAuth
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.*
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.injectLazy
@@ -30,6 +34,8 @@ class Shikimori(id: Long) : BaseTracker(id, "Shikimori"), DeletableTracker {
     }
 
     private val json: Json by injectLazy()
+
+    private val loginTransaction = ShikimoriLoginTransaction()
 
     private val interceptor by lazy { ShikimoriInterceptor(this) }
 
@@ -123,17 +129,28 @@ class Shikimori(id: Long) : BaseTracker(id, "Shikimori"), DeletableTracker {
 
     override fun getCompletionStatus(): Long = COMPLETED
 
-    override suspend fun login(username: String, password: String) = login(password)
+    override suspend fun login(username: String, password: String) {
+        error("Shikimori requires browser login")
+    }
 
-    suspend fun login(code: String) {
+    fun beginLogin(): Uri = ShikimoriApi.authUrl(loginTransaction.begin())
+
+    suspend fun completeLogin(code: String?, state: String?) {
+        val attempt = loginTransaction.consume(state) ?: return
+        if (code.isNullOrBlank()) return
+
         try {
             val oauth = api.accessToken(code)
-            interceptor.newAuth(oauth)
-            val user = api.getCurrentUser()
-            saveDisplayUsername(user.nickname)
-            saveCredentials(user.id, oauth.accessToken)
-        } catch (_: Throwable) {
-            logout()
+            val user = api.getCurrentUser(oauth.accessToken)
+            loginTransaction.commit(attempt) {
+                interceptor.newAuth(oauth)
+                saveDisplayUsername(user.nickname)
+                saveCredentials(user.id, oauth.accessToken)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            logcat(LogPriority.WARN) { "Shikimori login failed" }
         }
     }
 
@@ -155,6 +172,7 @@ class Shikimori(id: Long) : BaseTracker(id, "Shikimori"), DeletableTracker {
     }
 
     override fun logout() {
+        loginTransaction.clear()
         super.logout()
         trackPreferences.trackToken(this).delete()
         interceptor.newAuth(null)
