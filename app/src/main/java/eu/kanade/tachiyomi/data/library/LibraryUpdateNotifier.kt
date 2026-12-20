@@ -9,13 +9,13 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import coil3.asDrawable
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.transformations
 import coil3.transform.CircleCropTransformation
 import dev.zacsweers.metro.Inject
+import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
@@ -30,11 +30,14 @@ import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.getBitmapOrNull
 import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.notify
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.library.model.LibraryManga
+import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.*
@@ -47,6 +50,8 @@ class LibraryUpdateNotifier(
     private val context: Context,
     private val securityPreferences: SecurityPreferences,
     private val sourceManager: SourceManager,
+    private val familyModeGate: FamilyModeGate,
+    private val getManga: GetManga,
 ) {
 
     private val percentFormatter = NumberFormat.getPercentInstance().apply {
@@ -68,11 +73,10 @@ class LibraryUpdateNotifier(
         BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
     }
 
-    /**
-     * Cached progress notification to avoid creating a lot.
-     */
-    val progressNotificationBuilder by lazy {
-        context.notificationBuilder(Notifications.CHANNEL_LIBRARY_PROGRESS) {
+    fun buildForegroundNotification(): Notification = progressNotificationBuilder().build()
+
+    private fun progressNotificationBuilder(): NotificationCompat.Builder {
+        return context.notificationBuilder(Notifications.CHANNEL_LIBRARY_PROGRESS) {
             setContentTitle(context.stringResource(MR.strings.app_name))
             setSmallIcon(R.drawable.ic_refresh_24dp)
             setLargeIcon(notificationBitmap)
@@ -82,25 +86,36 @@ class LibraryUpdateNotifier(
         }
     }
 
+    private val progressNotificationLock = Mutex()
     private var lastProgressNotificationTime = 0L
 
     /**
      * Shows the notification containing the currently updating manga and the progress.
      *
-     * Called from several update coroutines at once, so it shares the builder under a lock and skips updates that
+     * Called from several update coroutines at once, so it serializes progress updates and skips updates that
      * come faster than the system would show them anyway.
      *
      * @param manga the manga that are being updated.
      * @param current the current progress.
      * @param total the total progress.
      */
-    @Synchronized
-    fun showProgressNotification(manga: List<Manga>, current: Int, total: Int) {
+    suspend fun showProgressNotification(
+        manga: List<Manga>,
+        current: Int,
+        total: Int,
+    ) = progressNotificationLock.withLock {
         val now = SystemClock.elapsedRealtime()
-        if (current < total && now - lastProgressNotificationTime < NOTIF_PROGRESS_INTERVAL_MS) return
+        if (current < total && now - lastProgressNotificationTime < NOTIF_PROGRESS_INTERVAL_MS) return@withLock
         lastProgressNotificationTime = now
 
-        progressNotificationBuilder
+        val currentManga = if (securityPreferences.hideNotificationContent.get()) {
+            emptyList()
+        } else {
+            val ids = manga.map { it.id }
+            val resolved = getManga.await(ids)
+            ids.mapNotNull(resolved::get)
+        }
+        val builder = progressNotificationBuilder()
             .setContentTitle(
                 context.stringResource(
                     MR.strings.notification_updating_progress,
@@ -108,14 +123,21 @@ class LibraryUpdateNotifier(
                 ),
             )
 
+        val policy = familyModeGate.currentForPublication()
         if (!securityPreferences.hideNotificationContent.get()) {
-            val updatingText = manga.joinToString("\n") { it.title.chop(40) }
-            progressNotificationBuilder.setStyle(NotificationCompat.BigTextStyle().bigText(updatingText))
+            val visible = currentManga.filter(policy::isVisible)
+            if (visible.isNotEmpty()) {
+                val updatingText = visible.joinToString("\n") { it.title.chop(40) }
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(updatingText))
+            }
         }
 
+        if (securityPreferences.hideNotificationContent.get() || policy != familyModeGate.currentForPublication()) {
+            builder.setStyle(null)
+        }
         context.notify(
             Notifications.ID_LIBRARY_PROGRESS,
-            progressNotificationBuilder
+            builder
                 .setProgress(total, current, false)
                 .build(),
         )
@@ -177,27 +199,46 @@ class LibraryUpdateNotifier(
      * @param updates a list of manga with new updates.
      */
     suspend fun showUpdateNotifications(updates: List<Pair<Manga, Array<Chapter>>>) {
+        val ids = updates.map { it.first.id }
+        val resolved = getManga.await(ids)
+        val covers = mutableMapOf<Long, Bitmap>()
+        for (id in ids) {
+            val manga = resolved[id] ?: continue
+            if (
+                !securityPreferences.hideNotificationContent.get() &&
+                familyModeGate.currentForPublication().isVisible(manga)
+            ) {
+                getMangaIcon(manga)?.let { covers[id] = it }
+            }
+        }
+
+        // Cover loading suspends. Resolve metadata and check the parent's policy again before publishing.
+        val latest = getManga.await(ids)
+        val policy = familyModeGate.currentForPublication()
+        val visible = updates.mapNotNull { (original, chapters) ->
+            latest[original.id]?.takeIf(policy::isVisible)?.let { it to chapters }
+        }
+        if (visible.isEmpty()) return
+
+        val hideContent = securityPreferences.hideNotificationContent.get()
         // Parent group notification
-        context.notify(
-            Notifications.ID_NEW_CHAPTERS,
-            Notifications.CHANNEL_NEW_CHAPTERS,
-        ) {
+        val summary = context.notificationBuilder(Notifications.CHANNEL_NEW_CHAPTERS) {
             setContentTitle(context.stringResource(MR.strings.notification_new_chapters))
-            if (updates.size == 1 && !securityPreferences.hideNotificationContent.get()) {
-                setContentText(updates.first().first.title.chop(NOTIF_TITLE_MAX_LEN))
+            if (visible.size == 1 && !hideContent) {
+                setContentText(visible.first().first.title.chop(NOTIF_TITLE_MAX_LEN))
             } else {
                 setContentText(
                     context.pluralStringResource(
                         MR.plurals.notification_new_chapters_summary,
-                        updates.size,
-                        updates.size,
+                        visible.size,
+                        visible.size,
                     ),
                 )
 
-                if (!securityPreferences.hideNotificationContent.get()) {
+                if (!hideContent) {
                     setStyle(
                         NotificationCompat.BigTextStyle().bigText(
-                            updates.joinToString("\n") {
+                            visible.joinToString("\n") {
                                 it.first.title.chop(NOTIF_TITLE_MAX_LEN)
                             },
                         ),
@@ -215,23 +256,33 @@ class LibraryUpdateNotifier(
 
             setContentIntent(getNotificationIntent())
             setAutoCancel(true)
+        }.build()
+        if (
+            policy != familyModeGate.currentForPublication() ||
+            hideContent != securityPreferences.hideNotificationContent.get()
+        ) {
+            return
         }
+        context.notify(Notifications.ID_NEW_CHAPTERS, summary)
 
         // Per-manga notification
-        if (!securityPreferences.hideNotificationContent.get()) {
-            context.notify(
-                updates.map { (manga, chapters) ->
-                    NotificationManagerCompat.NotificationWithIdAndTag(
-                        manga.id.hashCode(),
-                        createNewChaptersNotification(manga, chapters),
-                    )
-                },
-            )
+        if (!hideContent) {
+            for ((manga, chapters) in visible) {
+                if (securityPreferences.hideNotificationContent.get()) break
+                if (!familyModeGate.currentForPublication().isVisible(manga)) continue
+                val icon = covers[manga.id]?.takeIf { resolved[manga.id] == manga }
+                val notification = createNewChaptersNotification(manga, chapters, icon)
+                if (
+                    !securityPreferences.hideNotificationContent.get() &&
+                    familyModeGate.currentForPublication().isVisible(manga)
+                ) {
+                    context.notify(manga.id.hashCode(), notification)
+                }
+            }
         }
     }
 
-    private suspend fun createNewChaptersNotification(manga: Manga, chapters: Array<Chapter>): Notification {
-        val icon = getMangaIcon(manga)
+    private fun createNewChaptersNotification(manga: Manga, chapters: Array<Chapter>, icon: Bitmap?): Notification {
         return context.notificationBuilder(Notifications.CHANNEL_NEW_CHAPTERS) {
             setContentTitle(manga.title)
 

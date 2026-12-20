@@ -7,14 +7,15 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.delay
 import mihon.domain.extension.model.ContentWarning
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.Preference
@@ -28,6 +29,7 @@ import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.updates.model.UpdatesWithRelations
+import tachiyomi.source.local.LocalSource
 import java.util.Date
 
 /**
@@ -38,6 +40,30 @@ import java.util.Date
  * Resume, reading stats, Updates).
  */
 class FamilyModeGateTest {
+
+    @Test
+    fun `publication gate sees restrictions before the UI snapshot updates`() {
+        val preferences = FamilyModePreferences(FlowPreferenceStore())
+        val extensionManager = mockk<ExtensionManager> {
+            every { loadedExtensionsFlow } returns emptyFlow()
+        }
+        val gate = FamilyModeGate(preferences, extensionManager, mockk<GetManga>())
+        val localTitle = manga(1L, LocalSource.ID)
+        val networkTitle = manga(2L, SAFE_SOURCE_ID)
+
+        gate.currentForPublication().isVisible(networkTitle) shouldBe true
+
+        // The combined snapshot cannot emit until extension loading has emitted.
+        preferences.enabled.set(true)
+        preferences.approvedSourceIds.set(setOf(SAFE_SOURCE_ID))
+        preferences.approvedLocalTitleIds.set(setOf(localTitle.id))
+        gate.isEnabled() shouldBe false
+        gate.currentForPublication().isVisible(networkTitle) shouldBe false
+        gate.currentForPublication().isVisible(localTitle) shouldBe true
+
+        preferences.blockedKeywords.set(setOf(localTitle.title))
+        gate.currentForPublication().isVisible(localTitle) shouldBe false
+    }
 
     /** A [MangaRepository] mock that counts single vs batch lookups. */
     private class CountingRepository(private val mangas: Map<Long, Manga>) {

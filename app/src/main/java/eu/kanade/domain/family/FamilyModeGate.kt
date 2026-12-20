@@ -50,7 +50,17 @@ class FamilyModeGate(
     data class Snapshot(
         val config: FamilyFilterConfig,
         val classifications: Map<Long, SourceClassification>,
-    )
+    ) {
+        internal fun isVisible(manga: Manga): Boolean = verdict(manga, true) == FamilyVerdict.Visible
+
+        internal fun verdict(manga: Manga, metadataExpected: Boolean): FamilyVerdict {
+            return FamilyContentFilter.evaluate(
+                config,
+                classifications[manga.source] ?: SourceClassification.UNKNOWN,
+                manga.toFamilyInput(metadataExpected),
+            )
+        }
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -74,17 +84,22 @@ class FamilyModeGate(
         scope,
         SharingStarted.Eagerly,
         Snapshot(
-            config = FamilyFilterConfig(
-                enabled = preferences.enabled.get(),
-                approvedSourceIds = preferences.approvedSourceIds.get(),
-                approvedLocalTitleIds = preferences.approvedLocalTitleIds.get(),
-                blockedKeywords = preferences.blockedKeywords.get(),
-            ),
+            config = readConfig(),
             classifications = emptyMap(),
         ),
     )
 
     fun current(): Snapshot = snapshot.value
+
+    // Publishing outside the app cannot wait for preference changes to reach the combined flow.
+    internal fun currentForPublication(): Snapshot = current().copy(config = readConfig())
+
+    private fun readConfig() = FamilyFilterConfig(
+        enabled = preferences.enabled.get(),
+        approvedSourceIds = preferences.approvedSourceIds.get(),
+        approvedLocalTitleIds = preferences.approvedLocalTitleIds.get(),
+        blockedKeywords = preferences.blockedKeywords.get(),
+    )
 
     fun isEnabled(): Boolean = current().config.enabled
 
@@ -101,12 +116,7 @@ class FamilyModeGate(
      *   their clearance at that stage.
      */
     fun verdict(manga: Manga, metadataExpected: Boolean): FamilyVerdict {
-        val snap = current()
-        return FamilyContentFilter.evaluate(
-            snap.config,
-            classificationOf(manga.source),
-            manga.toFamilyInput(metadataExpected),
-        )
+        return current().verdict(manga, metadataExpected)
     }
 
     /**
