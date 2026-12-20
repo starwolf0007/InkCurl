@@ -16,9 +16,9 @@ class SecurityPreferences(
     preferenceStore: PreferenceStore,
 ) {
 
-    val useAuthenticator: Preference<Boolean> = preferenceStore.getBoolean("use_biometric_lock", false)
+    val useAuthenticator: Preference<Boolean> = preferenceStore.getBoolean(USE_AUTHENTICATOR_KEY, false)
 
-    val lockAppAfter: Preference<Int> = preferenceStore.getInt("lock_app_after", 0)
+    val lockAppAfter: Preference<Int> = preferenceStore.getInt(LOCK_APP_AFTER_KEY, 0)
 
     val secureScreen: Preference<SecureScreenMode> = preferenceStore.getEnum(
         "secure_screen_v2",
@@ -35,6 +35,13 @@ class SecurityPreferences(
         Preference.appStateKey("last_app_closed"),
         0,
     )
+
+    companion object {
+        private const val USE_AUTHENTICATOR_KEY = "use_biometric_lock"
+        private const val LOCK_APP_AFTER_KEY = "lock_app_after"
+
+        fun isAppLockPolicyKey(key: String): Boolean = key == USE_AUTHENTICATOR_KEY || key == LOCK_APP_AFTER_KEY
+    }
 
     enum class SecureScreenMode(val titleRes: StringResource) {
         ALWAYS(MR.strings.lock_always),

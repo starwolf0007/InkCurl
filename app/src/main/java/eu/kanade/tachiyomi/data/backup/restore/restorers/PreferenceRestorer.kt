@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.data.backup.restore.restorers
 import android.content.Context
 import android.util.Log
 import dev.zacsweers.metro.Inject
+import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateJob
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
@@ -17,6 +18,7 @@ import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.source.sourcePreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import tachiyomi.core.common.preference.AndroidPreferenceStore
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
 import tachiyomi.core.common.preference.plusAssign
@@ -71,6 +73,9 @@ class PreferenceRestorer(
             // are never written into backups by this app; skip them here too
             // in case a file from elsewhere carries them.
             if (FamilyModePreferences.isFamilyKey(key)) return@forEach
+            // App lock policy requires device authentication to change. Keep it
+            // and internal state (including lock timing) local to this device.
+            if (SecurityPreferences.isAppLockPolicyKey(key) || Preference.isAppState(key)) return@forEach
             try {
                 when (value) {
                     is IntPreferenceValue -> {
