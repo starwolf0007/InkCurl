@@ -71,7 +71,7 @@ class LibraryUpdateNotifier(
     /**
      * Cached progress notification to avoid creating a lot.
      */
-    val progressNotificationBuilder by lazy {
+    private val progressNotificationBuilder by lazy {
         context.notificationBuilder(Notifications.CHANNEL_LIBRARY_PROGRESS) {
             setContentTitle(context.stringResource(MR.strings.app_name))
             setSmallIcon(R.drawable.ic_refresh_24dp)
@@ -108,17 +108,20 @@ class LibraryUpdateNotifier(
                 ),
             )
 
-        if (!securityPreferences.hideNotificationContent.get()) {
+        progressNotificationBuilder.setProgress(total, current, false)
+        context.notify(Notifications.ID_LIBRARY_PROGRESS, buildProgressNotification(manga))
+    }
+
+    @Synchronized
+    fun buildProgressNotification(manga: List<Manga>? = null): Notification {
+        if (securityPreferences.hideNotificationContent.get()) {
+            progressNotificationBuilder.setStyle(null)
+        } else if (manga != null) {
             val updatingText = manga.joinToString("\n") { it.title.chop(40) }
             progressNotificationBuilder.setStyle(NotificationCompat.BigTextStyle().bigText(updatingText))
         }
 
-        context.notify(
-            Notifications.ID_LIBRARY_PROGRESS,
-            progressNotificationBuilder
-                .setProgress(total, current, false)
-                .build(),
-        )
+        return progressNotificationBuilder.build()
     }
 
     /**
