@@ -37,7 +37,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
@@ -66,7 +65,8 @@ class BackupRestorer(
 
     private var restoreAmount = 0
     private val restoreProgress = AtomicInt(0)
-    private val errors = CopyOnWriteArrayList<Pair<Date, String>>()
+    private val errors = ArrayList<Pair<Date, String>>()
+    private var errorCount = 0
 
     /**
      * Mapping of source ID to source name from backup data
@@ -109,7 +109,7 @@ class BackupRestorer(
 
         notifier.showRestoreComplete(
             time,
-            errors.size,
+            errorCount,
             logFile.parent,
             logFile.name,
             isSync,
@@ -226,8 +226,10 @@ class BackupRestorer(
                             mangaRestorer.restore(listOf(it), backupCategories)
                         } catch (e: Exception) {
                             ensureActive()
-                            val sourceName = sourceMapping[it.source] ?: it.source.toString()
-                            errors.add(Date() to "${it.title} [$sourceName]: ${e.message}")
+                            recordError {
+                                val sourceName = sourceMapping[it.source] ?: it.source.toString()
+                                "${it.title} [$sourceName]: ${e.message}"
+                            }
                         }
 
                         restoreProgress.incrementAndFetch()
@@ -284,7 +286,7 @@ class BackupRestorer(
                     try {
                         extensionStoreRestorer(it)
                     } catch (e: Exception) {
-                        errors.add(Date() to "Error Adding Repo: ${it.name} : ${e.message}")
+                        recordError { "Error Adding Repo: ${it.name} : ${e.message}" }
                     }
 
                     restoreProgress.incrementAndFetch()
@@ -298,6 +300,16 @@ class BackupRestorer(
             }
     }
 
+    private inline fun recordError(message: () -> String) {
+        synchronized(errors) {
+            errorCount++
+            if (errors.size < MAX_LOGGED_ERRORS) {
+                errors.add(Date() to message())
+            }
+        }
+    }
+
+    // The restore coroutine scope has joined all error writers before this is called.
     private fun writeErrorLog(): File {
         try {
             if (errors.isNotEmpty()) {
@@ -308,6 +320,10 @@ class BackupRestorer(
                     errors.forEach { (date, message) ->
                         out.write("[${sdf.format(date)}] $message\n")
                     }
+                    val omitted = errorCount - errors.size
+                    if (omitted > 0) {
+                        out.write("$omitted additional restore errors omitted.\n")
+                    }
                 }
                 return file
             }
@@ -315,5 +331,9 @@ class BackupRestorer(
             // Empty
         }
         return File("")
+    }
+
+    private companion object {
+        const val MAX_LOGGED_ERRORS = 100
     }
 }
