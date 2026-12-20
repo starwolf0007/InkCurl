@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.backup
 
+import android.app.Notification
 import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.core.app.NotificationCompat
@@ -26,6 +27,8 @@ class BackupNotifier(
     private val context: Context,
     private val preferences: SecurityPreferences,
 ) {
+    private var restoreProgressHasContent = false
+
     private val progressNotificationBuilder = context.notificationBuilder(
         Notifications.CHANNEL_BACKUP_RESTORE_PROGRESS,
     ) {
@@ -89,12 +92,13 @@ class BackupNotifier(
         }
     }
 
+    @Synchronized
     fun showRestoreProgress(
         content: String = "",
         progress: Int = 0,
         maxAmount: Int = 100,
         sync: Boolean = false,
-    ): NotificationCompat.Builder {
+    ): Notification {
         val builder = with(progressNotificationBuilder) {
             val contentTitle = if (sync) {
                 context.stringResource(MR.strings.syncing_library)
@@ -103,9 +107,9 @@ class BackupNotifier(
             }
             setContentTitle(contentTitle)
 
-            if (!preferences.hideNotificationContent.get()) {
-                setContentText(content)
-            }
+            val visibleContent = content.takeUnless { preferences.hideNotificationContent.get() }
+            setContentText(visibleContent)
+            restoreProgressHasContent = !visibleContent.isNullOrEmpty()
 
             setProgress(maxAmount, progress, false)
             setOnlyAlertOnce(true)
@@ -118,13 +122,32 @@ class BackupNotifier(
             )
         }
 
-        builder.show(Notifications.ID_RESTORE_PROGRESS)
+        return builder.build().also { context.notify(Notifications.ID_RESTORE_PROGRESS, it) }
+    }
 
-        return builder
+    suspend fun observeRestoreNotificationPrivacy() {
+        preferences.hideNotificationContent.changes().collect { hidden ->
+            if (hidden) hideRestoreProgressContent()
+        }
+    }
+
+    @Synchronized
+    private fun hideRestoreProgressContent() {
+        if (restoreProgressHasContent) {
+            progressNotificationBuilder.setContentText(null).show(Notifications.ID_RESTORE_PROGRESS)
+            restoreProgressHasContent = false
+        }
+    }
+
+    @Synchronized
+    fun cancelRestoreProgress() {
+        restoreProgressHasContent = false
+        progressNotificationBuilder.setContentText(null)
+        context.cancelNotification(Notifications.ID_RESTORE_PROGRESS)
     }
 
     fun showRestoreError(error: String?) {
-        context.cancelNotification(Notifications.ID_RESTORE_PROGRESS)
+        cancelRestoreProgress()
 
         with(completeNotificationBuilder) {
             setContentTitle(context.stringResource(MR.strings.restoring_backup_error))
@@ -147,7 +170,7 @@ class BackupNotifier(
             context.stringResource(MR.strings.restore_completed)
         }
 
-        context.cancelNotification(Notifications.ID_RESTORE_PROGRESS)
+        cancelRestoreProgress()
 
         val timeString = context.stringResource(
             MR.strings.restore_duration,
