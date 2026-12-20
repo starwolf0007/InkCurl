@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.data.backup
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
 import androidx.core.app.NotificationCompat
 import com.hippo.unifile.UniFile
@@ -9,6 +11,7 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.ui.security.UnlockActivity
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.notificationBuilder
@@ -79,10 +82,14 @@ class BackupNotifier(
             setContentText(file.displayablePath)
 
             clearActions()
+            val shareRequest = Intent(context, UnlockActivity::class.java).apply {
+                data = file.uri
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             addAction(
                 R.drawable.ic_share_24dp,
                 context.stringResource(MR.strings.action_share),
-                NotificationReceiver.shareBackupPendingActivity(context, file.uri),
+                PendingIntent.getActivity(context, 0, shareRequest, PendingIntent.FLAG_IMMUTABLE),
             )
 
             show(Notifications.ID_BACKUP_COMPLETE)
