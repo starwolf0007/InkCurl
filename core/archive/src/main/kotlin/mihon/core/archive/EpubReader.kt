@@ -5,12 +5,18 @@ import org.jsoup.nodes.Document
 import org.jsoup.parser.Parser
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 
 /**
  * Wrapper over ArchiveReader to load files in epub format.
  */
-class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
+class EpubReader internal constructor(
+    private val openEntry: (String) -> InputStream?,
+    archive: Closeable,
+) : Closeable by archive {
+
+    constructor(reader: ArchiveReader) : this(reader::getInputStream, reader)
 
     /**
      * Path separator used by this epub.
@@ -21,18 +27,18 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
      * Returns an input stream for reading the contents of the specified zip file entry.
      */
     fun getInputStream(entryName: String): InputStream? {
-        return reader.getInputStream(entryName)
+        return openEntry(entryName)
     }
 
     /**
-     * Returns the path of all the images found in the epub file.
+     * Returns image paths in spine order, or throws if the EPUB exceeds the reader limits.
      */
-    fun getImagesFromPages(): List<String> {
-        val ref = getPackageHref()
-        val doc = getPackageDocument(ref)
-        val pages = getPagesFromDocument(doc)
-        return getImagesFromPages(pages, ref)
-    }
+    fun getImagesFromPages(): List<String> = imagePaths().toList()
+
+    /**
+     * Returns the first referenced image path without processing later spine documents.
+     */
+    fun getFirstImagePath(): String? = imagePaths().firstOrNull()
 
     /**
      * Returns the path to the package document.
@@ -56,38 +62,48 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         return getInputStream(ref)!!.use { Jsoup.parse(it, null, "", Parser.xmlParser()) }
     }
 
-    /**
-     * Returns all the pages from the epub.
-     */
-    private fun getPagesFromDocument(document: Document): List<String> {
+    private fun imagePaths(): Sequence<String> = sequence {
+        val packageHref = getPackageHref()
+        val document = getPackageDocument(packageHref)
         val pages = document.select("manifest > item")
-            .filter { node -> "application/xhtml+xml" == node.attr("media-type") }
+            .filter { it.attr("media-type") == "application/xhtml+xml" }
             .associateBy { it.attr("id") }
 
-        val spine = document.select("spine > itemref").map { it.attr("idref") }
-        return spine.mapNotNull { pages[it] }.map { it.attr("href") }
-    }
-
-    /**
-     * Returns all the images contained in every page from the epub.
-     */
-    private fun getImagesFromPages(pages: List<String>, packageHref: String): List<String> {
-        val result = mutableListOf<String>()
         val basePath = getParentDirectory(packageHref)
-        pages.forEach { page ->
-            val entryPath = resolveZipPath(basePath, page)
-            val document = getInputStream(entryPath)!!.use { Jsoup.parse(it, null, "") }
-            val imageBasePath = getParentDirectory(entryPath)
-
-            document.allElements.forEach {
-                when (it.tagName()) {
-                    "img" -> result.add(resolveZipPath(imageBasePath, it.attr("src")))
-                    "image" -> result.add(resolveZipPath(imageBasePath, it.attr("xlink:href")))
+        val imagesByEntry = mutableMapOf<String, List<String>>()
+        var imageCount = 0
+        for ((index, itemRef) in document.select("spine > itemref").withIndex()) {
+            if (index >= MAX_SPINE_ITEMS) throw IOException("EPUB exceeds the spine item limit")
+            val page = pages[itemRef.attr("idref")] ?: continue
+            val entryPath = resolveZipPath(basePath, page.attr("href"))
+            val cached = imagesByEntry[entryPath]
+            if (cached != null) {
+                // Count each occurrence because the reader allocates a page for each one.
+                if (cached.size > MAX_IMAGE_PAGES - imageCount) {
+                    throw IOException("EPUB exceeds the image page limit")
                 }
+                imageCount += cached.size
+                yieldAll(cached)
+                continue
             }
-        }
 
-        return result
+            val pageDocument = getInputStream(entryPath)!!.use { Jsoup.parse(it, null, "") }
+            val imageBasePath = getParentDirectory(entryPath)
+            val images = mutableListOf<String>()
+            for (element in pageDocument.allElements) {
+                val attribute = when (element.tagName()) {
+                    "img" -> "src"
+                    "image" -> "xlink:href"
+                    else -> continue
+                }
+                if (imageCount >= MAX_IMAGE_PAGES) throw IOException("EPUB exceeds the image page limit")
+                val path = resolveZipPath(imageBasePath, element.attr(attribute))
+                images.add(path)
+                imageCount++
+                yield(path)
+            }
+            imagesByEntry[entryPath] = images
+        }
     }
 
     /**
@@ -132,5 +148,10 @@ class EpubReader(private val reader: ArchiveReader) : Closeable by reader {
         } else {
             ""
         }
+    }
+
+    private companion object {
+        const val MAX_SPINE_ITEMS = 10_000
+        const val MAX_IMAGE_PAGES = 10_000
     }
 }
