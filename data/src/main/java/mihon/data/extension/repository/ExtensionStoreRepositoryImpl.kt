@@ -1,7 +1,7 @@
 package mihon.data.extension.repository
 
 import app.cash.sqldelight.async.coroutines.awaitAsList
-import app.cash.sqldelight.async.coroutines.awaitAsOne
+import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.Inject
@@ -28,20 +28,27 @@ class ExtensionStoreRepositoryImpl(
     private val database: Database,
 ) : ExtensionStoreRepository {
     override suspend fun insert(indexUrl: String): Result<Unit> {
-        return service.fetch(indexUrl).mapCatching { upsert(it) }
+        return service.fetch(indexUrl).mapCatching { store ->
+            database.transaction {
+                upsertFromNetwork(indexUrl, signingKeyAt(indexUrl), store)
+            }
+        }
     }
 
     override suspend fun insertFromPreference(indexUrl: String, name: String) {
-        database.extension_storeQueries.upsert(
-            indexUrl = indexUrl,
-            name = name,
-            badgeLabel = name,
-            signingKey = "NO_SIGNING_KEY",
-            contactWebsite = indexUrl,
-            contactDiscord = null,
-            isLegacy = false,
-            extensionListUrl = null,
-        )
+        database.transaction {
+            if (signingKeyAt(indexUrl) != null) return@transaction
+            database.extension_storeQueries.upsert(
+                indexUrl = indexUrl,
+                name = name,
+                badgeLabel = name,
+                signingKey = NO_SIGNING_KEY,
+                contactWebsite = indexUrl,
+                contactDiscord = null,
+                isLegacy = false,
+                extensionListUrl = null,
+            )
+        }
     }
 
     override suspend fun refreshAll() {
@@ -50,10 +57,8 @@ class ExtensionStoreRepositoryImpl(
                 service.fetch(store.index_url)
                     .mapCatching {
                         database.transaction {
-                            if (!database.extension_storeQueries.contains(store.index_url).awaitAsOne()) {
-                                return@transaction
-                            }
-                            upsert(it)
+                            val signingKey = signingKeyAt(store.index_url) ?: return@transaction
+                            upsertFromNetwork(store.index_url, signingKey, it)
                             if (store.index_url != it.indexUrl) {
                                 database.extension_storeQueries.delete(store.index_url)
                             }
@@ -73,12 +78,31 @@ class ExtensionStoreRepositoryImpl(
     override suspend fun restore(store: ExtensionStore) {
         // Keep the key check and write atomic even during a concurrent refresh.
         database.transaction {
-            val existing = database.extension_storeQueries.getAll().awaitAsList()
-                .firstOrNull { it.index_url == store.indexUrl }
-            require(existing == null || existing.signing_key == store.signingKey) {
+            val existingKey = signingKeyAt(store.indexUrl)
+            require(existingKey == null || existingKey == store.signingKey) {
                 "Backup signing key conflicts with the installed extension store"
             }
             upsert(store)
+        }
+    }
+
+    private suspend fun signingKeyAt(indexUrl: String): String? =
+        database.extension_storeQueries.getSigningKey(indexUrl).awaitAsOneOrNull()
+
+    // Call inside the same transaction as the write and any legacy URL move.
+    private suspend fun upsertFromNetwork(indexUrl: String, existingKey: String?, store: ExtensionStore) {
+        require(store.signingKey != NO_SIGNING_KEY) { "Extension store did not provide a signing key" }
+        requireMatchingKey(existingKey, store.signingKey)
+        if (store.indexUrl != indexUrl) {
+            requireMatchingKey(signingKeyAt(store.indexUrl), store.signingKey)
+        }
+        upsert(store)
+    }
+
+    private fun requireMatchingKey(existingKey: String?, fetchedKey: String) {
+        // A migrated preference has no established key until its first successful HTTPS fetch.
+        require(existingKey == null || existingKey == NO_SIGNING_KEY || existingKey == fetchedKey) {
+            "Extension store signing key changed"
         }
     }
 
@@ -156,3 +180,5 @@ class ExtensionStoreRepositoryImpl(
         extensionListUrl = extensionListUrl,
     )
 }
+
+private const val NO_SIGNING_KEY = "NO_SIGNING_KEY"

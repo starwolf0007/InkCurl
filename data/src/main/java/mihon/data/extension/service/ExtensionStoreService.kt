@@ -19,6 +19,7 @@ import mihon.data.extension.model.NetworkLegacyExtension
 import mihon.data.extension.model.NetworkLegacyExtensionRepo
 import mihon.data.extension.model.toAvailableExtensions
 import mihon.domain.extension.model.ExtensionStore
+import okhttp3.Response
 import okio.BufferedSource
 import okio.buffer
 import okio.gzip
@@ -32,12 +33,22 @@ class ExtensionStoreService(
     private val json: Json,
     private val protoBuf: ProtoBuf,
 ) {
+    private val metadataClient by lazy {
+        network.client.newBuilder().followSslRedirects(false).build()
+    }
+
+    private suspend fun fetchMetadata(url: String): Response {
+        val request = GET(url)
+        require(request.url.scheme == "https") { "Extension store metadata requires HTTPS" }
+        return metadataClient.newCall(request).awaitSuccess()
+    }
+
     suspend fun fetch(indexUrl: String): Result<ExtensionStore> = withContext(Dispatchers.IO) { fetchStore(indexUrl) }
 
     private suspend fun fetchStore(indexUrl: String): Result<ExtensionStore> {
         var updatedIndexUrl: String = indexUrl
         return try {
-            val response = network.client.newCall(GET(updatedIndexUrl)).awaitSuccess()
+            val response = fetchMetadata(updatedIndexUrl)
             val store = response.body.source().decompressIfGzipped().useIndex { source ->
                 val networkStore = when (source.peek().readByte()) {
                     // "[..."
@@ -46,7 +57,7 @@ class ExtensionStoreService(
                             throw IllegalArgumentException("Provided legacy store url is not valid")
                         }
                         updatedIndexUrl = indexUrl.replace("/index.min.json", "/repo.json")
-                        network.client.newCall(GET(updatedIndexUrl)).awaitSuccess().body.source().decompressIfGzipped().useIndex {
+                        fetchMetadata(updatedIndexUrl).body.source().decompressIfGzipped().useIndex {
                             json.decodeFromBufferedSource<NetworkLegacyExtensionRepo>(it)
                         }
                     }
