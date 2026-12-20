@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.sync
 
+import android.content.ContentResolver
 import android.content.Context
 import android.database.Cursor
 import android.os.Build
@@ -60,12 +61,12 @@ interface SyncDocumentProvider {
     fun queryDocument(documentUri: String): Document?
 
     /**
-     * Returns whether [documentUri] belongs to the picked folder [treeUri].
+     * Returns whether [documentUri] addresses a descendant through the picked folder [treeUri].
      *
      * Document providers (notably Google Drive) answer [queryDocument] for
      * any previously granted document URI regardless of which tree is
-     * currently picked, so the remembered-URI fallback must verify tree
-     * membership before adopting a cached URI (H2/T3).
+     * currently picked, so the store checks membership before using a
+     * cached URI (H2/T3) or a URI returned by creation.
      */
     fun isDocumentInTree(treeUri: String, documentUri: String): Boolean
 
@@ -152,29 +153,22 @@ class DocumentsContractSyncDocumentProvider(
     override fun isDocumentInTree(treeUri: String, documentUri: String): Boolean {
         val tree = treeUri.toUri()
         val doc = documentUri.toUri()
-        if (tree.authority != doc.authority) return false
-        if (!DocumentsContract.isTreeUri(tree) || !DocumentsContract.isTreeUri(doc)) return false
-        val treeDocId = try {
-            DocumentsContract.getTreeDocumentId(tree)
-        } catch (_: Exception) {
+        if (tree.scheme != ContentResolver.SCHEME_CONTENT || tree.authority.isNullOrEmpty()) return false
+        if (!DocumentsContract.isTreeUri(tree)) return false
+        val treeDocId = DocumentsContract.getTreeDocumentId(tree)
+        val docId = try {
+            DocumentsContract.getDocumentId(doc)
+        } catch (_: IllegalArgumentException) {
             return false
         }
-        val docTreeId = try {
-            DocumentsContract.getTreeDocumentId(doc)
-        } catch (_: Exception) {
-            return false
-        }
-        if (docTreeId != treeDocId) return false
+        // Match the framework's full tree-scoped document URI, including its scheme,
+        // authority and path. The folder itself is never an eligible sync file.
+        if (docId == treeDocId || doc != DocumentsContract.buildDocumentUriUsingTree(tree, docId)) return false
         val parentUri = DocumentsContract.buildDocumentUriUsingTree(tree, treeDocId)
         // isChildDocument is API 29+ and there is no public membership API
-        // before that, so on API 26–28 the authority and tree document ID
-        // checks above are the membership evidence — the same fallback used
-        // below for providers that do not implement isChildDocument.
-        // Operational failures (anything other than
-        // UnsupportedOperationException) propagate to the caller: a failed
-        // membership check is indeterminate, not evidence that the document
-        // is absent, and the store turns it into an Unavailable result
-        // instead of forgetting the remembered URI.
+        // before that. On API 26–28 and when the API is unsupported, use
+        // only the verified tree-scoped URI and rely on SAF tree enforcement.
+        // Let other exceptions reach the store so it can report a failure.
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 DocumentsContract.isChildDocument(resolver, parentUri, doc)

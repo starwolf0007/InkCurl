@@ -194,10 +194,9 @@ class SafSyncFileStore(
      * does the remembered URI get a say: child listings can lag behind a
      * create, so a just-created file may be invisible to the listing while
      * still being perfectly usable. With [create], a missing file is
-     * created with its full display name and verified; if the provider
-     * minted the wrong thing (a directory, a different name), that one
-     * item is deleted again and resolution fails rather than writing into
-     * it or minting a second one.
+     * created with its full display name and verified. If a document in
+     * the picked tree has the wrong name or type, that item is deleted
+     * and resolution fails rather than writing into it or minting a second one.
      *
      * Why the listing beats the remembered URI: convergence. When two
      * devices each created a file before either had seen the other's
@@ -242,6 +241,8 @@ class SafSyncFileStore(
 
         val createdUri = provider.createDocument(treeUri, MIME_TYPE_JSON, SyncFileStore.FILE_NAME)
             ?: return null
+        // A create response is untrusted. Check its scope before using it, even for cleanup.
+        if (!provider.isDocumentInTree(treeUri, createdUri)) return null
         val created = provider.queryDocument(createdUri)
         if (created == null || created.displayName != SyncFileStore.FILE_NAME || created.isDirectory) {
             try {

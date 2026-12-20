@@ -99,6 +99,38 @@ class SafSyncFileStoreTest {
         }
 
     @Test
+    fun `a creation result outside the selected tree is discarded without accessing it`() = runTest {
+        val delegate = FakeDriveProvider().also { it.forceDirectoryOnCreate = true }
+        val accesses = mutableListOf<String>()
+        val provider = object : SyncDocumentProvider by delegate {
+            override fun isDocumentInTree(treeUri: String, documentUri: String): Boolean = false
+
+            override fun queryDocument(documentUri: String): SyncDocumentProvider.Document? {
+                accesses += "query"
+                return delegate.queryDocument(documentUri)
+            }
+
+            override fun deleteDocument(documentUri: String): Boolean {
+                accesses += "delete"
+                return delegate.deleteDocument(documentUri)
+            }
+
+            override fun openOutputStream(documentUri: String): OutputStream? {
+                accesses += "write"
+                return delegate.openOutputStream(documentUri)
+            }
+        }
+        val preferences = syncPreferences()
+        val store = SafSyncFileStore(preferences, provider)
+
+        store.write("payload") shouldBe false
+
+        delegate.createCount shouldBe 1
+        accesses shouldBe emptyList()
+        preferences.syncFileUri.get() shouldBe ""
+    }
+
+    @Test
     fun `pre-existing duplicates resolve to the most recently modified and stay stable across writes`() =
         runTest {
             val provider = FakeDriveProvider()
