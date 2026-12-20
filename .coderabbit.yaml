@@ -39,7 +39,8 @@ reviews:
     (2) Family Mode gating, parental PIN/biometrics, or any query/surface that could leak blocked titles (Library, Search, History, covers, counts, deep links, Resume, splash/first frame);
     (3) Google Drive/SAF sync or backup payloads that could upload comic/media binaries, Family Mode state, device-specific settings, or API keys;
     (4) Unbounded archive/backup/download expansions (CWE-409), bitmap allocations, PNG round-trips, or main-thread blocking work;
-    (5) Reader viewport/scaling changes that crop or letterbox pages, break page-turn curl, or alter webgpuviewer/ and gradle/vendor/ binaries.
+    (5) Reader viewport/scaling changes that crop or letterbox pages, break page-turn curl, or alter webgpuviewer/ binaries.
+    (gradle/vendor/ is excluded from review by path_filters below, so vendor-binary changes are not reviewed or risk-rated.)
     Treat routine doc-only or unit-test-only changes as low risk unless they weaken existing fence assertions.
 
   security_risk_instructions: >
@@ -77,6 +78,12 @@ reviews:
         - Zero overlays on manga cover art (no badges, pills, read counts, progress bars, or dimming scrims drawn over cover images).
         - Magazines are a separate, flat presentation and must never be mixed into the manga cover treatment.
 
+    - path: "**/presentation/manga/components/**/*.kt"
+      instructions: |
+        Enforce cover art fences for the shared cover renderers (e.g. MangaCover.kt / MangaCoverNatural):
+        - Covers must remain true-shape and uncropped (no forced square/fixed-ratio crop that clips cover art).
+        - Zero overlays on cover art (no badges, pills, read counts, progress bars, or dimming scrims drawn over cover images).
+
     - path: "**/{family,sfw,filter,parental,search,history,library,resume,deeplink,notification,splash,backup,restore,sync}/**/*.kt"
       instructions: |
         Enforce Family Mode as a strict gate (not a monitor):
@@ -85,6 +92,13 @@ reviews:
         - Complete omission only — never blur, dim, or show placeholder cards for blocked titles.
         - Family Mode state must stay excluded from backups, restores, and cloud sync.
         - Disabling Family Mode or editing approvals must require parent PIN or biometrics.
+
+    - path: "**/presentation/more/settings/screen/{FamilyParentGate,SettingsFamilyModeScreen,FamilyModeEditorScreen}.kt"
+      instructions: |
+        Enforce Family Mode gate integrity for the parental gate and settings screens:
+        - Disabling Family Mode or editing approvals must require parent PIN or biometrics; never weaken or bypass the gate.
+        - Family Mode must NEVER log, track, or report what Patrick (or any child user) reads.
+        - Family Mode state must stay excluded from backups, restores, and cloud sync.
 
     - path: "**/{sync,drive,backup,restore,extension,downloader,data}/**/*.kt"
       instructions: |
@@ -108,6 +122,7 @@ reviews:
         - The stable debug keystore is load-bearing for updateable side-by-side installs; losing or swapping it breaks in-place updates.
         - Flag any change to applicationId / package ID (app.foldchiyomi) or release updater certificate pinning logic.
         - Never allow credentials, keystore passwords, or API keys to be committed or logged.
+        - Flag any change to the pinned androidx-webgpu version in libs.versions.toml unless explicitly justified and verified.
 
     - path: "**/*{signing,Signing,keystore,Keystore,updater,Updater,Update}*"
       instructions: |
