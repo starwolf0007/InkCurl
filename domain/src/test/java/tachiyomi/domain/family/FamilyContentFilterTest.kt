@@ -123,6 +123,29 @@ class FamilyContentFilterTest {
     }
 
     @Test
+    fun `source restrictions beat local approvals and still apply at listing stage`() {
+        val approvedLocal = title(mangaId = 99L, sourceId = 0L, isLocal = true)
+        assertEquals(
+            FamilyBlockReason.ADULT_METADATA,
+            reason(input = approvedLocal.copy(sourceGenres = listOf("Mature"))),
+        )
+        assertEquals(
+            FamilyBlockReason.PARENT_BLOCKED,
+            reason(input = approvedLocal.copy(sourceArtist = "Cursed Tome Studio", sourceGenres = listOf("Mature"))),
+        )
+
+        val listing = title(genres = null, description = null, metadataExpected = false)
+        assertEquals(
+            FamilyBlockReason.ADULT_METADATA,
+            reason(input = listing.copy(sourceGenres = listOf("Mature"))),
+        )
+        assertEquals(
+            FamilyBlockReason.PARENT_BLOCKED,
+            reason(input = listing.copy(sourceTitle = "The Cursed Tome")),
+        )
+    }
+
+    @Test
     fun `local titles are hidden until individually approved`() {
         assertEquals(
             FamilyBlockReason.LOCAL_TITLE_NOT_APPROVED,

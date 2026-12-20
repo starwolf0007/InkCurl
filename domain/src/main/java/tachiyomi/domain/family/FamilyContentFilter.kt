@@ -84,6 +84,11 @@ data class FamilyTitleInput(
      * classification is the clearance and only explicit adult signals hide.
      */
     val metadataExpected: Boolean = true,
+    // Source values can deny access even when the displayed values were edited.
+    val sourceTitle: String? = null,
+    val sourceAuthor: String? = null,
+    val sourceArtist: String? = null,
+    val sourceGenres: List<String>? = null,
 )
 
 /**
@@ -130,8 +135,9 @@ object FamilyContentFilter {
         matchParentBlock(config, input)?.let { return it }
 
         // Hard adult findings take precedence over any approval.
-        matchAdultGenre(input.genres)?.let { token ->
-            return FamilyVerdict.Hidden(FamilyBlockReason.ADULT_METADATA, token)
+        val adultGenre = matchAdultGenre(input.genres) ?: matchAdultGenre(input.sourceGenres)
+        if (adultGenre != null) {
+            return FamilyVerdict.Hidden(FamilyBlockReason.ADULT_METADATA, adultGenre)
         }
         if (input.trackerAdult == true) {
             return FamilyVerdict.Hidden(FamilyBlockReason.TRACKER_ADULT)
@@ -182,8 +188,14 @@ object FamilyContentFilter {
     private fun matchParentBlock(config: FamilyFilterConfig, input: FamilyTitleInput): FamilyVerdict.Hidden? {
         val keywords = config.blockedKeywords.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         if (keywords.isEmpty()) return null
-        val fields = listOfNotNull(input.title, input.author, input.artist)
-            .map { it.lowercase() }
+        val fields = listOfNotNull(
+            input.title,
+            input.author,
+            input.artist,
+            input.sourceTitle,
+            input.sourceAuthor,
+            input.sourceArtist,
+        ).map { it.lowercase() }
         val hit = keywords.firstOrNull { keyword -> fields.any { it.contains(keyword) } }
         return hit?.let { FamilyVerdict.Hidden(FamilyBlockReason.PARENT_BLOCKED, it) }
     }

@@ -7,6 +7,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,12 +15,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.delay
 import mihon.domain.extension.model.ContentWarning
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
+import tachiyomi.domain.family.CoverSplashContent
+import tachiyomi.domain.family.FamilyBlockReason
 import tachiyomi.domain.family.FamilyModePreferences
+import tachiyomi.domain.family.FamilyVerdict
 import tachiyomi.domain.family.SourceClassification
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.manga.interactor.GetManga
@@ -66,6 +69,7 @@ class FamilyModeGateTest {
     private class Fixture(
         mangas: Map<Long, Manga>,
         approvedSourceIds: Set<Long> = emptySet(),
+        blockedKeywords: Set<String> = emptySet(),
     ) {
         val store = FlowPreferenceStore()
         val preferences = FamilyModePreferences(store)
@@ -75,6 +79,7 @@ class FamilyModeGateTest {
         init {
             preferences.enabled.set(true)
             preferences.approvedSourceIds.set(approvedSourceIds)
+            preferences.blockedKeywords.set(blockedKeywords)
             val extensionManager = mockk<ExtensionManager> {
                 every { loadedExtensionsFlow } returns MutableStateFlow(listOf(loadedExtension(SAFE_SOURCE_ID)))
             }
@@ -88,6 +93,41 @@ class FamilyModeGateTest {
                     delay(10)
                 }
             }
+        }
+    }
+
+    @Test
+    fun `source and displayed metadata can each block access and the cover splash`(): Unit = runBlocking {
+        val fixture = Fixture(
+            mangas = emptyMap(),
+            approvedSourceIds = setOf(SAFE_SOURCE_ID),
+            blockedKeywords = setOf("Restricted"),
+        )
+        fixture.awaitClassifications()
+        val gate = fixture.gate
+        val clean = manga(1L, SAFE_SOURCE_ID).copy(genre = listOf("Adventure"))
+
+        gate.verdict(clean) shouldBe FamilyVerdict.Visible
+        gate.splashContent(clean) shouldBe CoverSplashContent.COVER
+
+        val adultTitles = listOf(
+            clean.copy(remoteGenre = listOf("Mature")),
+            clean.copy(genre = listOf("Mature")),
+        )
+        for (title in adultTitles) {
+            gate.verdict(title) shouldBe FamilyVerdict.Hidden(FamilyBlockReason.ADULT_METADATA, "mature")
+            gate.splashContent(title) shouldBe CoverSplashContent.NEUTRAL
+        }
+
+        val keywordBlockedTitles = listOf(
+            clean.copy(remoteTitle = "Restricted Series"),
+            clean.copy(remoteAuthor = "Restricted Author"),
+            clean.copy(remoteArtist = "Restricted Artist"),
+            clean.copy(artist = "Restricted Artist"),
+        )
+        for (title in keywordBlockedTitles) {
+            gate.verdict(title) shouldBe FamilyVerdict.Hidden(FamilyBlockReason.PARENT_BLOCKED, "restricted")
+            gate.splashContent(title) shouldBe CoverSplashContent.NEUTRAL
         }
     }
 

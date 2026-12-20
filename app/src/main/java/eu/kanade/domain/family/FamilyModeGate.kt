@@ -226,5 +226,9 @@ fun Manga.toFamilyInput(metadataExpected: Boolean = true): FamilyTitleInput {
         // genre/source gates still apply in full).
         trackerAdult = null,
         metadataExpected = metadataExpected,
+        sourceTitle = remoteTitle,
+        sourceAuthor = remoteAuthor,
+        sourceArtist = remoteArtist,
+        sourceGenres = remoteGenre,
     )
 }
