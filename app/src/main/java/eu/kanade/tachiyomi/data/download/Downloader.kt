@@ -2,6 +2,9 @@ package eu.kanade.tachiyomi.data.download
 
 import android.content.Context
 import android.os.StatFs
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import com.hippo.unifile.UniFile
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
@@ -18,7 +21,6 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import eu.kanade.tachiyomi.util.storage.DiskUtil.NOMEDIA_FILE
-import eu.kanade.tachiyomi.util.storage.saveTo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -26,7 +28,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,7 +69,9 @@ import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.i18n.*
 import tachiyomi.i18n.MR
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.util.Locale
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
@@ -103,6 +109,9 @@ class Downloader(
     // Held by every start, stop and queue edit, which come from the main thread, the download worker and the
     // deletion jobs, so a check of isRunning can't interleave with another caller's start or stop
     private val lock = Mutex()
+
+    // Serialize each reserve check with its write across parallel pages and chapters.
+    private val pageWriteLock = Any()
 
     // Kept when canceled, so the next job can wait for it to finish
     @Volatile
@@ -588,7 +597,7 @@ class Downloader(
             }
 
             // When the page is ready, set page path, progress (just in case) and status
-            splitTallImageIfNeeded(page, tmpDir)
+            splitTallImageIfNeeded(file, tmpDir, filename)
 
             page.uri = file.uri
             page.progress = 100
@@ -621,16 +630,24 @@ class Downloader(
                 ?: tmpDir.createFile("$filename.tmp")!!
 
             try {
-                source.getImage(page, file.length()).use {
-                    it.body.source().saveTo(
-                        // If the server supports partial downloads (HTTP 206),
-                        // append to the existing file.
-                        // Otherwise, start from scratch and overwrite the file.
-                        stream = file.openOutputStream(it.code == 206),
+                val existingSize = file.length()
+                source.getImage(page, existingSize.coerceAtLeast(0L)).use {
+                    // Only a partial response extends the existing file and its byte budget.
+                    val append = it.code == 206
+                    if (append && existingSize < 0L) throw IOException("Cannot resume a page with unknown size")
+                    savePage(
+                        input = it.body.source().inputStream(),
+                        file = file,
+                        tmpDir = tmpDir,
+                        existingSize = if (append) existingSize else 0L,
+                        append = append,
                     )
                     val extension = getImageExtension(it, file)
                     file.renameTo("$filename.$extension")
                 }
+            } catch (e: PageSizeLimitException) {
+                file.delete()
+                throw e
             } catch (e: HttpException) {
                 if (e.code == 416) {
                     file.delete()
@@ -640,8 +657,8 @@ class Downloader(
             emit(file)
         }
             // Retry 3 times, waiting 2, 4 and 8 seconds between attempts.
-            .retryWhen { _, attempt ->
-                if (attempt < 3) {
+            .retryWhen { error, attempt ->
+                if (error !is PageSizeLimitException && !SpaceChecker.isNoSpaceError(error) && attempt < 3) {
                     delay((2L shl attempt.toInt()).seconds)
                     true
                 } else {
@@ -658,19 +675,54 @@ class Downloader(
      * @param tmpDir the temporary directory of the download.
      * @param filename the filename of the image.
      */
-    private fun copyImageFromCache(cacheFile: File, tmpDir: UniFile, filename: String): UniFile {
+    private suspend fun copyImageFromCache(cacheFile: File, tmpDir: UniFile, filename: String): UniFile {
         // Delete temp file if it exists
         tmpDir.findFile("$filename.tmp")?.delete()
         val tmpFile = tmpDir.createFile("$filename.tmp")!!
-        cacheFile.inputStream().use { input ->
-            tmpFile.openOutputStream().use { output ->
-                input.copyTo(output)
-            }
+        try {
+            cacheFile.inputStream().use { savePage(it, tmpFile, tmpDir) }
+        } catch (e: Exception) {
+            tmpFile.delete()
+            throw e
         }
-        val extension = ImageUtil.findImageType(cacheFile.inputStream()) ?: return tmpFile
+        val extension = ImageUtil.findImageType { cacheFile.inputStream() } ?: return tmpFile
         tmpFile.renameTo("$filename.${extension.extension}")
         cacheFile.delete()
         return tmpFile
+    }
+
+    private suspend fun savePage(
+        input: InputStream,
+        file: UniFile,
+        tmpDir: UniFile,
+        existingSize: Long = 0L,
+        append: Boolean = false,
+    ) {
+        if (existingSize > ImageUtil.MAX_PAGE_BYTES) throw PageSizeLimitException()
+        val coroutineContext = currentCoroutineContext()
+        file.openOutputStream(append).use { output ->
+            // SAF destinations can have a real file descriptor even when the URI path is not a
+            // filesystem path. A pipe from a provider does not describe the destination volume.
+            val fd = (output as? FileOutputStream)?.fd?.takeIf { descriptor ->
+                try {
+                    OsConstants.S_ISREG(Os.fstat(descriptor).st_mode)
+                } catch (_: ErrnoException) {
+                    false
+                }
+            }
+            copyPage(input, ImageUtil.MAX_PAGE_BYTES - existingSize) { buffer, count ->
+                coroutineContext.ensureActive()
+                synchronized(pageWriteLock) {
+                    val available = try {
+                        fd?.let { Os.fstatvfs(it) }?.let { it.f_bavail * it.f_frsize }
+                    } catch (_: ErrnoException) {
+                        null
+                    } ?: DiskUtil.getAvailableStorageSpace(tmpDir)
+                    checkPageStorageReserve(available, SpaceChecker.SAFETY_FLOOR_BYTES, count)
+                    output.write(buffer, 0, count)
+                }
+            }
+        }
     }
 
     /**
@@ -685,17 +737,12 @@ class Downloader(
         return ImageUtil.getExtensionFromMimeType(mime) { file.openInputStream() }
     }
 
-    private fun splitTallImageIfNeeded(page: Page, tmpDir: UniFile) {
+    private fun splitTallImageIfNeeded(imageFile: UniFile, tmpDir: UniFile, filenamePrefix: String) {
         if (!downloadPreferences.splitTallImages.get()) return
+        // If the original page was previously split, then skip.
+        if (imageFile.name.orEmpty().startsWith("${filenamePrefix}__")) return
 
         try {
-            val filenamePrefix = "%03d".format(Locale.ENGLISH, page.number)
-            val imageFile = tmpDir.listFiles()?.firstOrNull { it.name.orEmpty().startsWith(filenamePrefix) }
-                ?: error(context.stringResource(MR.strings.download_notifier_split_page_not_found, page.number))
-
-            // If the original page was previously split, then skip
-            if (imageFile.name.orEmpty().startsWith("${filenamePrefix}__")) return
-
             ImageUtil.splitTallImage(tmpDir, imageFile, filenamePrefix)
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to split downloaded image" }
@@ -946,9 +993,8 @@ class Downloader(
 }
 
 /**
- * Smart Downloads (Item 2) storage checks. Deliberately lean: a [StatFs] lookup only when a
- * queue starts or a download fails — no polling, no watchers, no background work, in keeping
- * with the RAM/smoothness priority on the lower-end devices.
+ * Smart Downloads (Item 2) storage checks. Space is checked at queue start and as page chunks
+ * are written; no background polling.
  */
 private object SpaceChecker {
 
@@ -985,6 +1031,7 @@ private object SpaceChecker {
     fun isNoSpaceError(error: Throwable?): Boolean {
         var current = error
         while (current != null) {
+            if (current is DownloadStorageReserveException) return true
             val message = current.message.orEmpty()
             val reportsNoSpace = message.contains("no space", ignoreCase = true) ||
                 message.contains("ENOSPC")

@@ -26,6 +26,7 @@ import com.hippo.unifile.UniFile
 import logcat.LogPriority
 import okio.Buffer
 import okio.BufferedSource
+import java.io.FileInputStream
 import java.io.InputStream
 import java.util.Locale
 import kotlin.math.abs
@@ -33,6 +34,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 object ImageUtil {
+
+    /** Byte limit for storing and splitting downloaded pages. */
+    const val MAX_PAGE_BYTES = 64L * 1024 * 1024
 
     fun isImage(name: String?, openStream: (() -> InputStream)? = null): Boolean {
         if (name == null) return false
@@ -70,14 +74,17 @@ object ImageUtil {
         return type?.extension ?: "jpg"
     }
 
-    fun isAnimatedAndSupported(source: BufferedSource): Boolean {
+    fun isAnimatedAndSupported(source: BufferedSource): Boolean =
+        isAnimatedAndSupported { source.peek().inputStream() }
+
+    private fun isAnimatedAndSupported(openStream: () -> InputStream): Boolean {
         return try {
-            val type = findImageType(source.peek().inputStream()) ?: return false
+            val type = findImageType(openStream) ?: return false
             when (type) {
                 ImageType.GIF -> true
                 ImageType.WEBP, ImageType.HEIF -> {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
-                    ImageDecoder.open(source.peek().inputStream()).use { dec -> dec.pages > 1 }
+                    openStream().use { stream -> ImageDecoder.open(stream).use { dec -> dec.pages > 1 } }
                 }
 
                 else -> false
@@ -186,37 +193,55 @@ object ImageUtil {
     }
 
     /**
-     * Check whether the image is considered a tall image.
-     *
-     * @return true if the height:width ratio is greater than 3.
-     */
-    private fun isTallImage(imageSource: BufferedSource): Boolean {
-        val options = extractImageOptions(imageSource)
-        return TallImageSplitCalculator.shouldSplit(
-            imageWidth = options.outWidth,
-            imageHeight = options.outHeight,
-            optimalImageHeight = optimalImageHeight,
-        )
-    }
-
-    /**
-     * Splits tall images to improve performance of reader
+     * Splits tall images to improve performance of reader.
      */
     fun splitTallImage(tmpDir: UniFile, imageFile: UniFile, filenamePrefix: String): Boolean {
-        val imageSource = imageFile.openInputStream().use { Buffer().readFrom(it) }
-        if (isAnimatedAndSupported(imageSource) || !isTallImage(imageSource)) {
-            return true
-        }
+        if (imageFile.length() !in 1L..MAX_PAGE_BYTES) return true
 
-        val bitmapRegionDecoder = getBitmapRegionDecoder(imageSource.peek().inputStream())
-        if (bitmapRegionDecoder == null) {
-            logcat { "Failed to create new instance of BitmapRegionDecoder" }
-            return false
-        }
+        return imageFile.openInputStream().use { stream ->
+            // A file descriptor allows the region decoder to map the file. Its InputStream
+            // overload would copy the entire encoded image into native memory.
+            if (stream !is FileInputStream || stream.channel.size() !in 1L..MAX_PAGE_BYTES) return true
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeStream(stream, null, options)
+            if (options.outWidth <= 0 || options.outHeight <= 0) return true
+            val shouldSplit = TallImageSplitCalculator.shouldSplit(
+                imageWidth = options.outWidth,
+                imageHeight = options.outHeight,
+                optimalImageHeight = optimalImageHeight,
+            )
+            if (!shouldSplit) return true
+            // Only probe animation when bounds detection hasn't already ruled it out.
+            val isAnimated = when (options.outMimeType) {
+                "image/jpeg", "image/png" -> false
+                "image/gif" -> true
+                else -> isAnimatedAndSupported { imageFile.openInputStream() }
+            }
+            if (isAnimated) return true
 
-        val options = extractImageOptions(imageSource).apply {
-            inJustDecodeBounds = false
+            stream.channel.position(0)
+            val decoder = openRegionDecoder(stream) ?: return false
+            try {
+                options.inJustDecodeBounds = false
+                saveTallImageParts(tmpDir, imageFile, filenamePrefix, decoder, options)
+            } finally {
+                decoder.recycle()
+            }
         }
+    }
+
+    // Older Android versions may return null for an unsupported image.
+    @Suppress("DEPRECATION")
+    private fun openRegionDecoder(stream: FileInputStream): BitmapRegionDecoder? =
+        BitmapRegionDecoder.newInstance(stream.fd, false)
+
+    private fun saveTallImageParts(
+        tmpDir: UniFile,
+        imageFile: UniFile,
+        filenamePrefix: String,
+        bitmapRegionDecoder: BitmapRegionDecoder,
+        options: BitmapFactory.Options,
+    ): Boolean {
         val splitDataList = options.splitData
 
         return try {
@@ -248,8 +273,6 @@ object ImageUtil {
                 .forEach { tmpDir.findFile(it)?.delete() }
             logcat(LogPriority.ERROR, e)
             false
-        } finally {
-            bitmapRegionDecoder.recycle()
         }
     }
 
@@ -552,15 +575,6 @@ object ImageUtil {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeStream(imageSource.peek().inputStream(), null, options)
         return options
-    }
-
-    private fun getBitmapRegionDecoder(imageStream: InputStream): BitmapRegionDecoder? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            BitmapRegionDecoder.newInstance(imageStream)
-        } else {
-            @Suppress("DEPRECATION")
-            BitmapRegionDecoder.newInstance(imageStream, false)
-        }
     }
 
     private val optimalImageHeight = getDisplayMaxHeightInPx * 2
