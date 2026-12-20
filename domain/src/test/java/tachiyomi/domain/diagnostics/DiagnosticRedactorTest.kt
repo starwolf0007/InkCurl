@@ -44,6 +44,22 @@ class DiagnosticRedactorTest {
     }
 
     @Test
+    fun `redacts Hikka auth headers and Kavita query keys in Logcat output`() {
+        val raw = """
+            2026-12-20 12:00:00.000 123 456 I okhttp.OkHttpClient: AuTh: fake-hikka-token
+            2026-12-20 12:00:00.001 123 456 I okhttp.OkHttpClient: --> POST https://example.org/authenticate?apiKey=fake-kavita-key
+            2026-12-20 12:00:00.002 123 456 E Reader: Failed to load chapter
+        """.trimIndent()
+
+        val redacted = DiagnosticRedactor.redact(raw)
+
+        redacted shouldNotContain "fake-hikka-token"
+        redacted shouldNotContain "fake-kavita-key"
+        redacted shouldContain "https://example.org/authenticate"
+        redacted shouldContain "Failed to load chapter"
+    }
+
+    @Test
     fun `sanitizeUrlTarget keeps scheme host and path while stripping creds and query`() {
         val target = DiagnosticRedactor.sanitizeUrlTarget(
             "https://user:pass@scan.example.net:8443/catalog/list?api_key=secret#top",

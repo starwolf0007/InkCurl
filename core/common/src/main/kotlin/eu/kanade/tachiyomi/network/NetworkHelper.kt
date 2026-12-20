@@ -42,10 +42,7 @@ class NetworkHelper(
             .addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
 
         if (preferences.verboseLogging.get()) {
-            val httpLoggingInterceptor = HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.HEADERS
-            }
-            builder.addNetworkInterceptor(httpLoggingInterceptor)
+            builder.addNetworkInterceptor(createHttpLoggingInterceptor())
         }
 
         when (preferences.dohProvider.get()) {
@@ -81,4 +78,17 @@ class NetworkHelper(
     val cloudflareClient: OkHttpClient get() = client
 
     fun defaultUserAgentProvider() = preferences.defaultUserAgent.get().trim()
+}
+
+internal fun createHttpLoggingInterceptor(
+    logger: HttpLoggingInterceptor.Logger = HttpLoggingInterceptor.Logger.DEFAULT,
+): HttpLoggingInterceptor = HttpLoggingInterceptor(logger).apply {
+    redactHeader("Authorization")
+    redactHeader("Proxy-Authorization")
+    redactHeader("Cookie")
+    redactHeader("Set-Cookie")
+    redactHeader("auth") // Hikka
+    redactHeader("Location") // Redirects can carry credentials in the URL.
+    redactQueryParams("apiKey") // Kavita
+    level = HttpLoggingInterceptor.Level.HEADERS
 }

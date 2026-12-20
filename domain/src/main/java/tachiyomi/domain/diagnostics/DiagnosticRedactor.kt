@@ -9,7 +9,7 @@ import java.net.URI
 object DiagnosticRedactor {
 
     private val credentialHeader = Regex(
-        """(?im)\b(?:proxy-authorization|authorization|set-cookie|cookie|x-api-key|api-key|x-auth-token)\s*[:=][^\r\n]*""",
+        """(?im)\b(?:proxy-authorization|authorization|set-cookie|cookie|x-api-key|api-key|x-auth-token|auth)[ \t]*[:=][^\r\n]*""",
     )
     private val authSchemeToken = Regex("""(?i)\b(Bearer|Basic)[ \t]+[^\s,;]+""")
     private val urlCredentials = Regex("""(?i)(https?://)[^/\s?#]+@""")

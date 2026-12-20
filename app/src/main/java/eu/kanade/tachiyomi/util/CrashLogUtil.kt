@@ -9,14 +9,16 @@ import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.network.NetworkPreferences
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.WebViewUtil
-import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.offsetAt
 import kotlinx.datetime.toLocalDateTime
+import tachiyomi.domain.diagnostics.DiagnosticRedactor
+import java.io.File
 import kotlin.time.Clock
 
 @Inject
@@ -28,19 +30,52 @@ class CrashLogUtil(
 
     suspend fun dumpLogs(exception: Throwable? = null) = withContext(Dispatchers.IO) {
         try {
-            val file = context.createFileInCacheDir("mihon_crash_logs.txt")
+            val extensionsInfo = getExtensionsInfo()
+            val file = File.createTempFile("mihon_crash_logs_", ".txt", context.cacheDir)
+            try {
+                file.bufferedWriter().use { writer ->
+                    writer.appendLine(DiagnosticRedactor.redact(getDebugInfo()))
+                    writer.appendLine()
+                    extensionsInfo?.let {
+                        writer.appendLine(DiagnosticRedactor.redact(it))
+                        writer.appendLine()
+                    }
+                    exception?.let {
+                        writer.appendLine(DiagnosticRedactor.redact(it.toString()))
+                        writer.appendLine()
+                    }
 
-            file.appendText(getDebugInfo() + "\n\n")
-            getExtensionsInfo()?.let { file.appendText("$it\n\n") }
-            exception?.let { file.appendText("$it\n\n") }
+                    val logPriority = if (networkPreferences.verboseLogging.get()) "V" else "E"
+                    // Old HTTP log entries may still contain credentials, split across Logcat records.
+                    val process = ProcessBuilder(
+                        "logcat", "-d", "-v", "year", "-v", "zone", "*:$logPriority", "okhttp.OkHttpClient:S",
+                    ).redirectErrorStream(true).start()
+                    try {
+                        process.inputStream.bufferedReader().useLines { lines ->
+                            lines.forEach { writer.appendLine(DiagnosticRedactor.redact(it)) }
+                        }
+                        check(process.waitFor() == 0)
+                    } finally {
+                        process.destroy()
+                    }
+                }
 
-            val logPriority = if (networkPreferences.verboseLogging.get()) "V" else "E"
-            Runtime.getRuntime().exec("logcat *:$logPriority -d -v year -v zone -f ${file.absolutePath}").waitFor()
-
-            val uri = file.getUriCompat(context)
-            withContext(Dispatchers.Main) { context.startActivity(uri.toShareIntent(context, "text/plain")) }
+                val uri = file.getUriCompat(context)
+                withContext(Dispatchers.Main) { context.startActivity(uri.toShareIntent(context, "text/plain")) }
+            } catch (e: Throwable) {
+                file.delete()
+                throw e
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Throwable) {
             withContext(Dispatchers.Main) { context.toast("Failed to get logs") }
+        }
+    }
+
+    companion object {
+        internal fun removeLegacyExport(context: Context) {
+            context.externalCacheDir?.resolve("mihon_crash_logs.txt")?.delete()
         }
     }
 
