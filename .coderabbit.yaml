@@ -1,0 +1,163 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# starwolf0007/InkCurl — CodeRabbit review rules (schema V2)
+# Drafted by Gemini (Crosswalk #w2wc12); verified by Remy against the CodeRabbit
+# Configuration V2 reference (docs.coderabbit.ai, Dec 18, 2026); approved by Bryan, Dec 20, 2026.
+
+language: "en-US"
+tone_instructions: "Be terse, concrete, and evidence-first. Lead with severity, file path, and exact fence violated. Skip praise and boilerplate."
+early_access: false
+enable_free_tier: true
+
+reviews:
+  profile: "assertive"
+  high_level_summary: true
+  high_level_summary_in_walkthrough: false
+  review_status: true
+  collapse_walkthrough: true
+  changed_files_summary: true
+  estimate_code_review_effort: true
+  assess_linked_issues: true
+  related_issues: true
+  related_prs: true
+  suggested_labels: true
+  auto_apply_labels: false
+  enable_prompt_for_ai_agents: true
+
+  labeling_instructions:
+    - label: "fence-violation"
+      instructions: "Apply when a PR appears to violate a settled InkCurl fence: theme anchors/modes, uncropped overlay-free covers, Family Mode gating, DB-only sync, RAM-first bounds, curl/no-crop reader, or signing config."
+    - label: "signing-config"
+      instructions: "Apply when the PR modifies signingConfigs, keystores, applicationId/package ID, Gradle build signing logic, or release/self-update certificate checks."
+    - label: "family-mode"
+      instructions: "Apply when the PR touches Family Mode, SFW filtering, parental PIN/biometric gates, content allowlists, search/history/counts visibility, or backup exclusions for Family Mode state."
+    - label: "performance-ram"
+      instructions: "Apply when the PR touches archive/backup extraction, image/cover decoding, bitmap caching, downloads, or main-thread I/O (including CWE-409 decompression-bomb risk)."
+
+  merge_risk_instructions: >
+    Raise merge risk sharply for changes touching:
+    (1) Gradle signing configs, debug/release keystores, applicationId (app.foldchiyomi), or updater certificate checks;
+    (2) Family Mode gating, parental PIN/biometrics, or any query/surface that could leak blocked titles (Library, Search, History, covers, counts, deep links, Resume, splash/first frame);
+    (3) Google Drive/SAF sync or backup payloads that could upload comic/media binaries, Family Mode state, device-specific settings, or API keys;
+    (4) Unbounded archive/backup/download expansions (CWE-409), bitmap allocations, PNG round-trips, or main-thread blocking work;
+    (5) Reader viewport/scaling changes that crop or letterbox pages, break page-turn curl, or alter webgpuviewer/ and gradle/vendor/ binaries.
+    Treat routine doc-only or unit-test-only changes as low risk unless they weaken existing fence assertions.
+
+  security_risk_instructions: >
+    Flag high security risk for: signing/keystore or updater cert changes; bypassing or weakening Family Mode PIN/biometric gates;
+    including Family Mode state or BYOK API keys in backups/sync/logs; auto-downloading extensions without explicit user install prompts;
+    path traversal in media export/import; or unbounded decompression/download limits (CWE-409).
+
+  path_filters:
+    - "!**/*.pb"
+    - "!**/build/**"
+    - "!**/.gradle/**"
+    - "!gradle/vendor/**"
+
+  path_instructions:
+    - path: "**/*.{kt,kts,xml}"
+      instructions: |
+        Enforce RAM-first performance and InkCurl baseline hygiene:
+        - Flag main-thread blocking I/O, synchronous DB/file/network calls, or heavy bitmap work on Dispatchers.Main / Compose composition.
+        - Flag unbounded allocations, unbounded collection/buffer growth, or unnecessary bitmap copies / PNG re-encoding round-trips (target device includes a 6 GB RAM tablet).
+        - Flag any new telemetry, analytics, or crash-reporting SDKs (no Firebase/Crashlytics).
+
+    - path: "**/{theme,ui,presentation}/**/*.kt"
+      instructions: |
+        Enforce InkCurl theme anchors and mode parity:
+        - Anchors across all modes: Warm Paper (#FBF7F2), Deep Ink (#100F12), Vermilion (#D93A1E).
+        - Modes that must remain consistent: Warm Paper (day), Night Ink, and pitch-black AMOLED.
+        - Flag hard-coded Color(...) literals, raw hex colors, or one-off theme overrides that bypass theme tokens or break contrast/consistency across any of the three modes.
+        - Preserve existing Mihon theming support; do not remove or break Mihon theme compatibility.
+        - Avoid stacked Modifier.blur() or heavy runtime blur effects that hurt 6 GB tablet RAM/frame budget.
+
+    - path: "**/{library,browse,catalog,cover,shelf,magazine,home}/**/*.kt"
+      instructions: |
+        Enforce cover art and catalog presentation fences:
+        - Manga covers must remain true-shape and uncropped (no forced square/fixed-ratio crop that clips cover art).
+        - Zero overlays on manga cover art (no badges, pills, read counts, progress bars, or dimming scrims drawn over cover images).
+        - Magazines are a separate, flat presentation and must never be mixed into the manga cover treatment.
+
+    - path: "**/{family,sfw,filter,parental,search,history,library,resume,deeplink,notification,splash,backup,restore,sync}/**/*.kt"
+      instructions: |
+        Enforce Family Mode as a strict gate (not a monitor):
+        - Family Mode must NEVER log, track, or report what Patrick (or any child user) reads.
+        - Blocked titles must NEVER surface anywhere: Library, Search, History, covers, item/chapter counts, deep links, Resume, or the splash/first frame.
+        - Complete omission only — never blur, dim, or show placeholder cards for blocked titles.
+        - Family Mode state must stay excluded from backups, restores, and cloud sync.
+        - Disabling Family Mode or editing approvals must require parent PIN or biometrics.
+
+    - path: "**/{sync,drive,backup,restore,extension,downloader,data}/**/*.kt"
+      instructions: |
+        Enforce database-only cloud sync and safe decompression/extension handling:
+        - Google Drive SAF sync carries the database only (reading position, library state, metadata). Comic archives and media files must NEVER be uploaded to the cloud.
+        - Family Mode state, device-specific settings, and BYOK API keys must be excluded from sync and backups (and never logged).
+        - Extensions may roam only as pointer/manifest metadata with explicit user install prompts — never automatic downloads/installs.
+        - Check all archive, ZIP/CBZ, backup/restore, and download code for bounded expansion/byte/entry/storage limits (CWE-409) and safe filenames/paths against traversal.
+
+    - path: "**/{reader,viewer,webgpuviewer}/**/*.{kt,kts,cpp,h,js,ts,wgsl}"
+      instructions: |
+        Enforce reader stability, curl, and no-crop fences:
+        - Page-turn curl is a keeper; preserve the curl pipeline, WebGpuViewer.kt, CoverScreenCover.kt, and reader session stability (including fold/unfold/rotation persistence).
+        - Screen-filling stretch is the top reader concern: flag changes that crop or letterbox manga pages unnecessarily.
+        - Flag changes to pinned androidx-webgpu versions or prebuilt native libraries in webgpuviewer/ unless explicitly justified and verified.
+
+    - path: "**/{build.gradle,build.gradle.kts,settings.gradle.kts,gradle.properties,libs.versions.toml}"
+      instructions: |
+        CRITICAL build and update-safety check:
+        - Flag ANY modification to signingConfigs, debug/release keystores, storeFile/storePassword/keyAlias/keyPassword, or signing validation tasks.
+        - The stable debug keystore is load-bearing for updateable side-by-side installs; losing or swapping it breaks in-place updates.
+        - Flag any change to applicationId / package ID (app.foldchiyomi) or release updater certificate pinning logic.
+        - Never allow credentials, keystore passwords, or API keys to be committed or logged.
+
+    - path: "**/*{signing,Signing,keystore,Keystore,updater,Updater,Update}*"
+      instructions: |
+        CRITICAL build and update-safety check:
+        - Flag ANY modification to signingConfigs, debug/release keystores, storeFile/storePassword/keyAlias/keyPassword, or signing validation tasks.
+        - The stable debug keystore is load-bearing for updateable side-by-side installs; losing or swapping it breaks in-place updates.
+        - Flag any change to applicationId / package ID (app.foldchiyomi) or release updater certificate pinning logic.
+        - Never allow credentials, keystore passwords, or API keys to be committed or logged.
+
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "^personal-main$"
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 5
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT MERGE"
+
+  pre_merge_checks:
+    custom_checks:
+      - name: "No Signing Config Regression"
+        mode: "warning"
+        instructions: >
+          Flag any diff that modifies signingConfigs, keystore references, applicationId (app.foldchiyomi),
+          or release updater certificate checks without an explicit rationale in the PR description.
+      - name: "Family Mode Gate Integrity"
+        mode: "warning"
+        instructions: >
+          Flag any change that could expose blocked titles in Library, Search, History, covers, counts,
+          deep links, Resume, or splash/first frame, adds reading-activity reporting, weakens PIN/biometric
+          gates, or includes Family Mode state in backups/sync.
+      - name: "DB-Only Sync & Bounded Expansion"
+        mode: "warning"
+        instructions: >
+          Verify that Google Drive/SAF sync carries database metadata only (no comic/media files, no Family Mode
+          or device-specific settings, no API keys) and that backup/restore/download/archive parsing enforces
+          explicit size/entry expansion limits (CWE-409).
+
+  tools:
+    detekt:
+      enabled: true
+    actionlint:
+      enabled: true
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+
