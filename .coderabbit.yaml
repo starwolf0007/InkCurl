@@ -147,17 +147,20 @@ reviews:
     custom_checks:
       - name: "No Signing Config Regression"
         mode: "warning"
+        uses_linked_issues: false
         instructions: >
           Flag any diff that modifies signingConfigs, keystore references, applicationId (app.foldchiyomi),
           or release updater certificate checks without an explicit rationale in the PR description.
       - name: "Family Mode Gate Integrity"
         mode: "warning"
+        uses_linked_issues: false
         instructions: >
           Flag any change that could expose blocked titles in Library, Search, History, covers, counts,
           deep links, Resume, or splash/first frame, adds reading-activity reporting, weakens PIN/biometric
           gates, or includes Family Mode state in backups/sync.
       - name: "DB-Only Sync & Bounded Expansion"
         mode: "warning"
+        uses_linked_issues: false
         instructions: >
           Verify that Google Drive/SAF sync carries database metadata only (no comic/media files, no Family Mode
           or device-specific settings, no API keys) and that backup/restore/download/archive parsing enforces
