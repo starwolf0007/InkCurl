@@ -46,12 +46,12 @@ class SourcePreferences(
     )
 
     val enabledContentWarnings: Preference<Set<ContentWarning>> = preferenceStore.getEnumSet(
-        "enabled_content_warnings",
+        ENABLED_CONTENT_WARNINGS_KEY,
         setOf(ContentWarning.SAFE, ContentWarning.MIXED, ContentWarning.NSFW),
     )
 
     val applyContentWarningsToInstalled: Preference<Boolean> = preferenceStore.getBoolean(
-        "apply_content_warnings_to_installed",
+        APPLY_CONTENT_WARNINGS_TO_INSTALLED_KEY,
         true,
     )
 
@@ -103,4 +103,9 @@ class SourcePreferences(
         "migration_hide_without_updates",
         false,
     )
+
+    internal companion object {
+        const val ENABLED_CONTENT_WARNINGS_KEY = "enabled_content_warnings"
+        const val APPLY_CONTENT_WARNINGS_TO_INSTALLED_KEY = "apply_content_warnings_to_installed"
+    }
 }

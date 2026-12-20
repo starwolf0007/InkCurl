@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.data.backup.restore.restorers
 import android.content.Context
 import android.util.Log
 import dev.zacsweers.metro.Inject
+import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateJob
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
@@ -21,9 +22,9 @@ import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
 import tachiyomi.core.common.preference.plusAssign
 import tachiyomi.domain.category.interactor.GetCategories
-import tachiyomi.domain.family.FamilyModePreferences
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.DownloadPreferences
+import tachiyomi.domain.family.FamilyModePreferences
 import tachiyomi.domain.library.service.LibraryPreferences
 
 private const val CROP_BORDERS_KEY = "crop_borders"
@@ -71,6 +72,10 @@ class PreferenceRestorer(
             // are never written into backups by this app; skip them here too
             // in case a file from elsewhere carries them.
             if (FamilyModePreferences.isFamilyKey(key)) return@forEach
+            // Keep the device's content warning policy; restore has no settings authentication.
+            if (key == SourcePreferences.ENABLED_CONTENT_WARNINGS_KEY ||
+                key == SourcePreferences.APPLY_CONTENT_WARNINGS_TO_INSTALLED_KEY
+            ) return@forEach
             try {
                 when (value) {
                     is IntPreferenceValue -> {
