@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.track.bangumi
 
+import android.os.SystemClock
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Track
@@ -19,6 +20,8 @@ class Bangumi(id: Long) : BaseTracker(id, "Bangumi") {
     private val interceptor by lazy { BangumiInterceptor(this) }
 
     private val api by lazy { BangumiApi(id, client, interceptor) }
+
+    private val oauthState = BangumiOAuthState(SystemClock::elapsedRealtime)
 
     override val supportsPrivateTracking: Boolean = true
 
@@ -104,9 +107,13 @@ class Bangumi(id: Long) : BaseTracker(id, "Bangumi") {
 
     override fun getCompletionStatus(): Long = COMPLETED
 
-    override suspend fun login(username: String, password: String) = login(password)
+    fun authUrl() = BangumiApi.authUrl(oauthState.start())
 
-    suspend fun login(code: String) {
+    override suspend fun login(username: String, password: String): Unit = error("Bangumi requires browser authorization")
+
+    suspend fun completeLogin(code: String?, state: String?) {
+        if (!oauthState.consume(state) || code.isNullOrBlank()) return
+
         try {
             val oauth = api.accessToken(code)
             interceptor.newAuth(oauth)
@@ -139,6 +146,7 @@ class Bangumi(id: Long) : BaseTracker(id, "Bangumi") {
     }
 
     override fun logout() {
+        oauthState.clear()
         super.logout()
         trackPreferences.trackToken(this).delete()
         interceptor.newAuth(null)
