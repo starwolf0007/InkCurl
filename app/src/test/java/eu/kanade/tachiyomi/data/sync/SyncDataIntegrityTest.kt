@@ -551,6 +551,7 @@ class SyncDataIntegrityTest {
             preferences = preferences,
             appScope = appScope,
             layoutPreferences = emptyLayoutPreferences(),
+            familyPreferences = FamilyModePreferences(InMemoryPreferenceStore()),
         )
     }
 

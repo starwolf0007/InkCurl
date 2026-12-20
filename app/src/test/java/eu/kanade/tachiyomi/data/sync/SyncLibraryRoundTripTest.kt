@@ -15,6 +15,7 @@ import tachiyomi.domain.chapter.model.ChapterRemoteUpdate
 import tachiyomi.domain.chapter.model.ChapterSummary
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.domain.family.FamilyModePreferences
 import tachiyomi.domain.history.model.History
 import tachiyomi.domain.history.model.HistoryUpdate
 import tachiyomi.domain.history.model.HistoryWithRelations
@@ -314,6 +315,7 @@ class SyncLibraryRoundTripTest {
             preferences = SyncPreferences(InMemoryPreferenceStore()),
             appScope = appScope,
             layoutPreferences = emptyLayoutPreferences(),
+            familyPreferences = FamilyModePreferences(InMemoryPreferenceStore()),
         ).also { it.nowMillis = { nowMillisValue } }
 
         fun addCategory(name: String, flags: Long = 0): Category {

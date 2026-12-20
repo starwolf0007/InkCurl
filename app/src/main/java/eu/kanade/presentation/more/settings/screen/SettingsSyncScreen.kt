@@ -71,101 +71,107 @@ object SettingsSyncScreen : SearchableSettings {
         syncPreferences: SyncPreferences,
         syncManager: SyncManager,
     ): List<Preference.PreferenceItem<out Any, out Any>> {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        val familyPreferences = remember { context.appGraph.familyModePreferences }
+        val authorizer = rememberParentAuthorizer(familyPreferences)
+        val familyEnabled by familyPreferences.enabled.collectAsState()
+        val approvedFolder by familyPreferences.approvedSyncFolder.collectAsState()
 
-    // Same folder-picker pattern as the storage location in SettingsDataScreen:
-    // OpenDocumentTree + a persistable read/write grant on the picked folder.
-    val pickSyncFolder = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree(),
-    ) { uri ->
-        if (uri != null) {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            try {
-                context.contentResolver.takePersistableUriPermission(uri, flags)
-            } catch (e: SecurityException) {
-                logcat(LogPriority.ERROR, e)
-                context.toast(MR.strings.file_picker_uri_permission_unsupported)
-            }
-
-            UniFile.fromUri(context, uri)?.let {
-                syncPreferences.syncFolderUri.set(it.uri.toString())
-                // A new folder means a new sync file: forget the old
-                // folder's resolved file and the stale status line.
-                syncPreferences.syncFileUri.set("")
-                syncPreferences.lastSyncOutcome.set("")
-                syncPreferences.lastSyncAt.set(0L)
-                syncManager.onFolderChanged()
-            }
-        }
-    }
-
-    val folderUri by syncPreferences.syncFolderUri.collectAsState()
-    val folderSubtitle = if (folderUri.isBlank()) {
-        stringResource(MR.strings.no_location_set)
-    } else {
-        remember(folderUri) {
-            UniFile.fromUri(context, folderUri.toUri())?.displayablePath
-        } ?: stringResource(MR.strings.invalid_location, folderUri)
-    }
-
-    val items = mutableListOf<Preference.PreferenceItem<out Any, out Any>>(
-        Preference.PreferenceItem.TextPreference(
-            title = stringResource(MR.strings.pref_sync_choose_folder),
-            subtitle = folderSubtitle,
-            onClick = {
-                try {
-                    pickSyncFolder.launch(null)
-                } catch (e: ActivityNotFoundException) {
-                    context.toast(MR.strings.file_picker_error)
-                }
-            },
-        ),
-    )
-
-    // Durable sync status: the picked folder alone used to read as
-    // "sync is on" even when every write was failing. Show the last
-    // pass's outcome so a broken sync is visible here, not just in logs.
-    if (folderUri.isNotBlank()) {
-        val lastOutcome by syncPreferences.lastSyncOutcome.collectAsState()
-        val lastSyncAt by syncPreferences.lastSyncAt.collectAsState()
-        if (lastOutcome.isNotBlank() && lastSyncAt > 0L) {
-            val statusText = if (lastOutcome == SyncManager.Outcome.SUCCESS.name) {
-                val formatted = remember(lastSyncAt) {
-                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-                        .format(Date(lastSyncAt))
-                }
-                stringResource(MR.strings.pref_sync_last_synced, formatted)
+        fun withParentApproval(action: (Boolean) -> Unit) {
+            if (familyPreferences.enabled.get()) {
+                authorizer.authorize(requireCredential = true) { action(true) }
             } else {
-                stringResource(MR.strings.pref_sync_last_failed)
+                action(false)
             }
-            items += Preference.PreferenceItem.InfoPreference(statusText)
         }
 
-        items += Preference.PreferenceItem.TextPreference(
-            title = stringResource(MR.strings.pref_sync_now),
-            onClick = {
-                // An explicit pass: it ignores the failure backoff, so this
-                // is also how a recovered folder proves itself. The status
-                // line above updates from the recorded outcome.
-                scope.launch { syncManager.syncNow() }
-            },
+        val pickSyncFolder = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocumentTree(),
+        ) { uri ->
+            if (uri != null) {
+                // Check when the picker returns, including after activity recreation.
+                withParentApproval { parentAuthorized ->
+                    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    try {
+                        context.contentResolver.takePersistableUriPermission(uri, flags)
+                    } catch (e: SecurityException) {
+                        logcat(LogPriority.ERROR, e)
+                        context.toast(MR.strings.file_picker_uri_permission_unsupported)
+                    }
+
+                    UniFile.fromUri(context, uri)?.let {
+                        scope.launch { syncManager.setSyncFolder(it.uri.toString(), parentAuthorized) }
+                    }
+                }
+            }
+        }
+
+        ParentPinPromptDialog(authorizer, familyPreferences)
+
+        val folderUri by syncPreferences.syncFolderUri.collectAsState()
+        val folderSubtitle = if (folderUri.isBlank()) {
+            stringResource(MR.strings.no_location_set)
+        } else {
+            remember(folderUri) {
+                UniFile.fromUri(context, folderUri.toUri())?.displayablePath
+            } ?: stringResource(MR.strings.invalid_location, folderUri)
+        }
+
+        val items = mutableListOf<Preference.PreferenceItem<out Any, out Any>>(
+            Preference.PreferenceItem.TextPreference(
+                title = stringResource(MR.strings.pref_sync_choose_folder),
+                subtitle = folderSubtitle,
+                onClick = {
+                    try {
+                        pickSyncFolder.launch(null)
+                    } catch (e: ActivityNotFoundException) {
+                        context.toast(MR.strings.file_picker_error)
+                    }
+                },
+            ),
         )
 
-        items += Preference.PreferenceItem.TextPreference(
-            title = stringResource(MR.strings.pref_sync_turn_off),
-            onClick = {
-                // S1 shipped with no way to un-pick a folder; turning
-                // sync off must always be one tap away.
-                syncPreferences.syncFolderUri.set("")
-                syncPreferences.syncFileUri.set("")
-                syncPreferences.lastSyncOutcome.set("")
-                syncPreferences.lastSyncAt.set(0L)
-                syncManager.onFolderChanged()
-            },
-        )
-    }
+        // Durable sync status: the picked folder alone used to read as
+        // "sync is on" even when every write was failing. Show the last
+        // pass's outcome so a broken sync is visible here, not just in logs.
+        if (folderUri.isNotBlank()) {
+            val needsApproval = familyEnabled && folderUri != approvedFolder
+            if (needsApproval) {
+                items += Preference.PreferenceItem.InfoPreference(stringResource(MR.strings.pref_sync_parent_reapprove))
+            }
+            val lastOutcome by syncPreferences.lastSyncOutcome.collectAsState()
+            val lastSyncAt by syncPreferences.lastSyncAt.collectAsState()
+            if (!needsApproval && lastOutcome.isNotBlank() && lastSyncAt > 0L) {
+                val statusText = if (lastOutcome == SyncManager.Outcome.SUCCESS.name) {
+                    val formatted = remember(lastSyncAt) {
+                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                            .format(Date(lastSyncAt))
+                    }
+                    stringResource(MR.strings.pref_sync_last_synced, formatted)
+                } else {
+                    stringResource(MR.strings.pref_sync_last_failed)
+                }
+                items += Preference.PreferenceItem.InfoPreference(statusText)
+            }
+
+            items += Preference.PreferenceItem.TextPreference(
+                title = stringResource(MR.strings.pref_sync_now),
+                enabled = !needsApproval,
+                onClick = {
+                    val requestedFolder = folderUri
+                    withParentApproval { parentAuthorized ->
+                        scope.launch { syncManager.syncNow(parentAuthorized, expectedFolderUri = requestedFolder) }
+                    }
+                },
+            )
+
+            items += Preference.PreferenceItem.TextPreference(
+                title = stringResource(MR.strings.pref_sync_turn_off),
+                onClick = { scope.launch { syncManager.setSyncFolder("") } },
+            )
+        }
 
         return items
     }

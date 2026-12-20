@@ -19,6 +19,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.fragment.app.FragmentActivity
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.authenticate
+import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.isAuthenticationSupported
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.i18n.stringResource
@@ -46,14 +48,20 @@ class ParentAuthorizer(
     var pinPromptAction by mutableStateOf<(() -> Unit)?>(null)
         private set
 
-    fun authorize(action: () -> Unit) {
+    fun authorize(requireCredential: Boolean = false, action: () -> Unit) {
         if (preferences.hasParentPin()) {
             pinPromptAction = action
         } else {
             scope.launch {
                 val activity = context as? FragmentActivity
-                val allowed = activity == null ||
-                    activity.authenticate(title = context.stringResource(MR.strings.family_mode_auth_title))
+                if (requireCredential && (activity == null || !activity.isAuthenticationSupported())) {
+                    context.toast(MR.strings.pref_sync_parent_credential_required)
+                    return@launch
+                }
+                val allowed = activity?.authenticate(
+                    title = context.stringResource(MR.strings.family_mode_auth_title),
+                    allowWithoutAuthentication = !requireCredential,
+                ) ?: !requireCredential
                 if (allowed) action()
             }
         }

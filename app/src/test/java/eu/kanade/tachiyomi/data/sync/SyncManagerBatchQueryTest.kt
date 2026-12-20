@@ -23,6 +23,7 @@ import tachiyomi.domain.chapter.model.ChapterRemoteUpdate
 import tachiyomi.domain.chapter.model.ChapterSummary
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.domain.family.FamilyModePreferences
 import tachiyomi.domain.history.model.History
 import tachiyomi.domain.history.model.HistoryUpdate
 import tachiyomi.domain.history.model.HistoryWithRelations
@@ -148,6 +149,7 @@ class SyncManagerBatchQueryTest {
             preferences = mockSyncPreferences(folderUri),
             appScope = CoroutineScope(SupervisorJob()),
             layoutPreferences = mockLayoutPreferences(),
+            familyPreferences = FamilyModePreferences(InMemoryPreferenceStore()),
         ).apply {
             this.nowMillis = { nowMillis }
         }
@@ -253,6 +255,7 @@ class SyncManagerBatchQueryTest {
             preferences = mockSyncPreferences(folderUri),
             appScope = CoroutineScope(SupervisorJob()),
             layoutPreferences = mockLayoutPreferences(),
+            familyPreferences = FamilyModePreferences(InMemoryPreferenceStore()),
         ).apply {
             this.nowMillis = { nowMillis }
         }
@@ -343,6 +346,7 @@ class SyncManagerBatchQueryTest {
             preferences = mockSyncPreferences(folderUri),
             appScope = CoroutineScope(SupervisorJob()),
             layoutPreferences = mockLayoutPreferences(),
+            familyPreferences = FamilyModePreferences(InMemoryPreferenceStore()),
         ).apply {
             this.nowMillis = { nowMillis }
         }
@@ -397,6 +401,7 @@ class SyncManagerBatchQueryTest {
             preferences = mockSyncPreferences(folderUri),
             appScope = CoroutineScope(SupervisorJob()),
             layoutPreferences = mockLayoutPreferences(),
+            familyPreferences = FamilyModePreferences(InMemoryPreferenceStore()),
         ).apply {
             this.nowMillis = { nowMillis }
         }

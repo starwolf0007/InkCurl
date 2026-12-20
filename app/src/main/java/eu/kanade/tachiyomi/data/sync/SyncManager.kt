@@ -21,6 +21,7 @@ import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.domain.family.FamilyModePreferences
 import tachiyomi.domain.history.repository.HistoryRepository
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
@@ -62,11 +63,15 @@ class SyncManager(
     private val preferences: SyncPreferences,
     @AppCoroutineScope private val appScope: CoroutineScope,
     private val layoutPreferences: LayoutPreferenceStore,
+    private val familyPreferences: FamilyModePreferences,
 ) {
 
     enum class Outcome {
         /** No sync folder picked yet — sync is not set up, nothing to do. */
         NOT_CONFIGURED,
+
+        /** Family Mode blocked publication before sending the snapshot. */
+        PARENT_AUTHORIZATION_REQUIRED,
 
         /** Merged and written back (or nothing needed merging). */
         SUCCESS,
@@ -145,20 +150,51 @@ class SyncManager(
     private var degradedNoticeReady = false
     private var degradedNotified = false
 
-    /**
-     * Runs a full sync pass now. Safe to call concurrently; passes are
-     * serialized. Explicit calls (app launch) ignore the failure backoff —
-     * they are how a recovered folder proves itself and resets it.
-     */
-    suspend fun syncNow(): Outcome = mutex.withLock { runPassUnderLock() }
+    /** Explicit Settings action; authorization applies to this invocation and selected folder. */
+    internal suspend fun syncNow(
+        parentAuthorized: Boolean = false,
+        expectedFolderUri: String? = null,
+    ): Outcome = mutex.withLock {
+        val folder = preferences.syncFolderUri.get()
+        if ((parentAuthorized || expectedFolderUri != null) && expectedFolderUri != folder) {
+            return@withLock Outcome.PARENT_AUTHORIZATION_REQUIRED
+        }
+        runPassUnderLock(folder, allowRestricted = parentAuthorized)
+    }
+
+    /** Initial app launch ignores failure backoff, but still uses only an approved folder. */
+    suspend fun syncOnLaunch(): Outcome = mutex.withLock { runPassUnderLock() }
+
+    /** Change the destination and reset its sync state together under the pass lock. */
+    internal suspend fun setSyncFolder(folderUri: String, parentAuthorized: Boolean = false) {
+        mutex.withLock {
+            if (folderUri.isNotBlank() && familyPreferences.enabled.get() && !parentAuthorized) return@withLock
+            familyPreferences.approvedSyncFolder.set(if (parentAuthorized) folderUri else "")
+            preferences.syncFolderUri.set(folderUri)
+            preferences.syncFileUri.set("")
+            preferences.lastSyncOutcome.set("")
+            preferences.lastSyncAt.set(0L)
+            onFolderChanged()
+        }
+    }
+
+    private fun canPublish(folder: String, allowRestricted: Boolean): Boolean {
+        return !familyPreferences.enabled.get() ||
+            (allowRestricted && folder.isNotBlank() && folder == familyPreferences.approvedSyncFolder.get())
+    }
 
     /** One pass and its bookkeeping; the caller must hold [mutex]. */
-    private suspend fun runPassUnderLock(): Outcome {
+    private suspend fun runPassUnderLock(
+        folder: String = preferences.syncFolderUri.get(),
+        allowRestricted: Boolean = true,
+    ): Outcome {
+        if (folder.isBlank() && familyPreferences.enabled.get()) return Outcome.NOT_CONFIGURED
+        if (!canPublish(folder, allowRestricted)) return Outcome.PARENT_AUTHORIZATION_REQUIRED
         awaitPendingClears()
         val passEpoch = folderEpoch.get()
         val generationAtStart = changeGeneration
         val outcome = try {
-            doSync(passEpoch)
+            doSync(folder, passEpoch, allowRestricted)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             logcat(LogPriority.ERROR, e) { "Sync failed" }
@@ -166,7 +202,7 @@ class SyncManager(
         }
         // If the folder changed while this pass was running, do not stamp
         // the old folder's outcome or backoff onto the new folder.
-        if (folderEpoch.get() != passEpoch) {
+        if (folderEpoch.get() != passEpoch || outcome == Outcome.PARENT_AUTHORIZATION_REQUIRED) {
             return outcome
         }
         val now = nowMillis()
@@ -336,14 +372,13 @@ class SyncManager(
      * them re-read the new folder and write this session's merge into it.
      * The next [syncNow] re-binds to the new folder.
      */
-    private suspend fun doSync(passEpoch: Long): Outcome {
-        val sessionFolderUri = preferences.syncFolderUri.get()
+    private suspend fun doSync(sessionFolderUri: String, passEpoch: Long, allowRestricted: Boolean): Outcome {
         repeat(MAX_WRITE_ATTEMPTS) { attempt ->
             if (folderEpoch.get() != passEpoch || preferences.syncFolderUri.get() != sessionFolderUri) {
                 logcat(LogPriority.WARN) { "Sync folder changed during the pass; aborting retries" }
                 return Outcome.FAILED
             }
-            val outcome = syncPass(sessionFolderUri, passEpoch)
+            val outcome = syncPass(sessionFolderUri, passEpoch, allowRestricted)
             if (outcome != null) return outcome
             logcat(LogPriority.WARN) { "Sync file changed during the pass (attempt ${attempt + 1}); retrying" }
         }
@@ -355,7 +390,12 @@ class SyncManager(
      * Returns the pass's outcome, or null when the write found the file
      * changed since the read and nothing was written (the caller retries).
      */
-    private suspend fun syncPass(sessionFolderUri: String, passEpoch: Long): Outcome? {
+    private suspend fun syncPass(
+        sessionFolderUri: String,
+        passEpoch: Long,
+        allowRestricted: Boolean,
+    ): Outcome? {
+        if (!canPublish(sessionFolderUri, allowRestricted)) return Outcome.PARENT_AUTHORIZATION_REQUIRED
         val rawPublished = publishedStore.load()
         // H2/T4: only trust a published record explicitly bound to this
         // folder. An unbound legacy record (folderUri == null) or a record
@@ -373,7 +413,9 @@ class SyncManager(
         val local = loadLocalSnapshot(published, now, localLibrary.libraryManga)
 
         val remote: SyncFileData
-        val read = fileStore.read()
+        // The active preference can change during a restore. Read and write
+        // the exact tree checked for approval, even if that happens mid-pass.
+        val read = fileStore.read(sessionFolderUri)
         when (read) {
             SyncFileStore.ReadResult.NoFolder -> return Outcome.NOT_CONFIGURED
             SyncFileStore.ReadResult.Unavailable -> return Outcome.FOLDER_UNAVAILABLE
@@ -426,6 +468,7 @@ class SyncManager(
             },
         )
 
+        if (!canPublish(sessionFolderUri, allowRestricted)) return Outcome.PARENT_AUTHORIZATION_REQUIRED
         when (fileStore.writeIfUnchanged(SyncFileCodec.encode(mergedData), read)) {
             SyncFileStore.WriteResult.Written -> Unit
             SyncFileStore.WriteResult.Conflict -> return null

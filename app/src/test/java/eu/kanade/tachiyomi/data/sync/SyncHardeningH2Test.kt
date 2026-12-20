@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.domain.family.FamilyModePreferences
 import tachiyomi.domain.history.repository.HistoryRepository
 import tachiyomi.domain.manga.repository.MangaRepository
 
@@ -136,6 +137,7 @@ class SyncHardeningH2Test {
             preferences = preferences,
             appScope = appScope,
             layoutPreferences = emptyLayoutPreferences(),
+            familyPreferences = FamilyModePreferences(InMemoryPreferenceStore()),
         )
     }
 

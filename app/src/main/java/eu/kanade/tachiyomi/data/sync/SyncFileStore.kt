@@ -16,6 +16,9 @@ interface SyncFileStore {
 
     suspend fun read(): ReadResult
 
+    /** Reads the pass's selected tree. Stores without selectable trees use their fixed target. */
+    suspend fun read(treeUri: String): ReadResult = read()
+
     /** Writes [text] as the new file contents, creating the file if needed. Returns success. */
     suspend fun write(text: String): Boolean
 
@@ -99,8 +102,9 @@ class SafSyncFileStore(
     @Volatile
     private var lastReadTreeUri: String? = null
 
-    override suspend fun read(): SyncFileStore.ReadResult {
-        val treeUri = preferences.syncFolderUri.get()
+    override suspend fun read(): SyncFileStore.ReadResult = read(preferences.syncFolderUri.get())
+
+    override suspend fun read(treeUri: String): SyncFileStore.ReadResult {
         if (treeUri.isBlank()) return SyncFileStore.ReadResult.NoFolder
         lastReadTreeUri = treeUri
         return readFrom(treeUri)

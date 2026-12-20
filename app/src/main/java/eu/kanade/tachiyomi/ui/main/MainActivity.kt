@@ -307,7 +307,7 @@ class MainActivity : BaseActivity() {
         // in and publish ours, silently. Failures degrade to local-only.
         if (isLaunch) {
             lifecycleScope.launch {
-                notifySyncOutcome(syncManager.syncNow())
+                notifySyncOutcome(syncManager.syncOnLaunch())
             }
         }
     }

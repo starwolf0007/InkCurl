@@ -24,6 +24,7 @@ import tachiyomi.domain.chapter.model.ChapterRemoteUpdate
 import tachiyomi.domain.chapter.model.ChapterSummary
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.domain.family.FamilyModePreferences
 import tachiyomi.domain.history.model.History
 import tachiyomi.domain.history.model.HistoryUpdate
 import tachiyomi.domain.history.model.HistoryWithRelations
@@ -70,6 +71,51 @@ class SyncManagerTest {
         coVerify(exactly = 1) { layoutPreferences.importLayout(layout) }
         val published = SyncFileCodec.decode(checkNotNull(store.content)) as SyncFileCodec.ParseResult.Ok
         published.data.unknownFields[key] shouldBe layout
+    }
+
+    @Test
+    fun `restricted sync requires folder approval and separate approval for Sync now`() = runTest {
+        val store = FakeSyncFileStore()
+        val device = FakeDevice(
+            store = store,
+            manga = listOf(manga(1).copy(source = 42L, favoriteAt = T1.toEpochMilli())),
+            chapters = listOf(chapter(id = 11, mangaId = 1, url = "c1", read = true, page = 12)),
+            histories = listOf(history(chapterId = 11, at = T2)),
+        )
+        val manager = device.manager
+        val folder = "content://provider/tree/parent"
+        device.familyPreferences.enabled.set(true)
+        manager.setSyncFolder(folder)
+        device.preferences.syncFolderUri.get() shouldBe ""
+
+        // A folder configured before upgrade or restored from backup is not approved.
+        device.preferences.syncFolderUri.set(folder)
+        manager.syncOnLaunch() shouldBe SyncManager.Outcome.PARENT_AUTHORIZATION_REQUIRED
+        manager.syncNow(parentAuthorized = true, expectedFolderUri = folder) shouldBe
+            SyncManager.Outcome.PARENT_AUTHORIZATION_REQUIRED
+        store.readCount shouldBe 0
+        store.writeCount shouldBe 0
+
+        manager.setSyncFolder(folder, parentAuthorized = true)
+        manager.syncNow() shouldBe SyncManager.Outcome.PARENT_AUTHORIZATION_REQUIRED
+        store.readCount shouldBe 0
+
+        manager.syncNow(parentAuthorized = true, expectedFolderUri = folder) shouldBe SyncManager.Outcome.SUCCESS
+        val published = SyncFileCodec.decode(store.content) as SyncFileCodec.ParseResult.Ok
+        published.data.manga.map { it.title } shouldBe listOf("Manga 1")
+        published.data.chapters.map { it.lastPageRead } shouldBe listOf(12L)
+        manager.syncNow() shouldBe SyncManager.Outcome.PARENT_AUTHORIZATION_REQUIRED
+        manager.syncOnLaunch() shouldBe SyncManager.Outcome.SUCCESS
+
+        // A restored setting cannot redirect automatic sync or reuse a pending manual approval.
+        device.preferences.syncFolderUri.set("content://provider/tree/other")
+        manager.syncNow(parentAuthorized = true, expectedFolderUri = folder) shouldBe
+            SyncManager.Outcome.PARENT_AUTHORIZATION_REQUIRED
+        manager.syncOnLaunch() shouldBe SyncManager.Outcome.PARENT_AUTHORIZATION_REQUIRED
+        store.writeCount shouldBe 2
+
+        manager.setSyncFolder("")
+        device.familyPreferences.approvedSyncFolder.get() shouldBe ""
     }
 
     // region Round trip
@@ -491,6 +537,7 @@ class SyncManagerTest {
         )
         private val mangaRepo = FakeMangaRepository(manga)
         val preferences = SyncPreferences(InMemoryPreferenceStore())
+        val familyPreferences = FamilyModePreferences(InMemoryPreferenceStore())
         val manager = SyncManager(
             chapterRepository = chapterRepo,
             historyRepository = historyRepo,
@@ -503,6 +550,7 @@ class SyncManagerTest {
             preferences = preferences,
             appScope = appScope,
             layoutPreferences = layoutPreferences,
+            familyPreferences = familyPreferences,
         )
 
         fun chapter(id: Long): Chapter = chapterRepo.chapters.getValue(id)

@@ -270,6 +270,8 @@
     <string name="pref_sync_last_failed">Last sync failed — the folder is set, but the sync file couldn\'t be written</string>
     <string name="pref_sync_turn_off">Turn off sync</string>
     <string name="pref_sync_now">Sync now</string>
+    <string name="pref_sync_parent_reapprove">Choose the sync folder again and confirm parent approval to resume sync.</string>
+    <string name="pref_sync_parent_credential_required">Sync requires a parent PIN or a device screen lock.</string>
 
       <!-- General section -->
     <string name="pref_category_theme">Theme</string>

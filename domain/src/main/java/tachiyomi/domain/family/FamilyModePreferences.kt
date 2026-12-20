@@ -52,6 +52,9 @@ class FamilyModePreferences(
     /** Salted SHA-256 of the parent PIN, or empty when no PIN is set. Device-local only. */
     val parentPinHash: Preference<String> = preferenceStore.getString(key("parent_pin_hash"), "")
 
+    /** Exact folder approved for full-state sync. Device-local, like the rest of Family Mode. */
+    val approvedSyncFolder: Preference<String> = preferenceStore.getString(key("approved_sync_folder"))
+
     fun hasParentPin(): Boolean = parentPinHash.get().isNotEmpty()
 
     fun setParentPin(pin: String) {
