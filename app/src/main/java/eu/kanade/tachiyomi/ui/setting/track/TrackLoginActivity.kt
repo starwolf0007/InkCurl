@@ -24,7 +24,9 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
 
         lifecycleScope.launch {
             when (uri.host) {
-                "anilist-auth" -> handleAniList(data["access_token"])
+                "anilist-auth" -> if (uri.scheme == "mihon") {
+                    trackerManager.aniList.completeOAuthLogin(data["state"], data["access_token"])
+                }
                 "bangumi-auth" -> handleBangumi(data["code"])
                 "mangabaka-auth" -> handleMangaBaka(data["code"], data["state"])
                 "myanimelist-auth" -> handleMyAnimeList(data["code"])
@@ -32,14 +34,6 @@ class TrackLoginActivity : BaseOAuthLoginActivity() {
                 "hikka-auth" -> handleHikka(data["reference"])
             }
             returnToSettings()
-        }
-    }
-
-    private suspend fun handleAniList(accessToken: String?) {
-        if (accessToken != null) {
-            trackerManager.aniList.login(accessToken)
-        } else {
-            trackerManager.aniList.logout()
         }
     }
 

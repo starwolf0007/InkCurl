@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.track.anilist
 
+import android.net.Uri
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.tachiyomi.R
@@ -37,6 +38,8 @@ class Anilist(id: Long) : BaseTracker(id, "AniList"), DeletableTracker {
     private val interceptor by lazy { AnilistInterceptor(this, getPassword()) }
 
     private val api by lazy { AnilistApi(id, client, interceptor) }
+
+    private val oauthState = AnilistOAuthState()
 
     override val supportsReadingDates: Boolean = true
 
@@ -223,7 +226,15 @@ class Anilist(id: Long) : BaseTracker(id, "AniList"), DeletableTracker {
 
     override suspend fun login(username: String, password: String) = login(password)
 
-    suspend fun login(token: String) {
+    fun beginOAuthLogin(): Uri = AnilistApi.authUrl(oauthState.begin())
+
+    suspend fun completeOAuthLogin(state: String?, accessToken: String?) {
+        if (oauthState.consume(state) && !accessToken.isNullOrBlank()) {
+            login(accessToken)
+        }
+    }
+
+    private suspend fun login(token: String) {
         try {
             val oauth = ALOAuth(token)
             interceptor.setAuth(oauth)
@@ -237,6 +248,7 @@ class Anilist(id: Long) : BaseTracker(id, "AniList"), DeletableTracker {
     }
 
     override fun logout() {
+        oauthState.clear()
         super.logout()
         trackPreferences.trackToken(this).delete()
         interceptor.setAuth(null)
