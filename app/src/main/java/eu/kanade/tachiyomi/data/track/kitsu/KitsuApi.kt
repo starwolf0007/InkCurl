@@ -186,8 +186,6 @@ class KitsuApi(
                 .add("username", username)
                 .add("password", password)
                 .add("grant_type", "password")
-                .add("client_id", CLIENT_ID)
-                .add("client_secret", CLIENT_SECRET)
                 .build()
             with(json) {
                 client.newCall(POST(LOGIN_URL, body = formBody))
@@ -255,9 +253,6 @@ class KitsuApi(
     }
 
     companion object {
-        private const val CLIENT_ID = "dd031b32d2f56c990b1425efe6c42ad847e7fe3ab46bf1299f05ecd856bdb7dd"
-        private const val CLIENT_SECRET = "54d7307928f63414defd96399fc31ba847961ceaecef3a5fd93144e960c0e151"
-
         private const val LOGIN_URL = "https://kitsu.app/api/oauth/token"
 
         fun refreshTokenRequest(token: String) = POST(
@@ -265,8 +260,6 @@ class KitsuApi(
             body = FormBody.Builder()
                 .add("grant_type", "refresh_token")
                 .add("refresh_token", token)
-                .add("client_id", CLIENT_ID)
-                .add("client_secret", CLIENT_SECRET)
                 .build(),
         )
     }
