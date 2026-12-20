@@ -23,8 +23,10 @@ class PreferenceBackupCreator(
 ) {
 
     fun createApp(includePrivatePreferences: Boolean): List<BackupPreference> {
-        return preferenceStore.getAll().toBackupPreferences()
-            .withPrivatePreferences(includePrivatePreferences)
+        return preferenceStore.getAll().toBackupPreferences(
+            includePrivatePreferences,
+            unprefixedPrivateKey = "pref_gemini_api_key",
+        )
     }
 
     suspend fun createSource(includePrivatePreferences: Boolean): List<BackupSourcePreferences> {
@@ -33,17 +35,25 @@ class PreferenceBackupCreator(
             .map {
                 BackupSourcePreferences(
                     it.preferenceKey(),
-                    it.sourcePreferences().all.toBackupPreferences()
-                        .withPrivatePreferences(includePrivatePreferences),
+                    it.sourcePreferences().all.toBackupPreferences(
+                        includePrivatePreferences,
+                        unprefixedPrivateKey = "APIKEY", // Used by the Kavita source.
+                    ),
                 )
             }
             .filter { it.prefs.isNotEmpty() }
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun Map<String, *>.toBackupPreferences(): List<BackupPreference> {
+    private fun Map<String, *>.toBackupPreferences(
+        includePrivatePreferences: Boolean,
+        unprefixedPrivateKey: String,
+    ): List<BackupPreference> {
         return this
-            .filterKeys { !Preference.isAppState(it) }
+            .filterKeys { key ->
+                !Preference.isAppState(key) &&
+                    (includePrivatePreferences || (!Preference.isPrivate(key) && key != unprefixedPrivateKey))
+            }
             .mapNotNull { (key, value) ->
                 when (value) {
                     is Int -> BackupPreference(key, IntPreferenceValue(value))
@@ -58,11 +68,4 @@ class PreferenceBackupCreator(
                 }
             }
     }
-
-    private fun List<BackupPreference>.withPrivatePreferences(include: Boolean) =
-        if (include) {
-            this
-        } else {
-            this.filter { !Preference.isPrivate(it.key) }
-        }
 }
