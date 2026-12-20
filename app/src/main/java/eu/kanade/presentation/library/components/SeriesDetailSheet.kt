@@ -318,7 +318,55 @@ fun SeriesDetailPaneContent(
             }
         }
 
-        // 2. Metadata header
+        // Put the existing reading action immediately below the cover banner.
+        Button(
+            onClick = { onResumeClick(data.nextUpChapter) },
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp),
+        ) {
+            Text(
+                text = "Resume • ${data.nextUpChapterLabel ?: data.lastReadChapterLabel ?: "Start"}",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // Keep the nearby chapters ahead of metadata and secondary actions.
+        if (data.surroundingChapters.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Around where you left off",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    data.surroundingChapters.forEach { row ->
+                        SurroundingChapterItem(
+                            row = row,
+                            onClick = { onChapterClick(row.chapter) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Metadata and synopsis
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (data.categoryLabel.isNotBlank()) {
                 Text(
@@ -361,7 +409,7 @@ fun SeriesDetailPaneContent(
             }
         }
 
-        // 3. Highlighted status callout bar
+        // Reading status
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
@@ -375,31 +423,11 @@ fun SeriesDetailPaneContent(
             )
         }
 
-        // 4. Primary CTA + Stacked secondary outlined pills
+        // Keep secondary actions available without pushing reading actions down.
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Button(
-                onClick = { onResumeClick(data.nextUpChapter) },
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp),
-            ) {
-                Text(
-                    text = "Resume • ${data.nextUpChapterLabel ?: data.lastReadChapterLabel ?: "Start"}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
             val pillBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             val pillColors = ButtonDefaults.outlinedButtonColors(
                 contentColor = MaterialTheme.colorScheme.onSurface,
@@ -457,33 +485,6 @@ fun SeriesDetailPaneContent(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Medium,
                 )
-            }
-        }
-
-        // 5. Focused "Around where you left off" chapter list
-        if (data.surroundingChapters.isNotEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "Around where you left off",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    data.surroundingChapters.forEach { row ->
-                        SurroundingChapterItem(
-                            row = row,
-                            onClick = { onChapterClick(row.chapter) },
-                        )
-                    }
-                }
             }
         }
 
