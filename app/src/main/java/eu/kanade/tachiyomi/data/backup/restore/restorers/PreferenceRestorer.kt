@@ -14,7 +14,6 @@ import eu.kanade.tachiyomi.data.backup.models.LongPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
-import eu.kanade.tachiyomi.source.sourcePreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import tachiyomi.core.common.preference.AndroidPreferenceStore
 import tachiyomi.core.common.preference.PreferenceStore
@@ -49,9 +48,16 @@ class PreferenceRestorer(
     }
 
     suspend fun restoreSource(preferences: List<BackupSourcePreferences>) {
-        preferences.forEach {
-            val sourcePrefs = AndroidPreferenceStore(sourcePreferences(it.sourceKey))
-            restorePreferences(it.prefs, sourcePrefs)
+        preferences.forEach { (sourceKey, prefs) ->
+            // Backups store ConfigurableSource.preferenceKey(), even for sources not installed here.
+            val sourceId = sourceKey.removePrefix("source_").toLongOrNull() ?: return@forEach
+            val canonicalKey = "source_$sourceId"
+            if (sourceKey != canonicalKey) return@forEach
+
+            val sourcePrefs = AndroidPreferenceStore(
+                context.getSharedPreferences(canonicalKey, Context.MODE_PRIVATE),
+            )
+            restorePreferences(prefs, sourcePrefs)
         }
     }
 
