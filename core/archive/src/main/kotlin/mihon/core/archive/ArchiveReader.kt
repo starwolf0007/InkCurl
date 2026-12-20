@@ -3,7 +3,6 @@ package mihon.core.archive
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
-import me.zhanghai.android.libarchive.ArchiveException
 import java.io.Closeable
 import java.io.InputStream
 
@@ -15,21 +14,35 @@ class ArchiveReader(pfd: ParcelFileDescriptor) : Closeable {
         block(generateSequence { it.getNextEntry() })
     }
 
-    fun getInputStream(entryName: String): InputStream? {
+    /** The current entry stream is borrowed: read it inside [action] without closing it. */
+    fun forEachEntry(onCheckCancelled: () -> Unit, action: (ArchiveEntry, InputStream) -> Unit) {
+        ArchiveInputStream(address, size).use { archive ->
+            while (true) {
+                onCheckCancelled()
+                val entry = archive.getNextEntry() ?: break
+                action(entry, archive)
+            }
+        }
+    }
+
+    fun getInputStream(entryName: String): InputStream? = getInputStream(entryName) {}
+
+    fun getInputStream(entryName: String, onCheckCancelled: () -> Unit): InputStream? {
         val archive = ArchiveInputStream(address, size)
+        var found = false
         try {
             while (true) {
+                onCheckCancelled()
                 val entry = archive.getNextEntry() ?: break
                 if (entry.name == entryName) {
+                    found = true
                     return archive
                 }
             }
-        } catch (e: ArchiveException) {
-            archive.close()
-            throw e
+            return null
+        } finally {
+            if (!found) archive.close()
         }
-        archive.close()
-        return null
     }
 
     override fun close() {
