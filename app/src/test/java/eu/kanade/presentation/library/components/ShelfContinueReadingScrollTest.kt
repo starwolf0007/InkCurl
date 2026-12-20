@@ -9,10 +9,11 @@ class ShelfContinueReadingScrollTest {
         offset: Int = 0,
         consumed: Float = 0f,
         available: Float = 0f,
-    ) = updateShelfContinueReadingMode(mode, offset, consumed, available, 48, 16)
+        autoCollapseThreshold: Int = 48,
+    ) = updateShelfContinueReadingMode(mode, offset, consumed, available, autoCollapseThreshold, 48, 16)
 
     @Test
-    fun `starts expanded and collapses only after scrolling past the grid threshold`() {
+    fun `starts expanded and collapses only when scrolling reaches the default threshold`() {
         val expanded = ShelfContinueReadingMode.Expanded
         assertEquals(expanded, update(expanded))
         assertEquals(expanded, update(expanded, offset = 47, consumed = -7f))
@@ -41,15 +42,27 @@ class ShelfContinueReadingScrollTest {
     }
 
     @Test
+    fun `manual collapse tracks scroll away before the deck is measured`() {
+        val autoThreshold = shelfAutoCollapseThreshold(48, 0, 240, 40)
+        val expanded = ShelfContinueReadingMode.Expanded
+        val compact = ShelfContinueReadingMode.ManualCollapsed
+        assertEquals(expanded, update(expanded, offset = 48, consumed = -1f, autoCollapseThreshold = autoThreshold))
+        assertEquals(
+            ShelfContinueReadingMode.ManualScrolledAway,
+            update(compact, offset = 48, consumed = -1f, autoCollapseThreshold = autoThreshold),
+        )
+    }
+
+    @Test
     fun `short panes keep the deck until Resume can be reached`() {
         val short = shelfAutoCollapseThreshold(48, 350, 240, 40)
         val expanded = ShelfContinueReadingMode.Expanded
         assertEquals(150, short)
-        assertEquals(expanded, updateShelfContinueReadingMode(expanded, 48, -48f, 0f, short, 16))
-        assertEquals(expanded, updateShelfContinueReadingMode(expanded, 126, -1f, 0f, short, 16))
+        assertEquals(expanded, update(expanded, offset = 48, consumed = -48f, autoCollapseThreshold = short))
+        assertEquals(expanded, update(expanded, offset = 126, consumed = -1f, autoCollapseThreshold = short))
         assertEquals(
             ShelfContinueReadingMode.AutoCollapsed,
-            updateShelfContinueReadingMode(expanded, 150, -1f, 0f, short, 16),
+            update(expanded, offset = 150, consumed = -1f, autoCollapseThreshold = short),
         )
     }
 

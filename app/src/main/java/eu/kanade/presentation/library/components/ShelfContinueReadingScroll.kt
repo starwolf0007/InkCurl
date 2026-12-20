@@ -16,17 +16,22 @@ internal fun updateShelfContinueReadingMode(
     offsetPx: Int,
     consumedY: Float,
     availableY: Float,
-    collapseThresholdPx: Int,
+    autoCollapseThresholdPx: Int,
+    manualScrollAwayThresholdPx: Int,
     expandThresholdPx: Int,
 ): ShelfContinueReadingMode {
-    val movedAway = consumedY < 0f && offsetPx >= collapseThresholdPx
+    val scrollingAway = consumedY < 0f
     val returnedToTop = consumedY + availableY > 0f && offsetPx < expandThresholdPx
 
     return when (mode) {
         ShelfContinueReadingMode.Expanded ->
-            if (movedAway) ShelfContinueReadingMode.AutoCollapsed else mode
+            if (scrollingAway && offsetPx >= autoCollapseThresholdPx) ShelfContinueReadingMode.AutoCollapsed else mode
         ShelfContinueReadingMode.ManualCollapsed ->
-            if (movedAway) ShelfContinueReadingMode.ManualScrolledAway else mode
+            if (scrollingAway && offsetPx >= manualScrollAwayThresholdPx) {
+                ShelfContinueReadingMode.ManualScrolledAway
+            } else {
+                mode
+            }
         ShelfContinueReadingMode.AutoCollapsed, ShelfContinueReadingMode.ManualScrolledAway ->
             if (returnedToTop) ShelfContinueReadingMode.Expanded else mode
     }

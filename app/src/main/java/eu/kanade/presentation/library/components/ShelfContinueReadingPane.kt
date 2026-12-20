@@ -55,10 +55,11 @@ internal fun ShelfContinueReadingPane(
     val density = LocalDensity.current
     var deckHeightPx by remember { mutableIntStateOf(0) }
     var shelfHeightPx by remember { mutableIntStateOf(0) }
-    val collapsePx by rememberUpdatedState(
+    val manualScrollAwayPx = with(density) { CONTINUE_COLLAPSE_THRESHOLD_DP.dp.roundToPx() }
+    val autoCollapsePx by rememberUpdatedState(
         with(density) {
             shelfAutoCollapseThreshold(
-                defaultPx = CONTINUE_COLLAPSE_THRESHOLD_DP.dp.roundToPx(),
+                defaultPx = manualScrollAwayPx,
                 deckHeightPx = deckHeightPx,
                 viewportHeightPx = (shelfHeightPx - bottomViewportInset.roundToPx()).coerceAtLeast(0),
                 // 16dp above the deck plus 24dp of room to tap Resume.
@@ -69,7 +70,7 @@ internal fun ShelfContinueReadingPane(
     val expandPx = with(density) { CONTINUE_EXPAND_HYSTERESIS_DP.dp.roundToPx().coerceAtLeast(1) }
     val latestMode by rememberUpdatedState(mode)
     val changeMode by rememberUpdatedState(onModeChange)
-    val scrollObserver = remember(scrollState, expandPx) {
+    val scrollObserver = remember(scrollState, expandPx, manualScrollAwayPx) {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 val next = updateShelfContinueReadingMode(
@@ -77,7 +78,8 @@ internal fun ShelfContinueReadingPane(
                     offsetPx = scrollState.value,
                     consumedY = consumed.y,
                     availableY = available.y,
-                    collapseThresholdPx = collapsePx,
+                    autoCollapseThresholdPx = autoCollapsePx,
+                    manualScrollAwayThresholdPx = manualScrollAwayPx,
                     expandThresholdPx = expandPx,
                 )
                 if (next != latestMode) changeMode(next)

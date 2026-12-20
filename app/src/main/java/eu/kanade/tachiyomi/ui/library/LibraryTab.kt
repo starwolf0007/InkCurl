@@ -282,6 +282,7 @@ data object LibraryTab : Tab {
                         columns = display.homeColumns.coerceAtMost(maxColumns),
                         onRefresh = { onClickRefresh(null) },
                         onClickManga = { navigator.push(MangaScreen(it)) },
+                        onResumeShelfHistoryEntry = { entry -> openChapterInReader(entry.mangaId, entry.chapterId) },
                         onContinueReadingClicked = { entry ->
                             val libraryManga = state.libraryData.favoritesById[entry.mangaId]?.libraryManga
                             if (libraryManga != null) {

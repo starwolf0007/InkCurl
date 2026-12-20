@@ -202,6 +202,7 @@ fun LibraryHomeContent(
     columns: Int,
     onRefresh: suspend () -> Boolean,
     onClickManga: (Long) -> Unit,
+    onResumeShelfHistoryEntry: (HistoryWithRelations) -> Unit,
     onContinueReadingClicked: (HistoryWithRelations) -> Unit,
     onToggleSelection: (LibraryManga) -> Unit,
     onToggleMagazine: (Long) -> Unit,
@@ -427,7 +428,7 @@ fun LibraryHomeContent(
                             progressByManga = continueReadingProgress,
                             getLearnedAspect = getLearnedAspect,
                             onAspectLearned = onAspectLearned,
-                            onClickEntry = onContinueReadingClicked,
+                            onClickEntry = onResumeShelfHistoryEntry,
                             onOpenTitle = onClickManga,
                             onMiniBoxesClick = onCollapse,
                         )
@@ -440,7 +441,7 @@ fun LibraryHomeContent(
                             listState = shelfMiniStripState,
                             getLearnedAspect = getLearnedAspect,
                             onAspectLearned = onAspectLearned,
-                            onClickEntry = onContinueReadingClicked,
+                            onClickEntry = onResumeShelfHistoryEntry,
                             onExpandClick = onExpand,
                         )
                     },
