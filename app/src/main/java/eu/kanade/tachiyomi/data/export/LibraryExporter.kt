@@ -30,9 +30,22 @@ object LibraryExporter {
         }
     }
 
-    private val escapeRequired = listOf("\r", "\n", "\"", ",")
+    private fun encodeCsvCell(value: String?): String {
+        if (value.isNullOrBlank()) return ""
 
-    private fun generateCsvData(favorites: List<Manga>, options: ExportOptions): String {
+        // Some importers skip leading whitespace or invisible characters before detecting formulas.
+        val leading = value.firstOrNull {
+            it in "\t\r\n" || !(it.isWhitespace() || it.isISOControl() || it.category == CharCategory.FORMAT)
+        }
+        val text = when (leading) {
+            '=', '+', '-', '@', '＝', '＋', '－', '＠', '\t', '\r', '\n' -> "'$value"
+            else -> value
+        }
+        // Quote whole cells so delimiters inside metadata stay inside the cell.
+        return text.replace("\"", "\"\"").let { "\"$it\"" }
+    }
+
+    internal fun generateCsvData(favorites: List<Manga>, options: ExportOptions): String {
         val columnSize = listOf(
             options.includeTitle,
             options.includeAuthor,
@@ -51,14 +64,7 @@ object LibraryExporter {
             }
         }
         return rows.joinToString("\r\n") { columns ->
-            columns.joinToString(",") columns@{ column ->
-                if (column.isNullOrBlank()) return@columns ""
-                if (escapeRequired.any { column.contains(it) }) {
-                    column.replace("\"", "\"\"").let { "\"$it\"" }
-                } else {
-                    column
-                }
-            }
+            columns.joinToString(",", transform = ::encodeCsvCell)
         }
     }
 }
