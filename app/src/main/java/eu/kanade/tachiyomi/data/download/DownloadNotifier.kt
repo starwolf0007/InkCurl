@@ -40,7 +40,7 @@ class DownloadNotifier(
         }
     }
 
-    private val errorNotificationBuilder by lazy {
+    private val warningNotificationBuilder by lazy {
         context.notificationBuilder(Notifications.CHANNEL_DOWNLOADER_ERROR) {
             setAutoCancel(false)
         }
@@ -185,7 +185,7 @@ class DownloadNotifier(
      * Only works on Android 8+.
      */
     fun onWarning(reason: String, timeout: Long? = null, contentIntent: PendingIntent? = null, mangaId: Long? = null) {
-        with(errorNotificationBuilder) {
+        with(warningNotificationBuilder) {
             setContentTitle(context.stringResource(MR.strings.download_notifier_downloader_title))
             setStyle(NotificationCompat.BigTextStyle().bigText(reason))
             setSmallIcon(R.drawable.ic_warning_white_24dp)
@@ -219,14 +219,21 @@ class DownloadNotifier(
      * @param mangaId the id of the entry that the error occurred on
      */
     fun onError(error: String? = null, chapter: String? = null, mangaTitle: String? = null, mangaId: Long? = null) {
-        // Create notification
-        with(errorNotificationBuilder) {
+        val hideContent = preferences.hideNotificationContent.get()
+        // Build errors separately so they cannot inherit a warning's expanded text.
+        context.notify(Notifications.ID_DOWNLOAD_CHAPTER_ERROR, Notifications.CHANNEL_DOWNLOADER_ERROR) {
             setContentTitle(
-                mangaTitle?.plus(": $chapter") ?: context.stringResource(MR.strings.download_notifier_downloader_title),
+                if (!hideContent && mangaTitle != null) {
+                    "$mangaTitle: $chapter"
+                } else {
+                    context.stringResource(MR.strings.download_notifier_downloader_title)
+                },
             )
-            setContentText(error ?: context.stringResource(MR.strings.download_notifier_unknown_error))
+            setContentText(
+                error?.takeUnless { hideContent }
+                    ?: context.stringResource(MR.strings.download_notifier_unknown_error),
+            )
             setSmallIcon(R.drawable.ic_warning_white_24dp)
-            clearActions()
             setContentIntent(NotificationHandler.openDownloadManagerPendingActivity(context))
             if (mangaId != null) {
                 addAction(
@@ -236,8 +243,6 @@ class DownloadNotifier(
                 )
             }
             setProgress(0, 0, false)
-
-            show(Notifications.ID_DOWNLOAD_CHAPTER_ERROR)
         }
 
         // Reset download information
