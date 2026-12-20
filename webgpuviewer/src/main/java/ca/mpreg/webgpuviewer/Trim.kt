@@ -818,7 +818,11 @@ fn find_bottom(@builtin(global_invocation_id) global_id: vec3<u32>) {
             texture: GPUTexture,
             r: Float, g: Float, b: Float, threshold: Float
         ): Rect = coroutineScope {
-            val res = dispatchTrimCompute(texture, pipelineAll, r, g, b, threshold)
+            val res = dispatchTrimCompute(
+                texture, pipelineAll, r, g, b, threshold,
+                groupsX = ceil(texture.width / 8.0).toInt(),
+                groupsY = ceil(texture.height / 8.0).toInt(),
+            )
 
             val job = launch {
                 while (true) {
@@ -848,16 +852,20 @@ fn find_bottom(@builtin(global_invocation_id) global_id: vec3<u32>) {
                 val rightIdx = row * mipmap.tilesCols + mipmap.tilesCols - 1
 
                 if (leftIdx < mipmap.textures.size) {
+                    val texture = mipmap.textures[leftIdx]
                     left.add(
                         dispatchTrimCompute(
-                            mipmap.textures[leftIdx], pipelineLeft, r, g, b, threshold
+                            texture, pipelineLeft, r, g, b, threshold,
+                            groupsX = ceil(texture.width / 64.0).toInt(),
                         )
                     )
                 }
                 if (rightIdx < mipmap.textures.size) {
+                    val texture = mipmap.textures[rightIdx]
                     right.add(
                         dispatchTrimCompute(
-                            mipmap.textures[rightIdx], pipelineRight, r, g, b, threshold
+                            texture, pipelineRight, r, g, b, threshold,
+                            groupsX = ceil(texture.width / 64.0).toInt(),
                         )
                     )
                 }
@@ -868,16 +876,20 @@ fn find_bottom(@builtin(global_invocation_id) global_id: vec3<u32>) {
                 val bottomIdx = (mipmap.tilesRows - 1) * mipmap.tilesCols + col
 
                 if (topIdx < mipmap.textures.size) {
+                    val texture = mipmap.textures[topIdx]
                     top.add(
                         dispatchTrimCompute(
-                            mipmap.textures[topIdx], pipelineTop, r, g, b, threshold
+                            texture, pipelineTop, r, g, b, threshold,
+                            groupsX = ceil(texture.height / 64.0).toInt(),
                         )
                     )
                 }
                 if (bottomIdx < mipmap.textures.size) {
+                    val texture = mipmap.textures[bottomIdx]
                     bottom.add(
                         dispatchTrimCompute(
-                            mipmap.textures[bottomIdx], pipelineBottom, r, g, b, threshold
+                            texture, pipelineBottom, r, g, b, threshold,
+                            groupsX = ceil(texture.height / 64.0).toInt(),
                         )
                     )
                 }
@@ -919,11 +931,14 @@ fn find_bottom(@builtin(global_invocation_id) global_id: vec3<u32>) {
         /**
          * Dispatch a trim compute operation. Creates fresh GPU buffers for each call
          * to avoid concurrency issues with buffer reuse during async operations.
+         * Directional shaders use only the X invocation index, so they need one Y group.
          */
         private fun dispatchTrimCompute(
             texture: GPUTexture,
             pipeline: GPUComputePipeline,
-            r: Float, g: Float, b: Float, threshold: Float
+            r: Float, g: Float, b: Float, threshold: Float,
+            groupsX: Int,
+            groupsY: Int = 1,
         ): Deferred<Rect> {
             val uniformBuffer = device.createBuffer(
                 GPUBufferDescriptor(
@@ -976,9 +991,7 @@ fn find_bottom(@builtin(global_invocation_id) global_id: vec3<u32>) {
                 )
             )
 
-            pass.dispatchWorkgroups(
-                ceil(texture.width / 8.0).toInt(), ceil(texture.height / 8.0).toInt()
-            )
+            pass.dispatchWorkgroups(groupsX, groupsY)
             pass.endAndRelease(targetView)
 
             encoder.copyBufferToBuffer(resultBuffer, 0, stagingBuffer, 0, 16)
