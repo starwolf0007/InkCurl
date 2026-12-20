@@ -9,7 +9,9 @@ import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.protobuf.ProtoBuf
+import okio.Buffer
 import okio.BufferedSource
+import okio.ForwardingSource
 import okio.buffer
 import okio.gzip
 import java.io.EOFException
@@ -58,6 +60,16 @@ internal object BackupProtoStream {
     // Guard against corrupt varints attempting multi-gigabyte single-message allocations.
     private const val MAX_SINGLE_MESSAGE_BYTES = 64L * 1024L * 1024L
 
+    // Streaming inspection can handle much larger payloads than a full in-memory decode.
+    const val MAX_STREAMED_BACKUP_BYTES = 512L * 1024L * 1024L
+    const val MAX_BUFFERED_RESTORE_BYTES = 32L * 1024L * 1024L
+
+    // Bound both string storage and the overhead of retaining many small records.
+    private const val MAX_SOURCE_RECORD_BYTES = 4L * 1024L
+    private const val MAX_SOURCE_METADATA_BYTES = 2L * 1024L * 1024L
+    private const val MAX_SOURCE_RECORDS = 16_384
+    private const val MAX_TRACKER_IDS = 4_096
+
     data class InspectionResult(
         val sources: List<BackupSource>,
         val trackerIds: Set<Int>,
@@ -77,6 +89,7 @@ internal object BackupProtoStream {
         rawSource: BufferedSource,
         jsonErrorMessage: String,
         unknownErrorMessage: String,
+        maxExpandedBytes: Long = MAX_STREAMED_BACKUP_BYTES,
     ): BufferedSource {
         val peeked = rawSource.peek()
         try {
@@ -84,13 +97,29 @@ internal object BackupProtoStream {
         } catch (e: EOFException) {
             throw IOException(unknownErrorMessage, e)
         }
-        return when (peeked.readShort().toInt() and 0xFFFF) {
-            MAGIC_GZIP -> rawSource.gzip().buffer()
+        val payload = when (peeked.readShort().toInt() and 0xFFFF) {
+            MAGIC_GZIP -> rawSource.gzip()
             MAGIC_JSON_SIGNATURE1, MAGIC_JSON_SIGNATURE2, MAGIC_JSON_SIGNATURE3 -> {
                 throw IOException(jsonErrorMessage)
             }
             else -> rawSource
         }
+
+        return object : ForwardingSource(payload) {
+            private var remaining = maxExpandedBytes
+
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                if (byteCount == 0L) return 0L
+                if (remaining == 0L) {
+                    // Distinguish exact EOF (including gzip trailer validation) from overflow.
+                    if (super.read(Buffer(), 1L) == -1L) return -1L
+                    throw IOException(unknownErrorMessage)
+                }
+                val read = super.read(sink, minOf(byteCount, remaining))
+                if (read > 0L) remaining -= read
+                return read
+            }
+        }.buffer()
     }
 
     fun inspect(
@@ -98,7 +127,7 @@ internal object BackupProtoStream {
         parser: ProtoBuf,
         unknownErrorMessage: String,
     ): InspectionResult {
-        val sources = mutableListOf<BackupSource>()
+        val sources = SourceRecords()
         val trackerIds = linkedSetOf<Int>()
         var titles = 0
         var chapters = 0L
@@ -121,8 +150,7 @@ internal object BackupProtoStream {
                     source.skip(len)
                 }
                 fieldNumber == FIELD_BACKUP_SOURCES && wireType == WIRE_LENGTH_DELIMITED -> {
-                    val bytes = readMessageBytes(source, unknownErrorMessage)
-                    sources.add(decodeMessage(parser, BackupSource.serializer(), bytes, unknownErrorMessage))
+                    sources.read(source, parser, unknownErrorMessage)
                 }
                 fieldNumber == FIELD_BACKUP_PREFERENCES && wireType == WIRE_LENGTH_DELIMITED -> {
                     settings++
@@ -134,7 +162,7 @@ internal object BackupProtoStream {
         }
 
         return InspectionResult(
-            sources = sources,
+            sources = sources.entries,
             trackerIds = trackerIds,
             summary = BackupContentsSummary(
                 titles = titles,
@@ -153,7 +181,7 @@ internal object BackupProtoStream {
     ): MetadataResult {
         var mangaCount = 0
         val categories = mutableListOf<BackupCategory>()
-        val sources = mutableListOf<BackupSource>()
+        val sources = SourceRecords()
         val preferences = mutableListOf<BackupPreference>()
         val sourcePreferences = mutableListOf<BackupSourcePreferences>()
         val extensionStores = mutableListOf<BackupExtensionStore>()
@@ -170,8 +198,7 @@ internal object BackupProtoStream {
                     categories.add(decodeMessage(parser, BackupCategory.serializer(), bytes, unknownErrorMessage))
                 }
                 fieldNumber == FIELD_BACKUP_SOURCES && wireType == WIRE_LENGTH_DELIMITED -> {
-                    val bytes = readMessageBytes(source, unknownErrorMessage)
-                    sources.add(decodeMessage(parser, BackupSource.serializer(), bytes, unknownErrorMessage))
+                    sources.read(source, parser, unknownErrorMessage)
                 }
                 fieldNumber == FIELD_BACKUP_PREFERENCES && wireType == WIRE_LENGTH_DELIMITED -> {
                     val bytes = readMessageBytes(source, unknownErrorMessage)
@@ -196,7 +223,7 @@ internal object BackupProtoStream {
         return MetadataResult(
             mangaCount = mangaCount,
             backupCategories = categories,
-            backupSources = sources,
+            backupSources = sources.entries,
             backupPreferences = preferences,
             backupSourcePreferences = sourcePreferences,
             backupExtensionStores = extensionStores,
@@ -285,7 +312,12 @@ internal object BackupProtoStream {
                     if (len < 0L || len > remaining - lenBytes) {
                         throw IOException("Malformed tracking length in backup")
                     }
-                    scanTrackingSyncId(source, len)?.let { trackerIds.add(it) }
+                    scanTrackingSyncId(source, len)?.let {
+                        if (it !in trackerIds && trackerIds.size == MAX_TRACKER_IDS) {
+                            throw IOException("Too many tracker IDs in backup")
+                        }
+                        trackerIds.add(it)
+                    }
                     remaining -= lenBytes + len
                 }
                 else -> {
@@ -320,6 +352,22 @@ internal object BackupProtoStream {
             throw IOException("Truncated BackupTracking message in backup")
         }
         return syncId
+    }
+
+    private class SourceRecords {
+        val entries = mutableListOf<BackupSource>()
+        private var bytesRemaining = MAX_SOURCE_METADATA_BYTES
+
+        fun read(source: BufferedSource, parser: ProtoBuf, unknownErrorMessage: String) {
+            val length = readBoundedLength(source, unknownErrorMessage)
+            // The entire record caps its UTF-8 name, including any repeated name fields.
+            if (entries.size == MAX_SOURCE_RECORDS || length > MAX_SOURCE_RECORD_BYTES || length > bytesRemaining) {
+                throw IOException(unknownErrorMessage)
+            }
+            bytesRemaining -= length
+            val bytes = source.readByteArray(length)
+            entries.add(decodeMessage(parser, BackupSource.serializer(), bytes, unknownErrorMessage))
+        }
     }
 
     private fun <T> decodeMessage(

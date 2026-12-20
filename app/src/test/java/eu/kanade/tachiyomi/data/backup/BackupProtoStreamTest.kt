@@ -123,6 +123,46 @@ class BackupProtoStreamTest {
     }
 
     @Test
+    fun `expanded byte budget accepts exact EOF and rejects overflow for raw and gzip`() {
+        val bytes = protoBuf.encodeToByteArray(Backup.serializer(), sampleBackup(1, 1))
+        val gzip = encodeGzipped(sampleBackup(1, 1))
+        for (raw in listOf(Buffer().write(bytes), gzip)) {
+            BackupProtoStream.openPayloadSource(raw.clone(), "json", "limit", bytes.size.toLong()).use {
+                it.readByteArray().contentEquals(bytes) shouldBe true
+            }
+            shouldThrow<IOException> {
+                BackupProtoStream.openPayloadSource(raw.clone(), "json", "limit", bytes.size - 1L).use {
+                    it.readByteArray()
+                }
+            }.message shouldBe "limit"
+            shouldThrow<IOException> {
+                BackupProtoStream.openPayloadSource(raw, "json", "limit", bytes.size - 1L).use {
+                    BackupProtoStream.inspect(it, protoBuf, "invalid")
+                }
+            }.message shouldBe "limit"
+        }
+    }
+
+    @Test
+    fun `source metadata is bounded by record size total bytes and count`() {
+        val backups = listOf(
+            listOf(BackupSource("a".repeat(4_096), 1)),
+            List(2_100) { BackupSource("a".repeat(1_024), it.toLong()) },
+            List(16_385) { BackupSource("A", it.toLong()) },
+        )
+        for (sources in backups) {
+            val backup = Backup(backupManga = emptyList(), backupSources = sources)
+            val bytes = protoBuf.encodeToByteArray(Backup.serializer(), backup)
+            shouldThrow<IOException> {
+                BackupProtoStream.inspect(Buffer().write(bytes), protoBuf, "limit")
+            }.message shouldBe "limit"
+            shouldThrow<IOException> {
+                BackupProtoStream.decodeMetadata(Buffer().write(bytes), protoBuf, "limit")
+            }.message shouldBe "limit"
+        }
+    }
+
+    @Test
     fun `inspect rejects truncated protobuf stream with IOException`() {
         val rawBytes = protoBuf.encodeToByteArray(Backup.serializer(), sampleBackup(5, 5))
         val truncated = Buffer().write(rawBytes, 0, rawBytes.size / 2)

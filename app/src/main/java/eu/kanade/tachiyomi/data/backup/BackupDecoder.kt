@@ -8,7 +8,6 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.protobuf.ProtoBuf
 import okio.BufferedSource
 import okio.buffer
-import okio.gzip
 import okio.source
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.*
@@ -24,25 +23,12 @@ class BackupDecoder(
      * Decode a potentially-gzipped backup.
      */
     fun decode(uri: Uri): Backup {
-        return context.contentResolver.openInputStream(uri)!!.use { inputStream ->
-            val source = inputStream.source().buffer()
-
-            val peeked = source.peek().apply {
-                require(2)
-            }
-            val id1id2 = peeked.readShort()
-            val backupString = when (id1id2.toInt()) {
-                0x1f8b -> source.gzip().buffer() // 0x1f8b is gzip magic bytes
-                MAGIC_JSON_SIGNATURE1, MAGIC_JSON_SIGNATURE2, MAGIC_JSON_SIGNATURE3 -> {
-                    throw IOException(context.stringResource(MR.strings.invalid_backup_file_json))
-                }
-                else -> source
-            }.use { it.readByteArray() }
-
+        return usePayloadSource(uri, maxExpandedBytes = BackupProtoStream.MAX_BUFFERED_RESTORE_BYTES) { source ->
+            val bytes = source.readByteArray()
             try {
-                parser.decodeFromByteArray(Backup.serializer(), backupString)
-            } catch (_: SerializationException) {
-                throw IOException(context.stringResource(MR.strings.invalid_backup_file_unknown))
+                parser.decodeFromByteArray(Backup.serializer(), bytes)
+            } catch (e: SerializationException) {
+                throw IOException(context.stringResource(MR.strings.invalid_backup_file_unknown), e)
             }
         }
     }
@@ -79,6 +65,7 @@ class BackupDecoder(
 
     private fun <T> usePayloadSource(
         uri: Uri,
+        maxExpandedBytes: Long = BackupProtoStream.MAX_STREAMED_BACKUP_BYTES,
         block: (BufferedSource) -> T,
     ): T {
         val stream = context.contentResolver.openInputStream(uri)
@@ -89,13 +76,8 @@ class BackupDecoder(
                 rawSource = rawSource,
                 jsonErrorMessage = context.stringResource(MR.strings.invalid_backup_file_json),
                 unknownErrorMessage = context.stringResource(MR.strings.invalid_backup_file_unknown),
+                maxExpandedBytes = maxExpandedBytes,
             ).use(block)
         }
-    }
-
-    companion object {
-        private const val MAGIC_JSON_SIGNATURE1 = 0x7b7d // `{}`
-        private const val MAGIC_JSON_SIGNATURE2 = 0x7b22 // `{"`
-        private const val MAGIC_JSON_SIGNATURE3 = 0x7b0a // `{\n`
     }
 }
