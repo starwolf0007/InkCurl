@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.ui.security.UnlockActivity
 import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.getParcelableExtraCompat
 import eu.kanade.tachiyomi.util.system.notificationManager
@@ -540,17 +541,17 @@ class NotificationReceiver : BroadcastReceiver() {
         }
 
         /**
-         * Returns [PendingIntent] that opens the error log file in an external viewer
+         * Returns [PendingIntent] that opens the error log after checking the app lock.
          *
          * @param context context of application
          * @param uri uri of error log file
          * @return [PendingIntent]
          */
         internal fun openErrorLogPendingActivity(context: Context, uri: Uri): PendingIntent {
-            val intent = Intent().apply {
-                action = Intent.ACTION_VIEW
-                setDataAndType(uri, "text/plain")
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
+            val intent = Intent(context, UnlockActivity::class.java).apply {
+                // Keep the URI in data so update and restore notifications have distinct tokens.
+                data = uri
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
             return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         }
