@@ -21,6 +21,7 @@ import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.i18n.*
 import tachiyomi.i18n.MR
 import java.io.IOException
+import java.util.TreeMap
 
 /**
  * This class is used to provide the directories where the downloads should be saved.
@@ -121,22 +122,45 @@ class DownloadProvider(
     }
 
     /**
-     * Returns a list of downloaded directories for the chapters that exist.
-     *
-     * @param chapters the chapters to query.
-     * @param manga the manga of the chapter.
-     * @param source the source of the chapter.
+     * Resolves downloads for mutation using all current chapters, including ones
+     * excluded from deletion or hidden by scanlator filters.
      */
-    suspend fun findChapterDirs(
+    internal suspend fun findChapterDirs(
         chapters: List<Chapter>,
         manga: Manga,
         source: Source,
+        allChapters: List<Chapter>,
     ): Pair<UniFile?, List<UniFile>> = withContext(Dispatchers.IO) {
         val mangaDir = findMangaDir(manga.remoteTitle, source) ?: return@withContext null to emptyList()
-        mangaDir to chapters.mapNotNull { chapter ->
-            getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url).asSequence()
-                .mapNotNull { mangaDir.findFile(it) }
-                .firstOrNull()
+        // findFile can do a case-insensitive lookup and report the requested name.
+        // Use the actual directory entries and skip duplicate display names.
+        val files = mangaDir.listFiles()?.groupBy { it.name }.orEmpty()
+        val chaptersById = allChapters.associateBy { it.id }
+        val owners = TreeMap<String, MutableSet<Long>>(String.CASE_INSENSITIVE_ORDER)
+        for (chapter in allChapters) {
+            // Even names we won't use for mutation can signal ambiguous ownership.
+            for (name in getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url)) {
+                owners.getOrPut(name) { mutableSetOf() }.add(chapter.id)
+            }
+        }
+        mangaDir to chapters.distinctBy { it.id }.mapNotNull { requestedChapter ->
+            val chapter = chaptersById[requestedChapter.id]?.takeIf { it.url == requestedChapter.url }
+                ?: return@mapNotNull null
+            getMutationChapterDirNames(chapter).firstNotNullOfOrNull { name ->
+                files[name]?.singleOrNull()?.takeIf { owners[name]?.singleOrNull() == chapter.id }
+            }
+        }
+    }
+
+    private fun getMutationChapterDirNames(chapter: Chapter): List<String> {
+        val legacyName = getV1ChapterDirName(chapter.name, chapter.scanlator)
+        val names = getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url)
+        // A hashless alias shaped like a hashed download is unsafe even when the
+        // original chapter has disappeared from the source's chapter list.
+        return if (HASHED_DOWNLOAD_SUFFIX.containsMatchIn(legacyName)) {
+            names.filterNot { it == legacyName || it == "$legacyName.cbz" }
+        } else {
+            names
         }
     }
 
@@ -187,46 +211,11 @@ class DownloadProvider(
         return dirName
     }
 
-    /**
-     * Returns list of names that might have been previously used as
-     * the directory name for a chapter.
-     * Add to this list if naming pattern ever changes.
-     *
-     * @param chapterName the name of the chapter to query.
-     * @param chapterScanlator scanlator of the chapter to query.
-     * @param chapterUrl url of the chapter to query.
-     */
-    private fun getLegacyChapterDirNames(
-        chapterName: String,
-        chapterScanlator: String?,
-        chapterUrl: String,
-    ): List<String> {
+    private fun getV1ChapterDirName(chapterName: String, chapterScanlator: String?): String {
         val sanitizedChapterName = sanitizeChapterName(chapterName)
-        val chapterNameV1 = DiskUtil.buildValidFilename(
-            when {
-                !chapterScanlator.isNullOrBlank() -> "${chapterScanlator}_$sanitizedChapterName"
-                else -> sanitizedChapterName
-            },
+        return DiskUtil.buildValidFilename(
+            if (!chapterScanlator.isNullOrBlank()) "${chapterScanlator}_$sanitizedChapterName" else sanitizedChapterName,
         )
-
-        // Get the filename that would be generated if the user were
-        // using the other value for the disallow non-ASCII
-        // filenames setting. This ensures that chapters downloaded
-        // before the user changed the setting can still be found.
-        val otherChapterDirName =
-            getChapterDirName(
-                chapterName,
-                chapterScanlator,
-                chapterUrl,
-                !libraryPreferences.disallowNonAsciiFilenames.get(),
-            )
-
-        return buildList(2) {
-            // Chapter name without hash (unable to handle duplicate
-            // chapter names)
-            add(chapterNameV1)
-            add(otherChapterDirName)
-        }
     }
 
     /**
@@ -247,12 +236,14 @@ class DownloadProvider(
 
     /**
      * Returns valid downloaded chapter directory names.
-     *
-     * @param chapter the domain chapter object.
      */
     fun getValidChapterDirNames(chapterName: String, chapterScanlator: String?, chapterUrl: String): List<String> {
-        val chapterDirName = getChapterDirName(chapterName, chapterScanlator, chapterUrl)
-        val legacyChapterDirNames = getLegacyChapterDirNames(chapterName, chapterScanlator, chapterUrl)
+        val disallowNonAscii = libraryPreferences.disallowNonAsciiFilenames.get()
+        val chapterDirName = getChapterDirName(chapterName, chapterScanlator, chapterUrl, disallowNonAscii)
+        val legacyChapterDirNames = listOf(
+            getV1ChapterDirName(chapterName, chapterScanlator),
+            getChapterDirName(chapterName, chapterScanlator, chapterUrl, !disallowNonAscii),
+        )
 
         return buildList {
             // Folder of images
@@ -266,5 +257,9 @@ class DownloadProvider(
                 add("$it.cbz")
             }
         }
+    }
+
+    private companion object {
+        val HASHED_DOWNLOAD_SUFFIX = Regex("_[0-9a-f]{6}(?:[.]cbz)?$", RegexOption.IGNORE_CASE)
     }
 }

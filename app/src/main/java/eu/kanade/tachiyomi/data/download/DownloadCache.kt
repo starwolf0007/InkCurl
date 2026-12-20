@@ -243,39 +243,27 @@ class DownloadCache(
     }
 
     /**
-     * Removes a chapter that has been deleted from this cache.
-     *
-     * @param chapter the chapter to remove.
-     * @param manga the manga of the chapter.
+     * Reconciles the cache with disk after a chapter is deleted or renamed.
      */
-    suspend fun removeChapter(chapter: Chapter, manga: Manga) {
+    suspend fun refreshChapterFiles(mangaUniFile: UniFile, manga: Manga) {
         rootDownloadsDirMutex.withLock {
             val sourceDir = rootDownloadsDir.sourceDirs[manga.source] ?: return
             val mangaDir = sourceDir.mangaDirs[provider.getMangaDirName(manga.remoteTitle)] ?: return
-            mangaDir.chapterDirs -=
-                provider.getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url).toSet()
+            val files = mangaUniFile.listFiles() ?: return
+            mangaDir.chapterDirs = getCachedChapterNames(files)
         }
 
         notifyChanges()
     }
 
-    /**
-     * Removes a list of chapters that have been deleted from this cache.
-     *
-     * @param chapters the list of chapter to remove.
-     * @param manga the manga of the chapter.
-     */
-    suspend fun removeChapters(chapters: List<Chapter>, manga: Manga) {
-        rootDownloadsDirMutex.withLock {
-            val sourceDir = rootDownloadsDir.sourceDirs[manga.source] ?: return
-            val mangaDir = sourceDir.mangaDirs[provider.getMangaDirName(manga.remoteTitle)] ?: return
-            mangaDir.chapterDirs -= chapters
-                .flatMap { provider.getValidChapterDirNames(it.name, it.scanlator, it.url) }
-                .toSet()
+    private fun getCachedChapterNames(files: Array<out UniFile>): Set<String> = files.mapNotNull {
+        when {
+            it.name?.endsWith(Downloader.TMP_DIR_SUFFIX) == true -> null
+            it.isDirectory -> it.name
+            it.isFile && it.extension == "cbz" -> it.nameWithoutExtension
+            else -> null
         }
-
-        notifyChanges()
-    }
+    }.toSet()
 
     /**
      * Removes a manga that has been deleted from this cache.
@@ -387,22 +375,7 @@ class DownloadCache(
                             .associate { it.name!! to MangaDirectory(it) }
 
                         sourceDir.mangaDirs.values.forEach { mangaDir ->
-                            val chapterDirs = mangaDir.dir?.listFiles().orEmpty()
-                                .mapNotNull {
-                                    when {
-                                        // Ignore incomplete downloads
-                                        it.name?.endsWith(Downloader.TMP_DIR_SUFFIX) == true -> null
-                                        // Folder of images
-                                        it.isDirectory -> it.name
-                                        // CBZ files
-                                        it.isFile && it.extension == "cbz" -> it.nameWithoutExtension
-                                        // Anything else is irrelevant
-                                        else -> null
-                                    }
-                                }
-                                .toSet()
-
-                            mangaDir.chapterDirs = chapterDirs
+                            mangaDir.chapterDirs = getCachedChapterNames(mangaDir.dir?.listFiles().orEmpty())
                         }
                     }
                 }
