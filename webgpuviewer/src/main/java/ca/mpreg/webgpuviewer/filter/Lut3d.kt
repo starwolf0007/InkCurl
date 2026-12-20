@@ -67,6 +67,7 @@ class Lut3d(val size: Int, val data: FloatArray, val limitedRange: Boolean = fal
                 when (parts[0].uppercase()) {
                     "LUT_1D_SIZE" -> throw IllegalArgumentException("1D cube, not a 3D LUT")
                     "LUT_3D_SIZE" -> {
+                        require(data == null) { "Duplicate LUT_3D_SIZE" }
                         size = parts[1].toInt()
                         require(size in 2..MAX_SIZE) { "LUT_3D_SIZE $size" }
                         data = FloatArray(size * size * size * 3)
