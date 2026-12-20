@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.util.storage.DiskUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import mihon.core.metro.AppCoroutineScope
+import okio.Source
 import tachiyomi.domain.manga.model.Manga
 import java.io.File
 import java.io.IOException
@@ -39,6 +40,8 @@ class CoverCache(
      * Cache directory used for cache management.
      */
     private val cacheDir by lazy { getCacheDir(COVERS_DIR) }
+
+    private val libraryCovers by lazy { LibraryCoverCache(cacheDir) }
 
     private val customCoverCacheDir by lazy { getCacheDir(CUSTOM_COVERS_DIR) }
 
@@ -82,6 +85,10 @@ class CoverCache(
             File(cacheDir, DiskUtil.hashKeyForDisk(it))
         }
     }
+
+    internal fun readCoverFile(file: File): File? = libraryCovers.readFile(file)
+
+    internal fun writeCoverFile(file: File, input: Source) = libraryCovers.write(file, input)
 
     /**
      * Returns the custom cover from cache.
