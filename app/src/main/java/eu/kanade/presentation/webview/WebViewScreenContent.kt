@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
@@ -48,7 +50,10 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.util.system.getHtml
 import eu.kanade.tachiyomi.util.system.setDefaultSettings
 import eu.kanade.tachiyomi.util.system.setUserAgent
+import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.ArrowBack
 import mihon.icons.materialsymbols.automirroredrounded.ArrowForward
@@ -79,8 +84,45 @@ fun WebViewScreenContent(
     onOpenInBrowser: (String) -> Unit,
     onClearCookies: (String) -> Unit,
     headers: Map<String, String> = emptyMap(),
-    onUrlChange: (String) -> Unit = {},
+    onUrlChange: (String?) -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val familyMode = context.appGraph.familyModePreferences.enabled
+    var browsingBlocked by remember { mutableStateOf(familyMode.get()) }
+    var isActive by remember { mutableStateOf(true) }
+    val detachedWebViews = remember { mutableSetOf<WebView>() }
+
+    fun destroyDetachedWebViews() {
+        detachedWebViews.forEach { it.destroy() }
+        detachedWebViews.clear()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            isActive = false
+            destroyDetachedWebViews()
+        }
+    }
+
+    // Source and title approvals apply to native content, not arbitrary pages on a website.
+    LaunchedEffect(familyMode) {
+        familyMode.changes().first { it }
+        browsingBlocked = true
+    }
+
+    fun isBrowsingBlocked() = browsingBlocked || familyMode.get()
+
+    if (isBrowsingBlocked()) {
+        LaunchedEffect(Unit) {
+            browsingBlocked = true
+            destroyDetachedWebViews()
+            onUrlChange(null)
+            context.toast(MR.strings.family_mode_title_unavailable)
+            onNavigateUp()
+        }
+        return
+    }
+
     val coroutineScope = rememberCoroutineScope()
 
     val windowStack = remember {
@@ -100,15 +142,14 @@ fun WebViewScreenContent(
 
     var currentUrl by remember { mutableStateOf(url) }
     var showCloudflareHelp by remember { mutableStateOf(false) }
-    var isActive by remember { mutableStateOf(true) }
-
-    DisposableEffect(Unit) {
-        onDispose { isActive = false }
-    }
 
     val webClient = remember {
         object : AccompanistWebViewClient() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                if (isBrowsingBlocked()) {
+                    view.stopLoading()
+                    return
+                }
                 super.onPageStarted(view, url, favicon)
                 url?.let {
                     currentUrl = it
@@ -117,6 +158,7 @@ fun WebViewScreenContent(
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
+                if (isBrowsingBlocked()) return
                 super.onPageFinished(view, url)
                 scope.launch {
                     val html = view.getHtml()
@@ -129,6 +171,7 @@ fun WebViewScreenContent(
                 url: String?,
                 isReload: Boolean,
             ) {
+                if (isBrowsingBlocked()) return
                 super.doUpdateVisitedHistory(view, url, isReload)
                 url?.let {
                     currentUrl = it
@@ -140,6 +183,7 @@ fun WebViewScreenContent(
                 view: WebView?,
                 request: WebResourceRequest?,
             ): Boolean {
+                if (isBrowsingBlocked()) return true
                 val url = request?.url?.toString() ?: return false
 
                 // Ignore intents urls
@@ -167,7 +211,7 @@ fun WebViewScreenContent(
                 resultMsg: Message,
             ): Boolean {
                 // if it wasn't initiated by a user gesture, we should ignore it like a normal browser would
-                if (isUserGesture) {
+                if (isUserGesture && !isBrowsingBlocked()) {
                     windowStack.push(WebViewWindow(resultMsg, WebViewNavigator(coroutineScope)))
                     return true
                 }
@@ -175,7 +219,7 @@ fun WebViewScreenContent(
             }
 
             override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-                if (!isActive) {
+                if (!isActive || isBrowsingBlocked()) {
                     result.confirm()
                     return true
                 }
@@ -183,7 +227,7 @@ fun WebViewScreenContent(
             }
 
             override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-                if (!isActive) {
+                if (!isActive || isBrowsingBlocked()) {
                     result.cancel()
                     return true
                 }
@@ -197,7 +241,7 @@ fun WebViewScreenContent(
                 defaultValue: String?,
                 result: JsPromptResult,
             ): Boolean {
-                if (!isActive) {
+                if (!isActive || isBrowsingBlocked()) {
                     result.cancel()
                     return true
                 }
@@ -263,11 +307,11 @@ fun WebViewScreenContent(
                                     ),
                                     AppBar.OverflowAction(
                                         title = stringResource(MR.strings.action_share),
-                                        onClick = { onShare(currentUrl) },
+                                        onClick = { if (!isBrowsingBlocked()) onShare(currentUrl) },
                                     ),
                                     AppBar.OverflowAction(
                                         title = stringResource(MR.strings.action_open_in_browser),
-                                        onClick = { onOpenInBrowser(currentUrl) },
+                                        onClick = { if (!isBrowsingBlocked()) onOpenInBrowser(currentUrl) },
                                     ),
                                     AppBar.OverflowAction(
                                         title = stringResource(MR.strings.pref_clear_cookies),
@@ -347,21 +391,21 @@ fun WebViewScreenContent(
                 },
                 onDispose = { webView ->
                     val window = windowStack.items.find { it.webView == webView }
-                    if (window == null) {
-                        // If we couldn't find any window on the stack that owns this WebView, it means that we can
-                        // safely dispose of it because the window containing it has been closed.
+                    if (window == null || !isActive || isBrowsingBlocked()) {
+                        // The tab closed, or the entire session lost access.
                         webView.destroy()
                     } else {
                         // The composable is being disposed but the WebView object is not.
                         // When the WebView element is recomposed, we will want the WebView to resume from its state
                         // before it was unmounted, we won't want it to reset back to its original target.
                         window.state.content = WebContent.NavigatorOnly
+                        detachedWebViews.add(webView)
                     }
                 },
                 client = webClient,
                 chromeClient = webChromeClient,
                 factory = { context ->
-                    currentWindow.webView
+                    currentWindow.webView?.also { detachedWebViews.remove(it) }
                         ?: WebView(context).also { webView ->
                             currentWindow.webView = webView
                             currentWindow.popupMessage?.let {
