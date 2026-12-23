@@ -15,8 +15,24 @@ interface CatalogueSource : Source {
 
     /**
      * An ISO 639-1 compliant language code (two letters in lower case).
+     *
+     * Legacy property kept for 1.4/1.6 bridges. Prefer [language].
      */
-    override val lang: String
+    val lang: String
+
+    /**
+     * Primary language of the source (IETF BCP 47).
+     *
+     * Normalizes legacy [lang] values "all" → "mul" and "other" → "und".
+     *
+     * @since tachiyomix 1.7
+     */
+    override val language: String
+        get() = when (lang) {
+            "all" -> "mul"
+            "other" -> "und"
+            else -> lang
+        }
 
     @Suppress("DEPRECATION")
     override suspend fun getPopularManga(page: Int): MangasPage = fetchPopularManga(page).awaitSingle()
@@ -75,4 +91,14 @@ interface CatalogueSource : Source {
      */
     @Deprecated("Use the suspend API instead", ReplaceWith("getLatestUpdates"))
     fun fetchLatestUpdates(page: Int): Observable<MangasPage> = throw UnsupportedOperationException()
+
+    // 1.6 bridge surface still used by HttpSource defaults
+    @Deprecated("Use the combined suspend API instead", ReplaceWith("getMangaUpdate"))
+    fun fetchMangaDetails(manga: SManga): Observable<SManga> = throw UnsupportedOperationException()
+
+    @Deprecated("Use the combined suspend API instead", ReplaceWith("getMangaUpdate"))
+    fun fetchChapterList(manga: SManga): Observable<List<SChapter>> = throw UnsupportedOperationException()
+
+    @Deprecated("Use the suspend API instead", ReplaceWith("getPageList"))
+    fun fetchPageList(chapter: SChapter): Observable<List<Page>> = throw UnsupportedOperationException()
 }
