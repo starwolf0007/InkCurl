@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.profile
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,7 +33,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import eu.kanade.tachiyomi.data.profile.ReaderPersona
@@ -40,8 +44,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Medallion palette derived strictly from the active MaterialTheme / archival paper
- * color scheme tokens — zero hardcoded hex colors outside the theme system.
+ * Medallion palette derived strictly from contrasting MaterialTheme / archival paper
+ * foreground-background pairs — preserves visibility across Mihon themes including
+ * Monochrome light and dark (where `primary == onSurface`).
  */
 @Immutable
 private data class MedallionPalette(
@@ -62,10 +67,10 @@ private fun rememberMedallionPalette(): MedallionPalette {
         MedallionPalette(
             accentLight = scheme.primary,
             accentDeep = scheme.tertiary,
-            lineLight = scheme.surfaceContainerLowest,
-            disc = scheme.onSurface,
+            lineLight = scheme.primary,
+            disc = scheme.onPrimary,
             stageWarmBg = scheme.onPrimaryContainer,
-            stageDeepBg = scheme.inverseSurface,
+            stageDeepBg = scheme.onPrimary,
             lockedDisc = scheme.surfaceContainer,
             lockedLine = scheme.outline,
         )
@@ -75,7 +80,8 @@ private fun rememberMedallionPalette(): MedallionPalette {
 /**
  * Displays either a private on-device custom picture (loaded asynchronously with bounded
  * dimensions via Coil) or the engraved theme-tokenized companion medallion whose linework
- * flourishes evolve across stages 1..6. Zero blur modifiers — safe on 6 GB TCL tablets.
+ * flourishes evolve across stages 1..6. Keeps the persona medallion visible while loading
+ * or if decoding fails. Zero blur modifiers — safe on 6 GB TCL tablets.
  */
 @Composable
 internal fun CompanionMedallion(
@@ -96,7 +102,7 @@ internal fun CompanionMedallion(
         Brush.linearGradient(listOf(palette.accentLight, palette.accentDeep, palette.accentLight))
     }
     val hasCustomAvatar = !customAvatarPath.isNullOrBlank() && !locked
-    val avatarRequest = remember(context, customAvatarPath, sizePx) {
+    val avatarRequest = remember(context, customAvatarPath, sizePx, hasCustomAvatar) {
         if (hasCustomAvatar) {
             ImageRequest.Builder(context)
                 .data(File(customAvatarPath))
@@ -107,6 +113,16 @@ internal fun CompanionMedallion(
             null
         }
     }
+    val avatarPainter = if (avatarRequest != null) {
+        rememberAsyncImagePainter(model = avatarRequest)
+    } else {
+        null
+    }
+    val avatarState = avatarPainter?.let {
+        val collected by it.state.collectAsState()
+        collected
+    }
+    val showCustomAvatar = avatarPainter != null && avatarState is AsyncImagePainter.State.Success
 
     Box(
         modifier = modifier
@@ -116,9 +132,9 @@ internal fun CompanionMedallion(
             .border(width = if (size >= 88.dp) 2.5.dp else 1.75.dp, brush = ringBrush, shape = CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (avatarRequest != null) {
-            AsyncImage(
-                model = avatarRequest,
+        if (showCustomAvatar) {
+            Image(
+                painter = avatarPainter,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().clip(CircleShape),

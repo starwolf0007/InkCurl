@@ -49,8 +49,6 @@ import tachiyomi.i18n.*
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
-private const val MILLIS_PER_DAY = 86_400_000L
-
 data object MoreTab : Tab {
 
     override val options: TabOptions
@@ -146,7 +144,7 @@ internal class MoreViewModel(
                 val activeProfile = profileStore.read()
                 val readEpochDays = visibleLibrary
                     .flatMap { manga -> runCatching { getHistory.await(manga.id) }.getOrDefault(emptyList()) }
-                    .mapNotNull { it.readAt?.time?.takeIf { at -> at > 0L }?.div(MILLIS_PER_DAY) }
+                    .mapNotNull { it.readAt?.time?.takeIf { at -> at > 0L }?.let(CompanionEvolution::epochMillisToLocalEpochDay) }
                 val bestStreak = CompanionEvolution.computePersonalBestStreakDays(
                     readEpochDays = readEpochDays,
                     previousBest = activeProfile.personalBestStreakDays,
