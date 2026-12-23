@@ -97,6 +97,18 @@ class CrashRecoveryPolicyTest {
     }
 
     @Test
+    fun `recent paused reader snapshot alone is not evidence of a crash`() {
+        // Recents task removal: ReaderActivity.onPause persists false, and Android
+        // can kill the process without calling finish or the exception handler.
+        val now = 1_000_000L + 2_000L
+        CrashRecoveryPolicy.shouldOfferRecovery(snapshot(), now) shouldBe false
+        CrashRecoveryPolicy.shouldOfferRecovery(
+            snapshot().copy(viewerMode = "LEFT_TO_RIGHT/CLASSIC"),
+            now,
+        ) shouldBe false
+    }
+
+    @Test
     fun `webgpu attribution follows stack frames and thread names`() {
         val webGpuCrash = RuntimeException("boom").apply {
             stackTrace = arrayOf(
