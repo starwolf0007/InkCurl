@@ -444,6 +444,9 @@ class SyncLibraryRoundTripTest {
                 )
                 return true
             }
+            override suspend fun removeFavoritesIfUnchanged(snapshots: List<Manga>) =
+                removeFavoritesIfUnchangedInMemory(snapshots)
+
             override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean =
                 mangaUpdates.all { update(it) }
             override suspend fun insertNetworkManga(manga: List<Manga>): List<Manga> = manga.map {
@@ -494,6 +497,9 @@ class SyncLibraryRoundTripTest {
 
     private class EmptyChapterRepository : ChapterRepository {
         override suspend fun update(chapterUpdate: ChapterUpdate) = Unit
+        override suspend fun applySyncUpdates(updates: List<Pair<Chapter, ChapterUpdate>>) =
+            applySyncUpdatesInMemory(updates)
+
         override suspend fun updateAll(chapterUpdates: List<ChapterUpdate>) = Unit
         override suspend fun getChapterByMangaId(
             mangaId: Long,

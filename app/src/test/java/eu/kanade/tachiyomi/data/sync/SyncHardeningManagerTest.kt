@@ -791,6 +791,11 @@ class SyncHardeningManagerTest {
             return true
         }
 
+        override suspend fun removeFavoritesIfUnchanged(snapshots: List<Manga>) =
+
+            removeFavoritesIfUnchangedInMemory(snapshots)
+
+
         override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean {
             mangaUpdates.forEach { update(it) }
             return true
@@ -864,6 +869,11 @@ class SyncHardeningManagerTest {
         val appliedUpdates = mutableListOf<ChapterUpdate>()
 
         override suspend fun update(chapterUpdate: ChapterUpdate) = apply(chapterUpdate)
+
+        override suspend fun applySyncUpdates(updates: List<Pair<Chapter, ChapterUpdate>>) =
+
+            applySyncUpdatesInMemory(updates)
+
 
         override suspend fun updateAll(chapterUpdates: List<ChapterUpdate>) = chapterUpdates.forEach(::apply)
 

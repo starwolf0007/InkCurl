@@ -543,6 +543,11 @@ class SyncManagerTest {
 
         override suspend fun update(chapterUpdate: ChapterUpdate) = apply(chapterUpdate)
 
+        override suspend fun applySyncUpdates(updates: List<Pair<Chapter, ChapterUpdate>>) =
+
+            applySyncUpdatesInMemory(updates)
+
+
         override suspend fun updateAll(chapterUpdates: List<ChapterUpdate>) = chapterUpdates.forEach(::apply)
 
         private fun apply(update: ChapterUpdate) {
@@ -659,6 +664,9 @@ class SyncManagerTest {
             throw UnsupportedOperationException()
         override suspend fun updateUserMetadata(id: Long, edits: MangaUserEdits): Boolean =
             throw UnsupportedOperationException()
+        override suspend fun removeFavoritesIfUnchanged(snapshots: List<Manga>) =
+            removeFavoritesIfUnchangedInMemory(snapshots)
+
         override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean =
             throw UnsupportedOperationException()
         override suspend fun insertNetworkManga(manga: List<Manga>): List<Manga> =

@@ -347,3 +347,12 @@ UPDATE manga SET
     user_status = :userStatus,
     user_dismissed_suggestions = :userDismissedSuggestions
 WHERE id = :id;
+
+-- A peer's deletion may remove only the membership that its tombstone defeated.
+removeSyncFavoriteIfUnchanged:
+UPDATE manga
+SET user_favorite_at = NULL
+WHERE id = :id
+AND source_id = :sourceId
+AND remote_url = :remoteUrl
+AND user_favorite_at = :expectedFavoriteAt;

@@ -450,6 +450,9 @@ class SyncFolderSwitchSafetyTest {
             books[id] = current.copy(userEdits = edits)
             return true
         }
+        override suspend fun removeFavoritesIfUnchanged(snapshots: List<Manga>) =
+            removeFavoritesIfUnchangedInMemory(snapshots)
+
         override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean {
             mangaUpdates.forEach { update(it) }
             return true
@@ -556,6 +559,9 @@ class SyncFolderSwitchSafetyTest {
                 lastPageRead = if (chapterUpdate.isSet(ChapterUpdate::lastPageRead)) chapterUpdate.lastPageRead!! else current.lastPageRead,
             )
         }
+        override suspend fun applySyncUpdates(updates: List<Pair<Chapter, ChapterUpdate>>) =
+            applySyncUpdatesInMemory(updates)
+
         override suspend fun updateAll(chapterUpdates: List<ChapterUpdate>) = chapterUpdates.forEach { update(it) }
         override suspend fun updateFromRemote(
             removedIds: List<Long>,

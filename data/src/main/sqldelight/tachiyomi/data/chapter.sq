@@ -110,6 +110,26 @@ SET user_read = coalesce(:userRead, user_read),
     state_date_fetch = coalesce(:stateDateFetch, state_date_fetch)
 WHERE id = :id;
 
+-- Sync must compare the original row identity and both progress fields in the write itself.
+updateSyncProgressIfUnchanged:
+UPDATE chapter
+SET user_read = :newRead,
+    user_last_page_read = :newPage
+WHERE id = :id
+AND manga_id = :mangaId
+AND remote_url = :remoteUrl
+AND user_read = :expectedRead
+AND user_last_page_read = :expectedPage;
+
+-- A page save must not suppress an independent remote bookmark change.
+updateSyncBookmarkIfUnchanged:
+UPDATE chapter
+SET user_bookmark = :newBookmark
+WHERE id = :id
+AND manga_id = :mangaId
+AND remote_url = :remoteUrl
+AND user_bookmark = :expectedBookmark;
+
 updateFromBackup:
 UPDATE chapter
 SET user_read = coalesce(:userRead, user_read),

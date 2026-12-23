@@ -87,5 +87,10 @@ interface MangaRepository {
 
     suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean
 
+    /** Remove only the exact favorite membership represented by each local snapshot. */
+    suspend fun removeFavoritesIfUnchanged(snapshots: List<Manga>) {
+        error("Atomic sync favorite removal is not implemented")
+    }
+
     suspend fun insertNetworkManga(manga: List<Manga>): List<Manga>
 }

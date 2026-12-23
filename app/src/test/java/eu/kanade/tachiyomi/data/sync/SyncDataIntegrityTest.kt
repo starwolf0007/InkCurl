@@ -305,6 +305,7 @@ class SyncDataIntegrityTest {
         // Reader commits a newer save while publication is in flight.
         device.chapterRepo.chapters[11] = device.chapterRepo.chapters.getValue(11)
             .copy(read = true, lastPageRead = 20)
+        device.historyRepo.recordRead(history(11, Instant.ofEpochMilli(T_BASE + 30_000)))
         device.manager.onReaderProgressSaved()
 
         writeGate.complete(Unit)
@@ -313,6 +314,7 @@ class SyncDataIntegrityTest {
         // The pre-write merged snapshot (page 5) must not clobber the save.
         device.chapterRepo.chapters.getValue(11).lastPageRead shouldBe 20L
         device.chapterRepo.chapters.getValue(11).read shouldBe true
+        device.chapterRepo.chapters.getValue(11).bookmark shouldBe true
 
         // The save stayed dirty (generation advanced mid-pass), so the
         // scheduled debounce runs a second pass instead of being
@@ -321,6 +323,9 @@ class SyncDataIntegrityTest {
         advanceTimeBy(10_001L)
         runCurrent()
         store.readCount shouldBe 2
+        store.decoded().chapters.single { it.url == "c1" }.lastPageRead shouldBe 20L
+        store.decoded().chapters.single { it.url == "c1" }.bookmark shouldBe true
+        device.chapterRepo.chapters.getValue(11).lastPageRead shouldBe 20L
     }
 
     @Test
@@ -350,8 +355,8 @@ class SyncDataIntegrityTest {
         )
         device.manager.nowMillis = { T_BASE + 30_000 }
 
-        // The hook runs at the repository batch boundary, after the manager
-        // has already checked its snapshot. A reader write here must win.
+        // The hook runs when the repository begins reconciliation, before its
+        // conditional write. The reader edit must win.
         var raced = false
         device.chapterRepo.beforeNextBatchUpdate = {
             raced = true
@@ -877,6 +882,9 @@ class SyncDataIntegrityTest {
             books[id] = current.copy(userEdits = edits)
             return true
         }
+        override suspend fun removeFavoritesIfUnchanged(snapshots: List<Manga>) =
+            removeFavoritesIfUnchangedInMemory(snapshots)
+
         override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean = mangaUpdates.all { update(it) }
         override suspend fun insertNetworkManga(manga: List<Manga>): List<Manga> = manga.map { entry ->
             val stored = if (entry.id == 0L) entry.copy(id = nextId++) else entry
@@ -924,12 +932,14 @@ class SyncDataIntegrityTest {
         }
         var beforeNextBatchUpdate: (() -> Unit)? = null
 
-        override suspend fun updateAll(chapterUpdates: List<ChapterUpdate>) {
+        override suspend fun applySyncUpdates(updates: List<Pair<Chapter, ChapterUpdate>>) {
             val hook = beforeNextBatchUpdate
             beforeNextBatchUpdate = null
             hook?.invoke()
-            chapterUpdates.forEach { update(it) }
+            applySyncUpdatesInMemory(updates)
         }
+
+        override suspend fun updateAll(chapterUpdates: List<ChapterUpdate>) = chapterUpdates.forEach { update(it) }
         override suspend fun getChapterByMangaId(mangaId: Long, applyScanlatorFilter: Boolean): List<Chapter> =
             chapters.values.filter { it.mangaId == mangaId }
         override suspend fun getChapterById(id: Long): Chapter? = chapters[id]
@@ -952,9 +962,16 @@ class SyncDataIntegrityTest {
     }
 
     private class SimpleHistoryRepository(
-        private val histories: List<History>,
+        histories: List<History>,
         private val mangaIdByChapterId: Map<Long, Long>,
     ) : HistoryRepository {
+        private val histories = histories.toMutableList()
+
+        fun recordRead(value: History) {
+            histories.removeAll { it.chapterId == value.chapterId }
+            histories += value
+        }
+
         override suspend fun getHistoryByMangaId(mangaId: Long): List<History> =
             histories.filter { mangaIdByChapterId[it.chapterId] == mangaId }
         override fun getHistory(query: String): Flow<List<HistoryWithRelations>> = emptyFlow()
