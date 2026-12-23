@@ -93,11 +93,39 @@ internal class ReaderProfileStore(context: Context) {
         }
     }
 
+    /**
+     * Scoped progression update under the store mutex so Stats updates never
+     * clobber concurrent edits to display name, persona, or custom avatar.
+     */
+    suspend fun updateProgression(
+        profileId: String,
+        transform: (ReaderProfile) -> ReaderProfile,
+    ): ReaderProfile? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = readSnapshotLocked()
+            val target = current.profiles.firstOrNull { it.id == profileId } ?: return@withLock null
+            val transformed = transform(target).copy(
+                id = target.id,
+                displayName = target.displayName,
+                avatar = target.avatar,
+                persona = target.persona,
+                customAvatarPath = target.customAvatarPath,
+            )
+            if (transformed == target) return@withLock target
+            val next = current.copy(
+                profiles = current.profiles.map { if (it.id == target.id) transformed else it },
+            )
+            writeSnapshotLocked(next)
+            transformed
+        }
+    }
+
     suspend fun saveCustomAvatar(profileId: String, imageBytes: ByteArray): String = withContext(Dispatchers.IO) {
         mutex.withLock {
             avatarsDir.mkdirs()
             val safeId = profileId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-            val target = AtomicFile(File(avatarsDir, "$safeId.img"))
+            val uniqueName = "$safeId-${UUID.randomUUID().toString().take(8)}.img"
+            val target = AtomicFile(File(avatarsDir, uniqueName))
             val stream = target.startWrite()
             try {
                 stream.write(imageBytes)
@@ -107,6 +135,22 @@ internal class ReaderProfileStore(context: Context) {
                 throw e
             }
             target.baseFile.absolutePath
+        }
+    }
+
+    suspend fun deleteAvatarIfUnused(path: String?) = withContext(Dispatchers.IO) {
+        if (path.isNullOrBlank()) return@withContext
+        mutex.withLock {
+            val candidate = runCatching { File(path).canonicalFile }.getOrNull() ?: return@withLock
+            val root = runCatching { avatarsDir.canonicalFile }.getOrNull() ?: return@withLock
+            if (candidate.parentFile != root) return@withLock
+            val snapshot = readSnapshotLocked()
+            val stillReferenced = snapshot.profiles.any {
+                it.customAvatarPath?.let { p -> runCatching { File(p).canonicalFile }.getOrNull() } == candidate
+            }
+            if (!stillReferenced && candidate.isFile) {
+                candidate.delete()
+            }
         }
     }
 

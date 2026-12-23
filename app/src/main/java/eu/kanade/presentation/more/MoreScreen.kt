@@ -3,6 +3,8 @@ package eu.kanade.presentation.more
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -485,8 +487,9 @@ private fun ReaderCompanionCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    val isMaxLevel = snapshot.level >= eu.kanade.tachiyomi.data.profile.CompanionEvolution.MAX_LEVEL
                     Text(
-                        text = "${(snapshot.xpFraction * 100).toInt()}% to Lv ${snapshot.level + 1}",
+                        text = if (isMaxLevel) "Max level" else "${(snapshot.xpFraction * 100).toInt()}% to Lv ${snapshot.level + 1}",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = FontFamily.Monospace,
                             fontFeatureSettings = "tnum",
@@ -494,7 +497,11 @@ private fun ReaderCompanionCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "${formatter.format(snapshot.currentLevelXp)} / ${formatter.format(snapshot.nextLevelXpRequired)} XP",
+                        text = if (isMaxLevel) {
+                            "LV ${snapshot.level}"
+                        } else {
+                            "${formatter.format(snapshot.currentLevelXp)} / ${formatter.format(snapshot.nextLevelXpRequired)} XP"
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = FontFamily.Monospace,
                             fontFeatureSettings = "tnum",
@@ -587,7 +594,11 @@ private fun QuickToggleCard(
         modifier = modifier
             .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onToggle),
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = { onToggle() },
+            ),
         shape = RoundedCornerShape(16.dp),
         color = if (checked) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerLow,
         border = BorderStroke(

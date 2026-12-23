@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -43,6 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,14 +86,18 @@ fun StatsScreenContent(
     // Single subtle haptic buzz when a newly earned milestone or story moment appears.
     // View.performHapticFeedback automatically respects system haptics & DND settings.
     val unlockId = state.newlyUnlocked?.id
+    var lastHapticUnlockId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(unlockId) {
-        if (unlockId != null && view.isHapticFeedbackEnabled) {
-            val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                HapticFeedbackConstants.CONFIRM
-            } else {
-                HapticFeedbackConstants.VIRTUAL_KEY
+        if (unlockId != null && unlockId != lastHapticUnlockId) {
+            lastHapticUnlockId = unlockId
+            if (view.isHapticFeedbackEnabled) {
+                val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    HapticFeedbackConstants.CONFIRM
+                } else {
+                    HapticFeedbackConstants.VIRTUAL_KEY
+                }
+                view.performHapticFeedback(constant)
             }
-            view.performHapticFeedback(constant)
         }
     }
 
@@ -252,7 +260,8 @@ private fun StatsTabBar(
                         .background(
                             if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else androidx.compose.ui.graphics.Color.Transparent,
                         )
-                        .clickable { onSelect(index) },
+                        .clickable(role = Role.Tab) { onSelect(index) }
+                        .semantics { this.selected = selected },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(

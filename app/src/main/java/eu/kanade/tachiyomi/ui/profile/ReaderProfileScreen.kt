@@ -97,12 +97,26 @@ internal class ReaderProfileScreen : Screen() {
         val useTwoPane = windowState.canShowTwoPane || windowState.hasVerticalHinge
 
         val profile = state.profile
-        var draftProfileId by rememberSaveable(profile?.id) { mutableStateOf(profile?.id ?: "") }
-        var draftName by rememberSaveable(profile?.id) { mutableStateOf(profile?.displayName.orEmpty()) }
-        var draftPersonaKey by rememberSaveable(profile?.id) { mutableStateOf(profile?.persona?.key ?: ReaderPersona.Fox.key) }
-        var draftCustomAvatarPath by rememberSaveable(profile?.id) { mutableStateOf(profile?.customAvatarPath) }
+        var draftProfileId by rememberSaveable { mutableStateOf("") }
+        var draftName by rememberSaveable { mutableStateOf("") }
+        var draftPersonaKey by rememberSaveable { mutableStateOf(ReaderPersona.Fox.key) }
+        var draftCustomAvatarPath by rememberSaveable { mutableStateOf<String?>(null) }
+        var pendingDraftAvatarPath by rememberSaveable { mutableStateOf<String?>(null) }
+        var avatarImportFailed by rememberSaveable { mutableStateOf(false) }
         var showEvolutionPreview by rememberSaveable { mutableStateOf(false) }
         var showAddFamilyDialog by rememberSaveable { mutableStateOf(false) }
+
+        androidx.compose.runtime.LaunchedEffect(profile?.id) {
+            val loaded = profile ?: return@LaunchedEffect
+            if (draftProfileId != loaded.id) {
+                draftProfileId = loaded.id
+                draftName = loaded.displayName
+                draftPersonaKey = loaded.persona.key
+                draftCustomAvatarPath = loaded.customAvatarPath
+                pendingDraftAvatarPath = null
+                avatarImportFailed = false
+            }
+        }
 
         val draftPersona = ReaderPersona.fromKey(draftPersonaKey)
         val currentDraft = profile?.let {
@@ -120,14 +134,23 @@ internal class ReaderProfileScreen : Screen() {
         ) { uri ->
             val targetId = profile?.id ?: return@rememberLauncherForActivityResult
             if (uri != null) {
-                val bytes = runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                }.getOrNull()
-                if (bytes != null && bytes.isNotEmpty()) {
-                    model.saveCustomAvatar(targetId, bytes) { savedPath ->
+                avatarImportFailed = false
+                model.importCustomAvatar(
+                    contentResolver = context.contentResolver,
+                    uri = uri,
+                    profileId = targetId,
+                    onSaved = { savedPath ->
+                        val previousPending = pendingDraftAvatarPath
+                        pendingDraftAvatarPath = savedPath
                         draftCustomAvatarPath = savedPath
-                    }
-                }
+                        if (previousPending != null && previousPending != savedPath) {
+                            model.discardDraftAvatar(previousPending)
+                        }
+                    },
+                    onRejected = {
+                        avatarImportFailed = true
+                    },
+                )
             }
         }
 
@@ -136,7 +159,11 @@ internal class ReaderProfileScreen : Screen() {
             topBar = { scrollBehavior ->
                 AppBar(
                     title = stringResource(MR.strings.reader_profile_title),
-                    navigateUp = navigator::pop,
+                    navigateUp = {
+                        pendingDraftAvatarPath?.let(model::discardDraftAvatar)
+                        pendingDraftAvatarPath = null
+                        navigator.pop()
+                    },
                     scrollBehavior = scrollBehavior,
                 )
             },
@@ -146,15 +173,21 @@ internal class ReaderProfileScreen : Screen() {
                         saving = state.saving,
                         saveEnabled = currentDraft.isNameValid && !state.saving,
                         onCancel = {
+                            pendingDraftAvatarPath?.let(model::discardDraftAvatar)
+                            pendingDraftAvatarPath = null
                             draftName = profile.displayName
                             draftPersonaKey = profile.persona.key
                             draftCustomAvatarPath = profile.customAvatarPath
+                            avatarImportFailed = false
                             model.clearSaveError()
                             navigator.pop()
                         },
                         onSave = {
                             val updated = currentDraft.applyTo(profile)
-                            model.save(updated) { navigator.pop() }
+                            model.save(updated) {
+                                pendingDraftAvatarPath = null
+                                navigator.pop()
+                            }
                         },
                     )
                 }
@@ -233,6 +266,8 @@ internal class ReaderProfileScreen : Screen() {
                         stageNumber = stage.stageNumber,
                         onSelect = {
                             draftPersonaKey = it.key
+                            pendingDraftAvatarPath?.let(model::discardDraftAvatar)
+                            pendingDraftAvatarPath = null
                             draftCustomAvatarPath = null
                         },
                     )
@@ -240,6 +275,13 @@ internal class ReaderProfileScreen : Screen() {
                         hasCustomPicture = !draftCustomAvatarPath.isNullOrBlank(),
                         onClick = { pickCustomPicture.launch("image/*") },
                     )
+                    if (avatarImportFailed) {
+                        Text(
+                            text = "Couldn’t import that image. Choose an image under 5 MB.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     if (state.saveFailed) {
                         Text(
                             text = stringResource(MR.strings.reader_profile_save_failed),

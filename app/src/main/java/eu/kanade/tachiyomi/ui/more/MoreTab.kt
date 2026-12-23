@@ -43,10 +43,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.i18n.*
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+
+private const val MILLIS_PER_DAY = 86_400_000L
 
 data object MoreTab : Tab {
 
@@ -73,6 +76,9 @@ data object MoreTab : Tab {
         val downloadQueueState by viewModel.downloadQueueState.collectAsState()
         val summary by viewModel.summaryState.collectAsState()
         val profileSnapshot by viewModel.profileState.collectAsState()
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            viewModel.refresh()
+        }
         MoreScreen(
             downloadQueueStateProvider = { downloadQueueState },
             profileSnapshot = profileSnapshot,
@@ -88,8 +94,8 @@ data object MoreTab : Tab {
             onClickStats = { navigator.push(StatsScreen()) },
             onClickReaderProfile = { navigator.push(ReaderProfileScreen()) },
             onClickBackupAndRestore = { navigator.push(SettingsScreen(SettingsScreen.Destination.DataAndStorage)) },
-            onClickAppearance = { navigator.push(SettingsScreen()) },
-            onClickReaderAndDisplay = { navigator.push(SettingsScreen()) },
+            onClickAppearance = { navigator.push(SettingsScreen(SettingsScreen.Destination.Appearance)) },
+            onClickReaderAndDisplay = { navigator.push(SettingsScreen(SettingsScreen.Destination.Reader)) },
             onClickDataAndStorage = { navigator.push(SettingsScreen(SettingsScreen.Destination.DataAndStorage)) },
             onClickAbout = { navigator.push(SettingsScreen(SettingsScreen.Destination.About)) },
         )
@@ -102,6 +108,7 @@ data object MoreTab : Tab {
 internal class MoreViewModel(
     private val downloadManager: DownloadManager,
     private val getLibraryManga: GetLibraryManga,
+    private val getHistory: GetHistory,
     private val profileStore: ReaderProfileStore,
     private val familyModeGate: FamilyModeGate,
     preferences: BasePreferences,
@@ -120,6 +127,10 @@ internal class MoreViewModel(
     val profileState: StateFlow<MoreProfileSnapshot> = _profileState.asStateFlow()
 
     init {
+        refresh()
+    }
+
+    fun refresh() {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val visibleLibrary = getLibraryManga.await()
@@ -133,10 +144,20 @@ internal class MoreViewModel(
                     downloadedChapters = downloaded,
                 )
                 val activeProfile = profileStore.read()
+                val readEpochDays = visibleLibrary
+                    .flatMap { manga -> runCatching { getHistory.await(manga.id) }.getOrDefault(emptyList()) }
+                    .mapNotNull { it.readAt?.time?.takeIf { at -> at > 0L }?.div(MILLIS_PER_DAY) }
+                val bestStreak = CompanionEvolution.computePersonalBestStreakDays(
+                    readEpochDays = readEpochDays,
+                    previousBest = activeProfile.personalBestStreakDays,
+                )
+                val earnedIds = activeProfile.earnedBadges.mapTo(mutableSetOf()) { it.id }
+                val badgeBonusXp = CompanionEvolution.badgeBonusXp(earnedIds)
                 val totalXp = CompanionEvolution.computeTotalXp(
                     chaptersRead = chaptersRead,
                     titlesCount = titles,
-                    personalBestStreakDays = activeProfile.personalBestStreakDays,
+                    personalBestStreakDays = bestStreak,
+                    badgeBonusXp = badgeBonusXp,
                 )
                 val xp = CompanionEvolution.xpProgress(totalXp)
                 val stage = CompanionEvolution.stageForLevel(activeProfile.persona, xp.level)
@@ -152,7 +173,7 @@ internal class MoreViewModel(
                     xpFraction = xp.fraction,
                     titlesCount = titles,
                     chaptersRead = chaptersRead,
-                    bestStreakDays = activeProfile.personalBestStreakDays,
+                    bestStreakDays = bestStreak,
                 )
             }
         }

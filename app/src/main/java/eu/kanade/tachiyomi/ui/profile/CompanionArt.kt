@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,37 +22,60 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import eu.kanade.tachiyomi.data.profile.ReaderPersona
 import java.io.File
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Engraved ink-and-gold medallion palette — strictly scoped to companion artwork
- * and circular milestone medallions per the InkCurl design system.
+ * Medallion palette derived strictly from the active MaterialTheme / archival paper
+ * color scheme tokens — zero hardcoded hex colors outside the theme system.
  */
-private object MedallionInk {
-    val GoldLight = Color(0xFFD4AF5A)
-    val GoldDeep = Color(0xFF8E6F2E)
-    val IvoryLine = Color(0xFFF2EFE9)
-    val ObsidianDisc = Color(0xFF141216)
-    val EmberGlow = Color(0xFF2D1712)
-    val MoonAura = Color(0xFF22202A)
+@Immutable
+private data class MedallionPalette(
+    val accentLight: Color,
+    val accentDeep: Color,
+    val lineLight: Color,
+    val disc: Color,
+    val stageWarmBg: Color,
+    val stageDeepBg: Color,
+    val lockedDisc: Color,
+    val lockedLine: Color,
+)
+
+@Composable
+private fun rememberMedallionPalette(): MedallionPalette {
+    val scheme = MaterialTheme.colorScheme
+    return remember(scheme) {
+        MedallionPalette(
+            accentLight = scheme.primary,
+            accentDeep = scheme.tertiary,
+            lineLight = scheme.surfaceContainerLowest,
+            disc = scheme.onSurface,
+            stageWarmBg = scheme.onPrimaryContainer,
+            stageDeepBg = scheme.inverseSurface,
+            lockedDisc = scheme.surfaceContainer,
+            lockedLine = scheme.outline,
+        )
+    }
 }
 
 /**
- * Displays either a private on-device custom picture or the engraved ink-and-gold
- * companion medallion whose linework flourishes evolve across stages 1..6.
- * Zero blur modifiers — safe on 6 GB TCL tablets.
+ * Displays either a private on-device custom picture (loaded asynchronously with bounded
+ * dimensions via Coil) or the engraved theme-tokenized companion medallion whose linework
+ * flourishes evolve across stages 1..6. Zero blur modifiers — safe on 6 GB TCL tablets.
  */
 @Composable
 internal fun CompanionMedallion(
@@ -62,28 +86,39 @@ internal fun CompanionMedallion(
     customAvatarPath: String? = null,
     locked: Boolean = false,
 ) {
-    val customBitmap = remember(customAvatarPath) {
-        customAvatarPath?.takeIf { File(it).isFile }?.let { path ->
-            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
-        }
-    }
+    val palette = rememberMedallionPalette()
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val sizePx = with(LocalDensity.current) { size.toPx().roundToInt().coerceAtLeast(1) }
     val ringBrush = if (locked) {
-        Brush.sweepGradient(listOf(MaterialTheme.colorScheme.outlineVariant, MaterialTheme.colorScheme.outline))
+        Brush.sweepGradient(listOf(scheme.outlineVariant, scheme.outline))
     } else {
-        Brush.linearGradient(listOf(MedallionInk.GoldLight, MedallionInk.GoldDeep, MedallionInk.GoldLight))
+        Brush.linearGradient(listOf(palette.accentLight, palette.accentDeep, palette.accentLight))
+    }
+    val hasCustomAvatar = !customAvatarPath.isNullOrBlank() && !locked
+    val avatarRequest = remember(context, customAvatarPath, sizePx) {
+        if (hasCustomAvatar) {
+            ImageRequest.Builder(context)
+                .data(File(customAvatarPath))
+                .size(sizePx)
+                .crossfade(false)
+                .build()
+        } else {
+            null
+        }
     }
 
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (locked) MaterialTheme.colorScheme.surfaceContainer else MedallionInk.ObsidianDisc)
+            .background(if (locked) palette.lockedDisc else palette.disc)
             .border(width = if (size >= 88.dp) 2.5.dp else 1.75.dp, brush = ringBrush, shape = CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (customBitmap != null && !locked) {
-            Image(
-                bitmap = customBitmap,
+        if (avatarRequest != null) {
+            AsyncImage(
+                model = avatarRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().clip(CircleShape),
@@ -92,19 +127,19 @@ internal fun CompanionMedallion(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val alpha = if (locked) 0.36f else 1f
                 scale(this.size.width / 64f, this.size.height / 64f, pivot = Offset.Zero) {
-                    drawStageBackdrop(stageNumber, locked)
+                    drawStageBackdrop(palette, stageNumber, locked)
                     // Inner engraved ring
                     drawCircle(
-                        color = (if (locked) Color.Gray else MedallionInk.GoldDeep).copy(alpha = 0.7f),
+                        color = (if (locked) palette.lockedLine else palette.accentDeep).copy(alpha = 0.7f),
                         radius = 27f,
                         center = Offset(32f, 32f),
                         style = Stroke(width = 1f),
                     )
                     when (persona) {
-                        ReaderPersona.Fox -> drawEngravedFox(stageNumber, alpha)
-                        ReaderPersona.Ninja -> drawEngravedNinja(stageNumber, alpha)
-                        ReaderPersona.Wizard -> drawEngravedWizard(stageNumber, alpha)
-                        ReaderPersona.Lantern -> drawEngravedLantern(stageNumber, alpha)
+                        ReaderPersona.Fox -> drawEngravedFox(palette, stageNumber, alpha)
+                        ReaderPersona.Ninja -> drawEngravedNinja(palette, stageNumber, alpha)
+                        ReaderPersona.Wizard -> drawEngravedWizard(palette, stageNumber, alpha)
+                        ReaderPersona.Lantern -> drawEngravedLantern(palette, stageNumber, alpha)
                     }
                 }
             }
@@ -120,6 +155,7 @@ internal fun MilestoneMedallion(
     modifier: Modifier = Modifier,
     size: Dp = 64.dp,
 ) {
+    val palette = rememberMedallionPalette()
     val activeAccent = MaterialTheme.colorScheme.primary
     val trackColor = MaterialTheme.colorScheme.outlineVariant
     Canvas(modifier = modifier.size(size)) {
@@ -132,7 +168,7 @@ internal fun MilestoneMedallion(
         if (unlocked) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(MedallionInk.GoldLight.copy(alpha = 0.92f), MedallionInk.GoldDeep),
+                    colors = listOf(palette.accentLight.copy(alpha = 0.92f), palette.accentDeep),
                     center = Offset(center.x - radius * 0.25f, center.y - radius * 0.25f),
                     radius = radius * 1.4f,
                 ),
@@ -140,13 +176,13 @@ internal fun MilestoneMedallion(
                 center = center,
             )
             drawCircle(
-                color = MedallionInk.ObsidianDisc.copy(alpha = 0.55f),
+                color = palette.disc.copy(alpha = 0.55f),
                 radius = radius * 0.80f,
                 center = center,
                 style = Stroke(width = 1.5.dp.toPx()),
             )
         } else {
-            drawCircle(color = MedallionInk.ObsidianDisc.copy(alpha = 0.45f), radius = radius, center = center)
+            drawCircle(color = palette.lockedDisc, radius = radius, center = center)
             drawArc(
                 color = trackColor,
                 startAngle = -90f,
@@ -169,7 +205,7 @@ internal fun MilestoneMedallion(
             }
         }
 
-        val glyphColor = if (unlocked) MedallionInk.ObsidianDisc else Color.Gray.copy(alpha = 0.7f)
+        val glyphColor = if (unlocked) palette.lineLight else palette.lockedLine.copy(alpha = 0.8f)
         scale(this.size.width / 64f, this.size.height / 64f, pivot = Offset.Zero) {
             when {
                 iconKind.contains("streak") -> {
@@ -185,7 +221,7 @@ internal fun MilestoneMedallion(
                 iconKind.contains("midnight") || iconKind.contains("evening") -> {
                     drawCircle(glyphColor, 9f, Offset(30f, 32f))
                     drawCircle(
-                        if (unlocked) MedallionInk.GoldLight else MedallionInk.ObsidianDisc,
+                        if (unlocked) palette.accentLight else palette.lockedDisc,
                         8f,
                         Offset(35f, 28f),
                     )
@@ -219,18 +255,18 @@ internal fun MilestoneMedallion(
     }
 }
 
-private fun DrawScope.drawStageBackdrop(stage: Int, locked: Boolean) {
+private fun DrawScope.drawStageBackdrop(palette: MedallionPalette, stage: Int, locked: Boolean) {
     val bg = when {
-        locked -> Color(0xFF1A191D)
-        stage >= 5 -> Color(0xFF1A1610)
-        stage >= 3 -> MedallionInk.MoonAura
-        stage == 2 -> MedallionInk.EmberGlow
-        else -> MedallionInk.ObsidianDisc
+        locked -> palette.lockedDisc
+        stage >= 5 -> palette.stageDeepBg
+        stage >= 3 -> palette.stageWarmBg
+        stage == 2 -> palette.stageWarmBg.copy(alpha = 0.88f)
+        else -> palette.disc
     }
     drawCircle(bg, radius = 32f, center = Offset(32f, 32f))
     if (!locked && stage >= 3) {
         // Moonlit crescent halo
-        drawCircle(MedallionInk.GoldLight.copy(alpha = 0.22f), radius = 16f, center = Offset(32f, 24f))
+        drawCircle(palette.accentLight.copy(alpha = 0.22f), radius = 16f, center = Offset(32f, 24f))
         drawCircle(bg, radius = 13f, center = Offset(37f, 21f))
     }
     if (!locked && stage >= 5) {
@@ -239,15 +275,15 @@ private fun DrawScope.drawStageBackdrop(stage: Int, locked: Boolean) {
             val angle = i * (Math.PI / 4.0)
             val px = 32f + (22f * cos(angle)).toFloat()
             val py = 32f + (22f * sin(angle)).toFloat()
-            drawCircle(MedallionInk.GoldLight.copy(alpha = 0.8f), radius = 1.1f, center = Offset(px, py))
+            drawCircle(palette.accentLight.copy(alpha = 0.8f), radius = 1.1f, center = Offset(px, py))
         }
     }
 }
 
-private fun DrawScope.drawEngravedFox(stage: Int, alpha: Float) {
-    val gold = MedallionInk.GoldLight.copy(alpha = alpha)
-    val ivory = MedallionInk.IvoryLine.copy(alpha = alpha)
-    val deep = MedallionInk.GoldDeep.copy(alpha = alpha)
+private fun DrawScope.drawEngravedFox(palette: MedallionPalette, stage: Int, alpha: Float) {
+    val gold = palette.accentLight.copy(alpha = alpha)
+    val ivory = palette.lineLight.copy(alpha = alpha)
+    val deep = palette.accentDeep.copy(alpha = alpha)
 
     // Unfurling tails (scales from 1 tail at stage 1 up to 7 ornate rays at stage 4+)
     val tailCount = when {
@@ -279,18 +315,18 @@ private fun DrawScope.drawEngravedFox(stage: Int, alpha: Float) {
     drawPath(head, deep, style = Stroke(width = 1.2f, join = StrokeJoin.Round))
     // Engraved forehead seal & eyes
     drawCircle(gold, radius = 1.6f, center = Offset(32f, 25f))
-    drawLine(MedallionInk.ObsidianDisc, Offset(27f, 29f), Offset(30f, 30.5f), 1.5f, StrokeCap.Round)
-    drawLine(MedallionInk.ObsidianDisc, Offset(37f, 29f), Offset(34f, 30.5f), 1.5f, StrokeCap.Round)
-    drawCircle(MedallionInk.ObsidianDisc, radius = 1.4f, center = Offset(32f, 35f))
+    drawLine(palette.disc, Offset(27f, 29f), Offset(30f, 30.5f), 1.5f, StrokeCap.Round)
+    drawLine(palette.disc, Offset(37f, 29f), Offset(34f, 30.5f), 1.5f, StrokeCap.Round)
+    drawCircle(palette.disc, radius = 1.4f, center = Offset(32f, 35f))
     // Body / shimenawa collar
     drawLine(gold, Offset(24f, 41f), Offset(40f, 41f), 2.2f, StrokeCap.Round)
     drawCircle(gold, radius = 2.4f, center = Offset(32f, 43.5f))
 }
 
-private fun DrawScope.drawEngravedNinja(stage: Int, alpha: Float) {
-    val gold = MedallionInk.GoldLight.copy(alpha = alpha)
-    val ivory = MedallionInk.IvoryLine.copy(alpha = alpha)
-    val deep = MedallionInk.GoldDeep.copy(alpha = alpha)
+private fun DrawScope.drawEngravedNinja(palette: MedallionPalette, stage: Int, alpha: Float) {
+    val gold = palette.accentLight.copy(alpha = alpha)
+    val ivory = palette.lineLight.copy(alpha = alpha)
+    val deep = palette.accentDeep.copy(alpha = alpha)
 
     // Crossed ink scrolls / katana hilt behind shoulders
     if (stage >= 2) {
@@ -306,7 +342,7 @@ private fun DrawScope.drawEngravedNinja(stage: Int, alpha: Float) {
         lineTo(22f, 42f)
         close()
     }
-    drawPath(hood, MedallionInk.ObsidianDisc)
+    drawPath(hood, palette.disc)
     drawPath(hood, gold, style = Stroke(width = 1.8f, join = StrokeJoin.Round))
     // Headband & eyes
     drawLine(gold, Offset(22f, 24f), Offset(42f, 24f), 2.2f, StrokeCap.Round)
@@ -323,10 +359,10 @@ private fun DrawScope.drawEngravedNinja(stage: Int, alpha: Float) {
     drawPath(scarf, gold, style = Stroke(width = 1.2f))
 }
 
-private fun DrawScope.drawEngravedWizard(stage: Int, alpha: Float) {
-    val gold = MedallionInk.GoldLight.copy(alpha = alpha)
-    val ivory = MedallionInk.IvoryLine.copy(alpha = alpha)
-    val deep = MedallionInk.GoldDeep.copy(alpha = alpha)
+private fun DrawScope.drawEngravedWizard(palette: MedallionPalette, stage: Int, alpha: Float) {
+    val gold = palette.accentLight.copy(alpha = alpha)
+    val ivory = palette.lineLight.copy(alpha = alpha)
+    val deep = palette.accentDeep.copy(alpha = alpha)
 
     // Hat brim & pointed crown
     val hat = Path().apply {
@@ -341,7 +377,7 @@ private fun DrawScope.drawEngravedWizard(stage: Int, alpha: Float) {
         lineTo(42f, 27f)
         close()
     }
-    drawPath(cone, MedallionInk.ObsidianDisc)
+    drawPath(cone, palette.disc)
     drawPath(cone, gold, style = Stroke(width = 1.8f, join = StrokeJoin.Round))
     drawPath(hat, deep)
     drawPath(hat, gold, style = Stroke(width = 1.5f))
@@ -363,10 +399,10 @@ private fun DrawScope.drawEngravedWizard(stage: Int, alpha: Float) {
     }
 }
 
-private fun DrawScope.drawEngravedLantern(stage: Int, alpha: Float) {
-    val gold = MedallionInk.GoldLight.copy(alpha = alpha)
-    val ivory = MedallionInk.IvoryLine.copy(alpha = alpha)
-    val deep = MedallionInk.GoldDeep.copy(alpha = alpha)
+private fun DrawScope.drawEngravedLantern(palette: MedallionPalette, stage: Int, alpha: Float) {
+    val gold = palette.accentLight.copy(alpha = alpha)
+    val ivory = palette.lineLight.copy(alpha = alpha)
+    val deep = palette.accentDeep.copy(alpha = alpha)
 
     if (stage >= 2) {
         drawCircle(gold.copy(alpha = alpha * 0.18f), radius = 20f, center = Offset(32f, 33f))

@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.ui.profile
 
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.zacsweers.metro.AppScope
@@ -22,10 +24,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.history.interactor.GetTotalReadDuration
 import tachiyomi.domain.manga.interactor.GetLibraryManga
+import java.io.ByteArrayOutputStream
+
+private const val MAX_AVATAR_BYTES = 5 * 1024 * 1024 // 5 MiB cap
+private const val MILLIS_PER_DAY = 86_400_000L
 
 @Inject
 @ViewModelKey
@@ -34,6 +42,7 @@ internal class ReaderProfileViewModel(
     private val store: ReaderProfileStore,
     private val getLibraryManga: GetLibraryManga,
     private val getTotalReadDuration: GetTotalReadDuration,
+    private val getHistory: GetHistory,
     private val familyModeGate: FamilyModeGate,
 ) : ViewModel() {
     data class State(
@@ -71,13 +80,23 @@ internal class ReaderProfileViewModel(
             // Family Mode: profile counts only eligible titles.
             val library = readLocal { getLibraryManga.await() }
                 ?.filter { familyModeGate.isVisible(it.manga) }
+                ?.distinctBy { it.id }
             val duration = readLocal { getTotalReadDuration.await() }
-            val bestStreak = active?.personalBestStreakDays ?: 0
+            val readEpochDays = library.orEmpty()
+                .flatMap { manga -> readLocal { getHistory.await(manga.id) }.orEmpty() }
+                .mapNotNull { it.readAt?.time?.takeIf { at -> at > 0L }?.div(MILLIS_PER_DAY) }
+            val bestStreak = CompanionEvolution.computePersonalBestStreakDays(
+                readEpochDays = readEpochDays,
+                previousBest = active?.personalBestStreakDays ?: 0,
+            )
             val stats = readerProfileExtendedStats(library, duration, bestStreak)
+            val earnedIds = active?.earnedBadges?.mapTo(mutableSetOf()) { it.id }.orEmpty()
+            val badgeBonusXp = CompanionEvolution.badgeBonusXp(earnedIds)
             val totalXp = CompanionEvolution.computeTotalXp(
                 chaptersRead = stats.libraryChaptersRead ?: 0L,
                 titlesCount = stats.titlesCount ?: 0,
                 personalBestStreakDays = bestStreak,
+                badgeBonusXp = badgeBonusXp,
             )
             mutableState.update {
                 it.copy(
@@ -121,19 +140,57 @@ internal class ReaderProfileViewModel(
         }
     }
 
-    fun saveCustomAvatar(profileId: String, bytes: ByteArray, onSaved: (String) -> Unit) {
+    fun importCustomAvatar(
+        contentResolver: ContentResolver,
+        uri: Uri,
+        profileId: String,
+        onSaved: (String) -> Unit,
+        onRejected: () -> Unit,
+    ) {
         viewModelScope.launch {
-            val path = readLocal { store.saveCustomAvatar(profileId, bytes) }
-            if (path != null) onSaved(path)
+            val path = readLocal {
+                withContext(Dispatchers.IO) {
+                    val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buffer = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            total += read
+                            if (total > MAX_AVATAR_BYTES) return@use null
+                            out.write(buffer, 0, read)
+                        }
+                        out.toByteArray().takeIf { it.isNotEmpty() }
+                    } ?: return@withContext null
+                    store.saveCustomAvatar(profileId, bytes)
+                }
+            }
+            if (path != null) {
+                onSaved(path)
+            } else {
+                onRejected()
+            }
+        }
+    }
+
+    fun discardDraftAvatar(path: String?) {
+        if (path.isNullOrBlank()) return
+        viewModelScope.launch {
+            readLocal { store.deleteAvatarIfUnused(path) }
         }
     }
 
     fun save(profile: ReaderProfile, onSaved: () -> Unit) {
         if (mutableState.value.saving || mutableState.value.profile == null) return
+        val previousAvatarPath = mutableState.value.profile?.customAvatarPath
         mutableState.update { it.copy(saving = true, saveFailed = false) }
         viewModelScope.launch {
             val saved = readLocal { store.save(profile) }
             val snapshot = if (saved != null) readLocal { store.readAll() } else null
+            if (saved != null && previousAvatarPath != null && previousAvatarPath != saved.customAvatarPath) {
+                readLocal { store.deleteAvatarIfUnused(previousAvatarPath) }
+            }
             mutableState.update {
                 it.copy(
                     profile = saved ?: it.profile,

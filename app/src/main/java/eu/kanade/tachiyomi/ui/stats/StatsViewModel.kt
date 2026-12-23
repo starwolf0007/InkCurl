@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.history.interactor.GetTotalReadDuration
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.library.service.LibraryPreferences
@@ -39,6 +40,8 @@ import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.model.Track
 import tachiyomi.source.local.isLocal
 
+private const val MILLIS_PER_DAY = 86_400_000L
+
 @Inject
 @ViewModelKey
 @ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
@@ -46,6 +49,7 @@ class StatsViewModel internal constructor(
     private val downloadManager: DownloadManager,
     private val getLibraryManga: GetLibraryManga,
     private val getTotalReadDuration: GetTotalReadDuration,
+    private val getHistory: GetHistory,
     private val getTracks: GetTracks,
     private val preferences: LibraryPreferences,
     private val trackerManager: TrackerManager,
@@ -100,10 +104,17 @@ class StatsViewModel internal constructor(
             )
 
             val profile = profileStore.read()
+            val readEpochDays = distinctLibraryManga
+                .flatMap { manga -> runCatching { getHistory.await(manga.id) }.getOrDefault(emptyList()) }
+                .mapNotNull { it.readAt?.time?.takeIf { at -> at > 0L }?.div(MILLIS_PER_DAY) }
+            val bestStreak = CompanionEvolution.computePersonalBestStreakDays(
+                readEpochDays = readEpochDays,
+                previousBest = profile.personalBestStreakDays,
+            )
             val extendedStats = readerProfileExtendedStats(
                 library = distinctLibraryManga,
                 durationMillis = totalReadDuration,
-                personalBestStreakDays = profile.personalBestStreakDays,
+                personalBestStreakDays = bestStreak,
             )
             val genreCount = distinctLibraryManga
                 .flatMap { it.manga.genre.orEmpty() }
@@ -119,7 +130,7 @@ class StatsViewModel internal constructor(
             val milestoneStatuses = CompanionEvolution.evaluateMilestones(
                 chaptersRead = readChapterCount,
                 titlesCount = distinctLibraryManga.size,
-                personalBestStreakDays = profile.personalBestStreakDays,
+                personalBestStreakDays = bestStreak,
                 genreCount = genreCount,
                 authorCount = authorCount,
                 readDurationMinutes = totalReadDuration / 60_000L,
@@ -133,23 +144,25 @@ class StatsViewModel internal constructor(
             } else {
                 profile.earnedBadges
             }
-            val badgeBonusXp = milestoneStatuses
-                .filter { status -> updatedBadges.any { it.id == status.definition.id } }
-                .sumOf { it.definition.xpReward }
+            val updatedBadgeIds = updatedBadges.mapTo(mutableSetOf()) { it.id }
+            val badgeBonusXp = CompanionEvolution.badgeBonusXp(updatedBadgeIds)
             val totalXp = CompanionEvolution.computeTotalXp(
                 chaptersRead = readChapterCount,
                 titlesCount = distinctLibraryManga.size,
-                personalBestStreakDays = profile.personalBestStreakDays,
+                personalBestStreakDays = bestStreak,
                 badgeBonusXp = badgeBonusXp,
             )
-            if (freshUnlocks.isNotEmpty() || totalXp != profile.totalXp) {
+            if (freshUnlocks.isNotEmpty() || totalXp != profile.totalXp || bestStreak != profile.personalBestStreakDays) {
                 runCatching {
-                    profileStore.save(
-                        profile.copy(
+                    profileStore.updateProgression(profile.id) { current ->
+                        val mergedIds = current.earnedBadges.mapTo(mutableSetOf()) { it.id }
+                        val newToAdd = updatedBadges.filter { it.id !in mergedIds }
+                        current.copy(
+                            personalBestStreakDays = maxOf(current.personalBestStreakDays, bestStreak),
                             totalXp = totalXp,
-                            earnedBadges = updatedBadges,
-                        ),
-                    )
+                            earnedBadges = current.earnedBadges + newToAdd,
+                        )
+                    }
                 }
             }
 
@@ -165,19 +178,20 @@ class StatsViewModel internal constructor(
                 currentLevelXp = xp.currentLevelXp,
                 nextLevelXpRequired = xp.nextLevelXpRequired,
                 xpFraction = xp.fraction,
-                bestStreakDays = profile.personalBestStreakDays,
+                bestStreakDays = bestStreak,
                 favoriteGenres = extendedStats.favoriteGenres,
                 favoriteAuthors = extendedStats.favoriteAuthors,
                 favoriteArtists = extendedStats.favoriteArtists,
             )
             val milestoneItems = milestoneStatuses.map { status ->
+                val retainedUnlocked = status.unlocked || status.definition.id in updatedBadgeIds
                 StatsMilestoneItem(
                     id = status.definition.id,
                     title = status.definition.title,
                     subtitle = status.definition.subtitle,
                     isStoryMoment = status.definition.category == MilestoneCategory.STORY_MOMENT,
-                    unlocked = status.unlocked,
-                    progressFraction = status.progressFraction,
+                    unlocked = retainedUnlocked,
+                    progressFraction = if (retainedUnlocked) 1f else status.progressFraction,
                     currentValue = status.currentValue,
                     targetValue = status.definition.targetValue,
                     xpReward = status.definition.xpReward,

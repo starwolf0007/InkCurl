@@ -188,6 +188,10 @@ internal object CompanionEvolution {
         )
     }
 
+    /** Returns total bonus XP for previously earned milestone IDs. */
+    fun badgeBonusXp(earnedBadgeIds: Set<String>): Long =
+        MILESTONES.filter { it.id in earnedBadgeIds }.sumOf { it.xpReward }
+
     /** Returns milestones newly unlocked relative to [alreadyEarnedIds]. */
     fun newlyUnlocked(
         statuses: List<MilestoneStatus>,
