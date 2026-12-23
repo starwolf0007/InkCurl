@@ -102,9 +102,13 @@ class CrashRecoveryPolicyTest {
         // can kill the process without calling finish or the exception handler.
         val now = 1_000_000L + 2_000L
         CrashRecoveryPolicy.shouldOfferRecovery(snapshot(), now) shouldBe false
+    }
+
+    @Test
+    fun `classic renderer interrupted session alone is not a crash either`() {
         CrashRecoveryPolicy.shouldOfferRecovery(
             snapshot().copy(viewerMode = "LEFT_TO_RIGHT/CLASSIC"),
-            now,
+            1_002_000L,
         ) shouldBe false
     }
 
