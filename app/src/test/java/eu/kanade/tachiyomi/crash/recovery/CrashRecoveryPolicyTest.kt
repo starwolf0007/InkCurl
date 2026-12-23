@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.crash.recovery
 
+import eu.kanade.tachiyomi.crash.recovery.CrashRecoveryPolicy.ExitEvidence
+import eu.kanade.tachiyomi.crash.recovery.CrashRecoveryPolicy.ExitRecord
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 
@@ -79,21 +81,22 @@ class CrashRecoveryPolicyTest {
     }
 
     @Test
-    fun `recovery is offered only for a recent unclean exit with a resume target`() {
+    fun `recovery is offered only for a recent confirmed crash with a resume target`() {
         val now = 1_000_000L + 5 * 60 * 1000L
-        CrashRecoveryPolicy.shouldOfferRecovery(snapshot(), now) shouldBe true
+        CrashRecoveryPolicy.shouldOfferRecovery(snapshot(), now, ExitEvidence.CRASH) shouldBe true
 
         // Older than the 10-minute window: history, not an offer.
         CrashRecoveryPolicy.shouldOfferRecovery(
             snapshot(),
             1_000_000L + CrashRecoveryPolicy.RECENT_CRASH_WINDOW_MS + 1,
+            ExitEvidence.CRASH,
         ) shouldBe false
 
         // Clean exit: nothing to recover.
-        CrashRecoveryPolicy.shouldOfferRecovery(snapshot(cleanExit = true), now) shouldBe false
+        CrashRecoveryPolicy.shouldOfferRecovery(snapshot(cleanExit = true), now, ExitEvidence.CRASH) shouldBe false
 
         // No snapshot at all.
-        CrashRecoveryPolicy.shouldOfferRecovery(null, now) shouldBe false
+        CrashRecoveryPolicy.shouldOfferRecovery(null, now, ExitEvidence.CRASH) shouldBe false
     }
 
     @Test
@@ -110,6 +113,72 @@ class CrashRecoveryPolicyTest {
             snapshot().copy(viewerMode = "LEFT_TO_RIGHT/CLASSIC"),
             1_002_000L,
         ) shouldBe false
+    }
+
+    @Test
+    fun `intentional and resource terminations never trigger a crash sheet`() {
+        val saved = snapshot().copy(crashRecordedAtUtc = 1_000_000L)
+        val now = 1_002_000L
+        CrashRecoveryPolicy.shouldOfferRecovery(saved, now, ExitEvidence.INTENTIONAL) shouldBe false
+        CrashRecoveryPolicy.shouldOfferRecovery(saved, now, ExitEvidence.SYSTEM_INTERRUPTION) shouldBe false
+    }
+
+    @Test
+    fun `explicit recent crash marker is recovery evidence when exit history is absent`() {
+        val now = 1_002_000L
+        val saved = snapshot().copy(crashRecordedAtUtc = 1_000_000L)
+        CrashRecoveryPolicy.shouldOfferRecovery(saved, now) shouldBe true
+        CrashRecoveryPolicy.shouldOfferRecovery(saved, now, ExitEvidence.SAME_PROCESS) shouldBe true
+        CrashRecoveryPolicy.shouldOfferRecovery(saved.copy(cleanExit = true), now) shouldBe false
+        CrashRecoveryPolicy.shouldOfferRecovery(saved.copy(crashRecordedAtUtc = 1L), 2_000_000L) shouldBe false
+    }
+
+    @Test
+    fun `exit history ignores stale wrong process and wrong pid records`() {
+        val saved = snapshot().copy(processId = 7775)
+        val records = listOf(
+            ExitRecord(7775, "app:worker", 1_001_000L, ExitEvidence.CRASH),
+            ExitRecord(7775, "app", 999_999L, ExitEvidence.CRASH),
+            ExitRecord(3333, "app", 1_001_000L, ExitEvidence.CRASH),
+            ExitRecord(7775, "app", 1_003_000L, ExitEvidence.CRASH),
+            ExitRecord(9999, "app", 1_001_000L, ExitEvidence.CRASH),
+        )
+        CrashRecoveryPolicy.classifyExit(saved, 1_002_000L, 9999, "app", records) shouldBe ExitEvidence.UNKNOWN
+        CrashRecoveryPolicy.classifyExit(saved, 1_002_000L, 7775, "app", records) shouldBe ExitEvidence.SAME_PROCESS
+        val matching = records + ExitRecord(7775, "app", 1_001_100L, ExitEvidence.CRASH)
+        CrashRecoveryPolicy.classifyExit(saved, 1_002_000L, 9999, "app", matching) shouldBe ExitEvidence.CRASH
+        val intentional = matching + ExitRecord(7775, "app", 1_001_200L, ExitEvidence.INTENTIONAL)
+        CrashRecoveryPolicy.classifyExit(saved, 1_002_000L, 9999, "app", intentional) shouldBe ExitEvidence.INTENTIONAL
+    }
+
+    @Test
+    fun `legacy snapshots retain unknown fields and correlate only recent main process exits`() {
+        val legacy = ReaderSessionSnapshotCodec.decode(
+            """{"mangaId":42,"chapterId":7,"cleanExit":false,"timestampUtc":1000000,"futureField":"keep"}""",
+        ) as ReaderSessionSnapshotCodec.ParseResult.Ok
+        legacy.snapshot.processId shouldBe 0
+        legacy.snapshot.crashRecordedAtUtc shouldBe 0L
+        CrashRecoveryPolicy.shouldOfferRecovery(legacy.snapshot, 1_002_000L) shouldBe false
+        CrashRecoveryPolicy.classifyExit(
+            legacy.snapshot, 1_002_000L, 9999, "app",
+            listOf(ExitRecord(7775, "app", 1_001_000L, ExitEvidence.INTENTIONAL)),
+        ) shouldBe ExitEvidence.INTENTIONAL
+        val roundTrip = ReaderSessionSnapshotCodec.decode(
+            ReaderSessionSnapshotCodec.encode(legacy.snapshot.copy(processId = 7775, crashRecordedAtUtc = 1_000_000L)),
+        ) as ReaderSessionSnapshotCodec.ParseResult.Ok
+        roundTrip.snapshot.processId shouldBe 7775
+        roundTrip.snapshot.crashRecordedAtUtc shouldBe 1_000_000L
+        roundTrip.snapshot.unknownFields shouldBe legacy.snapshot.unknownFields
+    }
+
+    @Test
+    fun `android exit reasons distinguish real failures and resource kills`() {
+        ReaderExitEvidence.mapReason(android.app.ApplicationExitInfo.REASON_USER_REQUESTED) shouldBe ExitEvidence.INTENTIONAL
+        ReaderExitEvidence.mapReason(android.app.ApplicationExitInfo.REASON_PACKAGE_UPDATED) shouldBe ExitEvidence.INTENTIONAL
+        ReaderExitEvidence.mapReason(android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE) shouldBe ExitEvidence.SYSTEM_INTERRUPTION
+        ReaderExitEvidence.mapReason(android.app.ApplicationExitInfo.REASON_CRASH) shouldBe ExitEvidence.CRASH
+        ReaderExitEvidence.mapReason(android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) shouldBe ExitEvidence.CRASH
+        ReaderExitEvidence.mapReason(android.app.ApplicationExitInfo.REASON_ANR) shouldBe ExitEvidence.CRASH
     }
 
     @Test

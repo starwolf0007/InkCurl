@@ -107,12 +107,12 @@ class CrashReportWriter(private val reportsDir: File) {
 
         /**
          * Note for a report synthesized at export time because no crash file
-         * was written: the death happened below the Java layer, so there is
-         * no stack trace to show and the blank sections are expected, not lost.
+         * was written: no exception is available and the reader state alone
+         * cannot identify the reason for termination.
          */
         const val FALLBACK_REPORT_NOTE = "No exception was captured. This report was synthesized at " +
-            "export time because no crash file was written — the process most likely died below " +
-            "the Java layer (native crash or system process kill), so no Java stack trace exists."
+            "export time from the reader snapshot and available exit evidence. " +
+            "It does not establish a native crash or renderer fault."
 
         fun reportsDir(context: android.content.Context): File = File(context.filesDir, "crash_reports")
 

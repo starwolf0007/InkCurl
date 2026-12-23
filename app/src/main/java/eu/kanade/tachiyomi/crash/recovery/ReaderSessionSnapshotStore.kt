@@ -49,6 +49,15 @@ class ReaderSessionSnapshotStore(private val snapshotFile: File) {
         }
     }
 
+    /** Serialize initialization and updates with the crash handler. */
+    fun saveOrUpdate(transform: (ReaderSessionSnapshot?) -> ReaderSessionSnapshot): ReaderSessionSnapshot {
+        synchronized(LOCK) {
+            val updated = transform(loadLocked())
+            writeAtomically(ReaderSessionSnapshotCodec.encode(updated))
+            return updated
+        }
+    }
+
     private fun loadLocked(): ReaderSessionSnapshot? {
         if (!snapshotFile.exists()) return null
         val raw = try {

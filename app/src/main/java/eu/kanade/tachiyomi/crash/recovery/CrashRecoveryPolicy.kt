@@ -19,12 +19,52 @@ object CrashRecoveryPolicy {
 
     enum class RecoveryAction { RESUME, RESUME_SAFE_2D }
 
-    /** Show the recovery sheet only for a recent, unclean exit with somewhere to resume to. */
-    fun shouldOfferRecovery(snapshot: ReaderSessionSnapshot?, nowUtc: Long): Boolean {
+    enum class ExitEvidence { UNKNOWN, SAME_PROCESS, INTENTIONAL, SYSTEM_INTERRUPTION, CRASH }
+
+    data class ExitRecord(
+        val processId: Int,
+        val processName: String,
+        val timestampUtc: Long,
+        val evidence: ExitEvidence,
+    )
+
+    /** Correlate only the old reader's actual process and a subsequent exit.
+     * Legacy snapshots without a PID can use a recent main-process exit.
+     */
+    fun classifyExit(
+        snapshot: ReaderSessionSnapshot,
+        nowUtc: Long,
+        currentPid: Int,
+        mainProcessName: String,
+        records: List<ExitRecord>,
+    ): ExitEvidence {
+        if (snapshot.processId > 0 && snapshot.processId == currentPid) return ExitEvidence.SAME_PROCESS
+        return records.asSequence()
+            .filter { it.processName == mainProcessName && it.processId != currentPid }
+            .filter { snapshot.processId <= 0 || it.processId == snapshot.processId }
+            .filter { it.timestampUtc in snapshot.timestampUtc..nowUtc }
+            .maxByOrNull { it.timestampUtc }
+            ?.evidence ?: ExitEvidence.UNKNOWN
+    }
+
+    /** A live/paused snapshot is a resume position, not crash evidence. */
+    fun shouldOfferRecovery(
+        snapshot: ReaderSessionSnapshot?,
+        nowUtc: Long,
+        evidence: ExitEvidence = ExitEvidence.UNKNOWN,
+    ): Boolean {
         if (snapshot == null || snapshot.cleanExit) return false
         if (snapshot.mangaId <= 0L || snapshot.chapterId <= 0L) return false
         val age = nowUtc - snapshot.timestampUtc
-        return age in 0..RECENT_CRASH_WINDOW_MS
+        if (age !in 0..RECENT_CRASH_WINDOW_MS) return false
+        return when (evidence) {
+            ExitEvidence.INTENTIONAL, ExitEvidence.SYSTEM_INTERRUPTION -> false
+            ExitEvidence.CRASH -> true
+            ExitEvidence.UNKNOWN, ExitEvidence.SAME_PROCESS ->
+                snapshot.crashRecordedAtUtc > 0L &&
+                    snapshot.crashRecordedAtUtc <= snapshot.timestampUtc &&
+                    nowUtc - snapshot.crashRecordedAtUtc in 0..RECENT_CRASH_WINDOW_MS
+        }
     }
 
     /**
