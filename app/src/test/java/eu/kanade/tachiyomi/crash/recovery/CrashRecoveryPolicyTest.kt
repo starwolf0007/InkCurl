@@ -182,6 +182,19 @@ class CrashRecoveryPolicyTest {
     }
 
     @Test
+    fun `unrelated app crashes cannot reopen a completed reader`() {
+        val completed = snapshot(cleanExit = true).copy(processId = 7775)
+        CrashRecoveryPolicy.recordCrash(completed, 7775, 1_002_000L, true) shouldBe completed
+        val active = completed.copy(cleanExit = false)
+        CrashRecoveryPolicy.recordCrash(active, 9999, 1_002_000L, true) shouldBe active
+        val crashed = CrashRecoveryPolicy.recordCrash(active, 7775, 1_002_000L, true)
+        crashed.crashRecordedAtUtc shouldBe 1_002_000L
+        crashed.consecutiveWebGpuCrashes shouldBe 1
+        crashed.lastCrashInWebGpu shouldBe true
+        CrashRecoveryPolicy.shouldOfferRecovery(crashed, 1_003_000L) shouldBe true
+    }
+
+    @Test
     fun `webgpu attribution follows stack frames and thread names`() {
         val webGpuCrash = RuntimeException("boom").apply {
             stackTrace = arrayOf(

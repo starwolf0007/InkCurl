@@ -95,6 +95,27 @@ object CrashRecoveryPolicy {
         else -> previous
     }
 
+    /** Never turn a completed or unrelated reader session into a crash resume target. */
+    fun recordCrash(
+        snapshot: ReaderSessionSnapshot,
+        processId: Int,
+        nowUtc: Long,
+        inWebGpu: Boolean,
+    ): ReaderSessionSnapshot {
+        if (snapshot.cleanExit || snapshot.processId != processId) return snapshot
+        return snapshot.copy(
+            cleanExit = false,
+            crashRecordedAtUtc = nowUtc,
+            consecutiveWebGpuCrashes = nextConsecutiveWebGpuCrashes(
+                previous = snapshot.consecutiveWebGpuCrashes,
+                crashedInWebGpu = inWebGpu,
+                cleanRenderOrExit = false,
+            ),
+            lastCrashInWebGpu = inWebGpu,
+            timestampUtc = nowUtc,
+        )
+    }
+
     /** Heuristic attribution: the dying thread or any stack frame names the WebGPU stack. */
     fun isWebGpuCrash(threadName: String?, throwable: Throwable?): Boolean {
         if (threadName != null && threadName.contains("webgpu", ignoreCase = true)) return true

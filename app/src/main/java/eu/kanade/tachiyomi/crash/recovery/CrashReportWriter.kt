@@ -111,7 +111,7 @@ class CrashReportWriter(private val reportsDir: File) {
          * cannot identify the reason for termination.
          */
         const val FALLBACK_REPORT_NOTE = "No exception was captured. This report was synthesized at " +
-            "export time from the reader snapshot and available exit evidence. " +
+            "export time from the reader snapshot. " +
             "It does not establish a native crash or renderer fault."
 
         fun reportsDir(context: android.content.Context): File = File(context.filesDir, "crash_reports")
