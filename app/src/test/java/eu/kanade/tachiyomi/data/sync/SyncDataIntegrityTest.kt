@@ -118,6 +118,55 @@ class SyncDataIntegrityTest {
         store.writeCount shouldBe 1
     }
 
+    @Test
+    fun `queued open honours backoff installed by preceding failed sync`() = runTest {
+        val store = GatedSyncStore(unavailable = true)
+        val device = TestDevice(
+            store = store,
+            books = listOf(book(id = 1, url = "book-1", favoriteAt = FAV)),
+            appScope = backgroundScope,
+        )
+        device.manager.nowMillis = { T_BASE }
+        val gate = CompletableDeferred<Unit>()
+        store.nextReadGate = gate
+        store.nextReadEntered = CompletableDeferred()
+
+        val first = async { device.manager.syncNow() }
+        store.nextReadEntered!!.await()
+        device.manager.onReaderProgressSaved()
+        val queued = async { device.manager.syncOnOpen() }
+        runCurrent()
+
+        gate.complete(Unit)
+        first.await() shouldBe SyncManager.Outcome.FOLDER_UNAVAILABLE
+        queued.await() shouldBe null
+        store.readCount shouldBe 1
+    }
+
+    @Test
+    fun `queued background flush honours backoff installed while waiting for mutex`() = runTest {
+        val store = GatedSyncStore(unavailable = true)
+        val device = TestDevice(
+            store = store,
+            books = listOf(book(id = 1, url = "book-1", favoriteAt = FAV)),
+            appScope = backgroundScope,
+        )
+        device.manager.nowMillis = { T_BASE }
+        val gate = CompletableDeferred<Unit>()
+        store.nextReadGate = gate
+        store.nextReadEntered = CompletableDeferred()
+
+        device.manager.onReaderProgressSaved()
+        device.manager.onAppBackground()
+        store.nextReadEntered!!.await()
+        device.manager.onAppBackground()
+        runCurrent()
+
+        gate.complete(Unit)
+        runCurrent()
+        store.readCount shouldBe 1
+    }
+
     // endregion
 
     // region 2. Concurrent phone & tablet updates + conflict-retry DB consistency
@@ -272,6 +321,88 @@ class SyncDataIntegrityTest {
         advanceTimeBy(10_001L)
         runCurrent()
         store.readCount shouldBe 2
+    }
+
+    @Test
+    fun `reader save after final freshness read survives deferred chapter batch apply`() = runTest {
+        val store = GatedSyncStore(
+            content = SyncFileCodec.encode(
+                SyncFileData(
+                    chapters = listOf(
+                        SyncChapterEntry(
+                            mangaId = 1,
+                            url = "c1",
+                            read = false,
+                            lastPageRead = 5,
+                            readAt = Instant.ofEpochMilli(T_BASE + 20_000).toString(),
+                            bookmark = false,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val device = TestDevice(
+            store = store,
+            books = listOf(book(id = 1, url = "manga-1", favoriteAt = FAV)),
+            chapters = listOf(chapter(id = 11, mangaId = 1, url = "c1", page = 1)),
+            histories = listOf(history(11, Instant.ofEpochMilli(T_BASE))),
+            appScope = backgroundScope,
+        )
+        device.manager.nowMillis = { T_BASE + 30_000 }
+
+        // The hook runs at the repository batch boundary, after the manager
+        // has already checked its snapshot. A reader write here must win.
+        var raced = false
+        device.chapterRepo.beforeNextBatchUpdate = {
+            raced = true
+            device.chapterRepo.chapters[11] = device.chapterRepo.chapters.getValue(11)
+                .copy(read = true, lastPageRead = 20)
+            device.manager.onReaderProgressSaved()
+        }
+        device.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+
+        raced shouldBe true
+        device.chapterRepo.chapters.getValue(11).lastPageRead shouldBe 20L
+        device.chapterRepo.chapters.getValue(11).read shouldBe true
+    }
+
+    @Test
+    fun `local library re-add during publication survives a stale remote tombstone`() = runTest {
+        val store = GatedSyncStore()
+        val phone = TestDevice(
+            store = store,
+            books = listOf(book(id = 1, url = "series-x", favoriteAt = FAV)),
+            appScope = backgroundScope,
+        )
+        val tablet = TestDevice(
+            store = store,
+            books = listOf(book(id = 1, url = "series-x", favoriteAt = FAV)),
+            appScope = backgroundScope,
+        )
+        phone.manager.nowMillis = { T_BASE }
+        tablet.manager.nowMillis = { T_BASE }
+        phone.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+        tablet.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+
+        tablet.manager.nowMillis = { T_DELETE }
+        tablet.mangaRepo.books[1] = tablet.mangaRepo.books.getValue(1).copy(favoriteAt = null)
+        tablet.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+
+        phone.manager.nowMillis = { T_CONFLICT_RETRY }
+        val gate = CompletableDeferred<Unit>()
+        store.nextWriteGate = gate
+        store.nextWriteEntered = CompletableDeferred()
+        val pass = async { phone.manager.syncNow() }
+        store.nextWriteEntered!!.await()
+
+        // This newer local membership is not in the outgoing snapshot.
+        phone.mangaRepo.books[1] = phone.mangaRepo.books.getValue(1).copy(favoriteAt = T_READD)
+        gate.complete(Unit)
+        pass.await() shouldBe SyncManager.Outcome.SUCCESS
+
+        phone.mangaRepo.books.getValue(1).favoriteAt shouldBe T_READD
+        phone.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+        store.decoded().manga.single { it.url == "series-x" }.favoriteAt shouldBe T_READD
     }
 
     // endregion
@@ -791,7 +922,14 @@ class SyncDataIntegrityTest {
                 lastPageRead = chapterUpdate.lastPageRead ?: cur.lastPageRead,
             )
         }
-        override suspend fun updateAll(chapterUpdates: List<ChapterUpdate>) = chapterUpdates.forEach { update(it) }
+        var beforeNextBatchUpdate: (() -> Unit)? = null
+
+        override suspend fun updateAll(chapterUpdates: List<ChapterUpdate>) {
+            val hook = beforeNextBatchUpdate
+            beforeNextBatchUpdate = null
+            hook?.invoke()
+            chapterUpdates.forEach { update(it) }
+        }
         override suspend fun getChapterByMangaId(mangaId: Long, applyScanlatorFilter: Boolean): List<Chapter> =
             chapters.values.filter { it.mangaId == mangaId }
         override suspend fun getChapterById(id: Long): Chapter? = chapters[id]
