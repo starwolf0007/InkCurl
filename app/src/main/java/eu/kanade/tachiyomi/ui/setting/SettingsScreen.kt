@@ -38,6 +38,8 @@ class SettingsScreen(
                     Destination.About.id -> AboutScreen
                     Destination.DataAndStorage.id -> SettingsDataScreen
                     Destination.Tracking.id -> SettingsTrackingScreen
+                    Destination.Appearance.id -> SettingsAppearanceScreen
+                    Destination.Reader.id -> eu.kanade.presentation.more.settings.screen.SettingsReaderScreen
                     else -> SettingsMainScreen
                 },
                 onBackPressed = null,
@@ -59,6 +61,8 @@ class SettingsScreen(
                     Destination.About.id -> AboutScreen
                     Destination.DataAndStorage.id -> SettingsDataScreen
                     Destination.Tracking.id -> SettingsTrackingScreen
+                    Destination.Appearance.id -> SettingsAppearanceScreen
+                    Destination.Reader.id -> eu.kanade.presentation.more.settings.screen.SettingsReaderScreen
                     else -> SettingsAppearanceScreen
                 },
                 onBackPressed = null,
@@ -83,5 +87,7 @@ class SettingsScreen(
         data object About : Destination(0)
         data object DataAndStorage : Destination(1)
         data object Tracking : Destination(2)
+        data object Appearance : Destination(3)
+        data object Reader : Destination(4)
     }
 }
