@@ -222,6 +222,10 @@ open class WebGpuViewer(
     @Volatile
     private var destroyed = false
 
+    /** True while [ReaderActivity] is stopped; pauses decode, downloads, and JaNai leases. */
+    @Volatile
+    private var backgrounded = false
+
     private val pageCache = LinkedHashMap<PageKey, ViewerPage>()
 
     // Processed LIFO - last added is highest priority.
@@ -381,6 +385,7 @@ open class WebGpuViewer(
      * Must be called while holding lock.
      */
     private fun queueForDecode(page: ViewerReaderPage, prioritize: Boolean = false) {
+        if (destroyed || backgrounded) return
         // Already has a decoded image
         if (page.isDecoded) return
 
@@ -411,7 +416,7 @@ open class WebGpuViewer(
                 while (!destroyed) {
                     // Popped, vetted and marked under one acquisition - no window for an eviction.
                     val page = synchronized(lock) {
-                        while (decodeQueue.isEmpty()) {
+                        while (decodeQueue.isEmpty() || backgrounded) {
                             if (destroyed) return@launch
                             lock.wait()
                         }
@@ -1877,15 +1882,15 @@ open class WebGpuViewer(
     }
 
     private fun ensureJaNaiViewerLease(): JaNaiPageUpscaler.JaNaiViewerToken? {
-        if (destroyed) return null
+        if (destroyed || backgrounded) return null
         val token = synchronized(jaNaiLeaseLock) {
-            if (destroyed) {
+            if (destroyed || backgrounded) {
                 null
             } else {
                 jaNaiViewerLease ?: jaNaiUpscaler.acquireViewer().also { jaNaiViewerLease = it }
             }
         }
-        if (destroyed) {
+        if (destroyed || backgrounded) {
             releaseJaNaiViewerLease()
             return null
         }
@@ -1979,6 +1984,44 @@ open class WebGpuViewer(
         return true
     }
 
+    /**
+     * Pauses background decode, download, and JaNai ONNX work when [ReaderActivity] stops
+     * so the process does not burn CPU or retain ORT sessions while backgrounded.
+     */
+    fun onActivityStop() {
+        if (destroyed || backgrounded) return
+        backgrounded = true
+        // Release JaNai lease outside lock to prevent lock inversion with session/workspace locks.
+        releaseJaNaiViewerLease()
+        synchronized(lock) {
+            decodeQueue.forEach { if (it.state == PageState.QUEUED) it.state = PageState.IDLE }
+            decodeQueue.clear()
+            loadJobs.values.forEach { it.cancel() }
+            loadJobs.clear()
+            watchJobs.values.forEach { it.cancel() }
+            watchJobs.clear()
+            pageCache.values.forEach {
+                if (it is ViewerReaderPage && it.state == PageState.LOADING) {
+                    it.state = PageState.IDLE
+                }
+            }
+            lock.notifyAll()
+        }
+    }
+
+    /** Resumes preloading and JaNai lease when [ReaderActivity] returns to the foreground. */
+    fun onActivityStart() {
+        if (destroyed || !backgrounded) return
+        backgrounded = false
+        if (config.janaiPageUpscaling) {
+            ensureJaNaiViewerLease()
+        }
+        synchronized(lock) {
+            lock.notifyAll()
+        }
+        currentPage?.let { preloadPages(it) }
+    }
+
     override fun destroy() {
         // Before the interrupt: taken mid-decode, only the flag stops the worker parking.
         destroyed = true
@@ -2062,6 +2105,10 @@ open class WebGpuViewer(
 
     /** Downloads [page] if needed, then re-queues it for decode once ready. */
     private fun startPageLoad(page: ViewerReaderPage) {
+        if (destroyed || backgrounded) {
+            synchronized(lock) { if (pageInCache(page)) page.state = PageState.IDLE }
+            return
+        }
         val loader = page.page.chapter.pageLoader ?: run {
             synchronized(lock) { if (pageInCache(page)) page.state = PageState.IDLE }
             return
@@ -2207,7 +2254,7 @@ open class WebGpuViewer(
 
         stream.use { input ->
             synchronized(lock) {
-                if (!pageInCache(page) || page.isDecoded || page.streaming) {
+                if (destroyed || backgrounded || !pageInCache(page) || page.isDecoded || page.streaming) {
                     if (pageInCache(page)) page.state = PageState.IDLE
                     return
                 }
@@ -2220,7 +2267,7 @@ open class WebGpuViewer(
             }
 
             val rawBytes = input.readBytes()
-            if (destroyed || !synchronized(lock) { pageInCache(page) }) {
+            if (destroyed || backgrounded || !synchronized(lock) { pageInCache(page) }) {
                 synchronized(lock) { if (pageInCache(page)) page.state = PageState.IDLE }
                 return
             }
@@ -2248,9 +2295,14 @@ open class WebGpuViewer(
             }
 
             val viewerToken = ensureJaNaiViewerLease()
+            if (destroyed || backgrounded) {
+                synchronized(lock) { if (pageInCache(page)) page.state = PageState.IDLE }
+                return
+            }
             val pageIdentity = buildJaNaiPageIdentity(activity.viewModel.manga, page.page)
             val isCancelled = {
                 destroyed ||
+                    backgrounded ||
                     !config.janaiPageUpscaling ||
                     Thread.currentThread().isInterrupted ||
                     synchronized(lock) { !pageInCache(page) || page.isDecoded || page.streaming }
@@ -2318,6 +2370,7 @@ open class WebGpuViewer(
                     // original bytes. Only pages that are gone, decoded, or no
                     // longer wanted take the discard path below.
                     val stillNeeded = !destroyed &&
+                        !backgrounded &&
                         !Thread.currentThread().isInterrupted &&
                         synchronized(lock) {
                             pageInCache(page) && !page.isDecoded && !page.streaming
@@ -2367,7 +2420,7 @@ open class WebGpuViewer(
 
     /** Decodes [page] while it downloads; on failure the whole-file decode takes over. */
     private fun startStreamDecode(page: ViewerReaderPage, live: DownloadStream) {
-        if (config.janaiPageUpscaling) return
+        if (destroyed || backgrounded || config.janaiPageUpscaling) return
         synchronized(lock) {
             if (!pageInCache(page) || page.isDecoded || page.streamedFrom?.get() === live) return
             page.streamedFrom = WeakReference(live)
@@ -2392,9 +2445,11 @@ open class WebGpuViewer(
                         var fedAt = 0L
                         // Blocks for new bytes: decoding again on none only repeats work.
                         buildPage(page, dec, streaming = true) {
-                            if (fed) return@buildPage false
+                            if (fed || destroyed || backgrounded) return@buildPage false
                             while (reader.available() == 0 && !reader.ended) {
-                                if (!synchronized(lock) { pageInCache(page) }) return@buildPage false
+                                if (destroyed || backgrounded || !synchronized(lock) { pageInCache(page) }) {
+                                    return@buildPage false
+                                }
                                 reader.await(1, STREAM_WAIT_MS)
                             }
                             val gap = fedAt + STREAM_BATCH_MS - SystemClock.uptimeMillis()
@@ -3087,6 +3142,7 @@ open class WebGpuViewer(
     }
 
     protected fun preloadPages(page: ViewerPage) {
+        if (destroyed || backgrounded) return
         // page may be a stale copy - resolve the live cache entry.
         val key = pageKey(page)
         val cachedPage = synchronized(lock) { findInCache(key) } ?: return

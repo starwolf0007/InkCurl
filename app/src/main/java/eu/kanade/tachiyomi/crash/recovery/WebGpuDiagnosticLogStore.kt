@@ -56,14 +56,33 @@ class WebGpuDiagnosticLogStore(
             } catch (_: Exception) {
                 return emptyList()
             }
-            // Stable sort by the recording clock: sink deliveries from
-            // concurrent threads can land adjacent lines out of order, and
-            // the monotonic timestamps restore true recording order (the
-            // clock is since-boot, so this holds across process restarts;
-            // ties and post-reboot entries keep file order).
-            return lines.mapNotNull { decodeLine(it) }
-                .sortedBy { it.monotonicMs }
-                .takeLast(maxEntries)
+            // Group entries into boot segments: when monotonicMs drops by more
+            // than REBOOT_DROP_THRESHOLD_MS relative to the current segment's
+            // high-water mark, a device reboot reset the clock. Sorting only
+            // within each segment preserves out-of-order concurrent sink
+            // deliveries on the same boot while keeping newer-boot entries at
+            // the tail.
+            val decoded = lines.mapNotNull { decodeLine(it) }
+            val ordered = ArrayList<WebGpuDiagnosticRingBuffer.Entry>(decoded.size)
+            val currentSegment = ArrayList<WebGpuDiagnosticRingBuffer.Entry>()
+            var segmentMaxMs = Long.MIN_VALUE
+            for (entry in decoded) {
+                if (currentSegment.isNotEmpty() &&
+                    entry.monotonicMs + REBOOT_DROP_THRESHOLD_MS < segmentMaxMs
+                ) {
+                    ordered.addAll(currentSegment.sortedBy { it.monotonicMs })
+                    currentSegment.clear()
+                    segmentMaxMs = Long.MIN_VALUE
+                }
+                currentSegment.add(entry)
+                if (entry.monotonicMs > segmentMaxMs) {
+                    segmentMaxMs = entry.monotonicMs
+                }
+            }
+            if (currentSegment.isNotEmpty()) {
+                ordered.addAll(currentSegment.sortedBy { it.monotonicMs })
+            }
+            return ordered.takeLast(maxEntries)
         }
     }
 
@@ -127,6 +146,7 @@ class WebGpuDiagnosticLogStore(
 
     companion object {
         const val MAX_ENTRIES = 256
+        const val REBOOT_DROP_THRESHOLD_MS = 10_000L
         const val FILE_NAME = "webgpu_diagnostic_breadcrumbs.jsonl"
 
         fun fromContext(context: android.content.Context): WebGpuDiagnosticLogStore =

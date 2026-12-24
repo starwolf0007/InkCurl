@@ -38,6 +38,8 @@ data class ReaderSessionSnapshot(
     val timestampUtc: Long = 0L,
     /** True when the most recent crash was attributed to the WebGPU viewer. */
     val lastCrashInWebGpu: Boolean = false,
+    /** OS PID of the process that wrote this snapshot (0 when unavailable or written by an older build). */
+    val processPid: Int = 0,
     @Transient
     val unknownFields: Map<String, JsonElement> = emptyMap(),
 ) {

@@ -1160,8 +1160,18 @@ class JaNaiPageUpscalerPipelineTest {
         refRuntime.sessionsCreated shouldBe 1
         token1.close()
         refRuntime.closedSessionsCount shouldBe 0
+        refUpscaler.hasCachedWorkspaceForTest() shouldBe true
         token2.close()
         refRuntime.closedSessionsCount shouldBe 1
+        refUpscaler.hasCachedWorkspaceForTest() shouldBe false
+        // Re-acquiring after full release creates a fresh session and succeeds cleanly.
+        val token3 = refUpscaler.acquireViewer()
+        refUpscaler.maybeUpscaleBytes(null, VALID_PNG_BYTES, constrainedBudget, viewerToken = token3)
+            .shouldBeInstanceOf<JaNaiUpscaleOutcome.Upscaled>()
+        refRuntime.sessionsCreated shouldBe 2
+        token3.close()
+        refRuntime.closedSessionsCount shouldBe 2
+        refUpscaler.hasCachedWorkspaceForTest() shouldBe false
 
         // release(waitForActiveRuns = true) waits until in-flight session.run finishes & closes session
         val inside = CountDownLatch(1)

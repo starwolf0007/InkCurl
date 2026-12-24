@@ -26,6 +26,7 @@ class InkCurlCrashHandler(
     private val reportWriter: CrashReportWriter,
     private val previousHandler: Thread.UncaughtExceptionHandler?,
     private val nowUtc: () -> Long = { System.currentTimeMillis() },
+    private val currentProcessPid: () -> Int = { safeCurrentProcessPid() },
 ) : Thread.UncaughtExceptionHandler {
 
     override fun uncaughtException(thread: Thread, exception: Throwable) {
@@ -41,6 +42,7 @@ class InkCurlCrashHandler(
     /** Synchronous flush, also callable from the Dawn device-lost path. Never throws. */
     fun flushCrash(threadName: String, throwable: Throwable?) {
         val now = nowUtc()
+        val pid = currentProcessPid()
         val inWebGpu = CrashRecoveryPolicy.isWebGpuCrash(threadName, throwable)
         val snapshot = snapshotStore.update { current ->
             current.copy(
@@ -52,12 +54,14 @@ class InkCurlCrashHandler(
                 ),
                 lastCrashInWebGpu = inWebGpu,
                 timestampUtc = now,
+                processPid = if (pid > 0) pid else current.processPid,
             )
         } ?: ReaderSessionSnapshot(
             cleanExit = false,
             consecutiveWebGpuCrashes = if (inWebGpu) 1 else 0,
             lastCrashInWebGpu = inWebGpu,
             timestampUtc = now,
+            processPid = pid,
         )
         reportWriter.writeCrashReport(
             epochMs = now,
@@ -71,6 +75,12 @@ class InkCurlCrashHandler(
     companion object {
         @Volatile
         private var installed: InkCurlCrashHandler? = null
+
+        private fun safeCurrentProcessPid(): Int = try {
+            android.os.Process.myPid()
+        } catch (_: Throwable) {
+            0
+        }
 
         fun install(context: Context) {
             if (installed != null) return

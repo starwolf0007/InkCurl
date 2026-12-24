@@ -130,4 +130,74 @@ class CrashReportWriterTest {
         val markdown = CrashReportWriter.renderMarkdown(report.toString(), "1.8.40")
         markdown shouldContain "Consecutive WebGPU crashes: 0"
     }
+
+    @Test
+    fun `latestReportForSession ignores stale crash files from earlier sessions`(@TempDir dir: File) {
+        val writer = CrashReportWriter(dir)
+        writer.writeCrashReport(
+            epochMs = 1_000_000L,
+            threadName = "main",
+            throwable = RuntimeException("old"),
+            snapshot = null,
+            ringEntries = emptyList(),
+        )
+        // Session starts well after the old crash (> 30s pre-tolerance).
+        writer.latestReportForSession(snapshotTimestampUtc = 1_200_000L) shouldBe null
+
+        // A crash written right after the snapshot matches.
+        writer.writeCrashReport(
+            epochMs = 1_202_000L,
+            threadName = "main",
+            throwable = RuntimeException("current"),
+            snapshot = null,
+            ringEntries = emptyList(),
+        )
+        writer.latestReportForSession(snapshotTimestampUtc = 1_200_000L)?.name shouldBe "crash_1202000.json"
+    }
+
+    @Test
+    fun `markdown export renders processPid and OS process exit info`() {
+        val writer = CrashReportWriter(File("unused"))
+        val snapshot = ReaderSessionSnapshot(
+            mangaId = 17L,
+            chapterId = 1L,
+            pageIndex = 68,
+            viewerMode = "LEFT_TO_RIGHT/WEBGPU",
+            postureBucket = ReaderPostureBucket.TABLET_WIDE,
+            cleanExit = false,
+            consecutiveWebGpuCrashes = 0,
+            timestampUtc = 1_798_068_190_770L,
+            processPid = 7775,
+        )
+        val exit = ProcessExitSummary(
+            pid = 7775,
+            processName = "app.foldchiyomi.foss.dev",
+            reason = ProcessExitReason.EXCESSIVE_RESOURCE_USAGE,
+            reasonCode = ProcessExitReason.EXCESSIVE_RESOURCE_USAGE.code,
+            status = 0,
+            importance = 400,
+            timestampUtc = 1_798_068_192_000L,
+            pssKb = 512L * 1024L,
+            rssKb = 1_900L * 1024L,
+            description = "excessive cpu 231730 during 300050 dur=300826 limit=25",
+        )
+        val report = writer.buildReport(
+            epochMs = 1_798_068_190_770L,
+            threadName = "export",
+            throwable = null,
+            snapshot = snapshot,
+            ringEntries = emptyList(),
+            fallbackNote = CrashReportWriter.FALLBACK_REPORT_NOTE,
+            processExit = exit,
+        )
+
+        val markdown = CrashReportWriter.renderMarkdown(report.toString(), "1.8.45")
+        markdown shouldContain "- Process PID: 7775"
+        markdown shouldContain "## OS process exit info"
+        markdown shouldContain "- PID: 7775"
+        markdown shouldContain "EXCESSIVE_RESOURCE_USAGE (code=9, status=0)"
+        markdown shouldContain "- Importance: 400"
+        markdown shouldContain "- RSS: 1900 MB (PSS: 512 MB)"
+        markdown shouldContain "excessive cpu 231730"
+    }
 }

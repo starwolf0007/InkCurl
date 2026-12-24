@@ -29,6 +29,7 @@ class CrashReportWriter(private val reportsDir: File) {
         snapshot: ReaderSessionSnapshot?,
         ringEntries: List<WebGpuDiagnosticRingBuffer.Entry>,
         fallbackNote: String? = null,
+        processExit: ProcessExitSummary? = null,
     ): File? {
         return try {
             reportsDir.mkdirs()
@@ -36,7 +37,7 @@ class CrashReportWriter(private val reportsDir: File) {
             file.writeText(
                 json.encodeToString(
                     JsonElement.serializer(),
-                    buildReport(epochMs, threadName, throwable, snapshot, ringEntries, fallbackNote),
+                    buildReport(epochMs, threadName, throwable, snapshot, ringEntries, fallbackNote, processExit),
                 ),
             )
             prune()
@@ -53,6 +54,7 @@ class CrashReportWriter(private val reportsDir: File) {
         snapshot: ReaderSessionSnapshot?,
         ringEntries: List<WebGpuDiagnosticRingBuffer.Entry>,
         fallbackNote: String? = null,
+        processExit: ProcessExitSummary? = null,
     ): JsonObject = buildJsonObject {
         put("epochMs", epochMs)
         put("thread", threadName)
@@ -67,6 +69,25 @@ class CrashReportWriter(private val reportsDir: File) {
         put("crashInWebGpu", CrashRecoveryPolicy.isWebGpuCrash(threadName, throwable))
         if (snapshot != null) {
             put("sessionSnapshot", json.parseToJsonElement(ReaderSessionSnapshotCodec.encode(snapshot)))
+        }
+        if (processExit != null) {
+            put(
+                "processExit",
+                buildJsonObject {
+                    put("pid", processExit.pid)
+                    put("processName", processExit.processName)
+                    put("reason", processExit.reason.name)
+                    put("reasonCode", processExit.reasonCode)
+                    put("status", processExit.status)
+                    put("importance", processExit.importance)
+                    put("timestampUtc", processExit.timestampUtc)
+                    put("pssKb", processExit.pssKb)
+                    put("rssKb", processExit.rssKb)
+                    if (processExit.description != null) {
+                        put("description", processExit.description)
+                    }
+                },
+            )
         }
         put(
             "webgpuDiagnostics",
@@ -99,8 +120,27 @@ class CrashReportWriter(private val reportsDir: File) {
 
     fun latestReport(): File? = reportFiles().lastOrNull()
 
+    /**
+     * Returns the newest `crash_<epoch>.json` belonging to [snapshotTimestampUtc]'s
+     * session window, preventing an older unrelated crash file from being attached
+     * to a later synthesized export.
+     */
+    fun latestReportForSession(
+        snapshotTimestampUtc: Long,
+        windowMs: Long = CrashRecoveryPolicy.RECENT_CRASH_WINDOW_MS,
+    ): File? {
+        if (snapshotTimestampUtc <= 0L) return latestReport()
+        val start = snapshotTimestampUtc - SESSION_REPORT_PRE_TOLERANCE_MS
+        val end = snapshotTimestampUtc + windowMs
+        return reportFiles().asReversed().firstOrNull { file ->
+            val epoch = file.name.removePrefix("crash_").removeSuffix(".json").toLongOrNull()
+            epoch != null && epoch in start..end
+        }
+    }
+
     companion object {
         const val MAX_REPORTS = 5
+        const val SESSION_REPORT_PRE_TOLERANCE_MS = 30_000L
 
         /** Note rendered when a report legitimately has no exception (e.g. a Dawn device-lost flush). */
         const val NO_EXCEPTION_NOTE = "No exception was captured for this report."
@@ -136,6 +176,9 @@ class CrashReportWriter(private val reportsDir: File) {
             val snapshot = root["sessionSnapshot"] as? JsonObject
             fun snap(name: String): String =
                 (snapshot?.get(name) as? kotlinx.serialization.json.JsonPrimitive)?.content ?: ""
+            val processExit = root["processExit"] as? JsonObject
+            fun exitField(name: String): String =
+                (processExit?.get(name) as? kotlinx.serialization.json.JsonPrimitive)?.content ?: ""
             val diagnostics = root["webgpuDiagnostics"] as? kotlinx.serialization.json.JsonArray
             return buildString {
                 appendLine("# InkCurl crash report")
@@ -158,6 +201,26 @@ class CrashReportWriter(private val reportsDir: File) {
                     appendLine("- Clean exit: ${snap("cleanExit")}")
                     appendLine("- Consecutive WebGPU crashes: ${snap("consecutiveWebGpuCrashes")}")
                     appendLine("- Snapshot time (UTC epoch ms): ${snap("timestampUtc")}")
+                    val processPid = snap("processPid")
+                    if (processPid.isNotBlank() && processPid != "0") {
+                        appendLine("- Process PID: $processPid")
+                    }
+                }
+                if (processExit != null) {
+                    val rssMb = (exitField("rssKb").toLongOrNull() ?: 0L) / 1024L
+                    val pssMb = (exitField("pssKb").toLongOrNull() ?: 0L) / 1024L
+                    val description = exitField("description")
+                    appendLine()
+                    appendLine("## OS process exit info")
+                    appendLine()
+                    appendLine("- PID: ${exitField("pid")}")
+                    appendLine("- Reason: ${exitField("reason")} (code=${exitField("reasonCode")}, status=${exitField("status")})")
+                    appendLine("- Importance: ${exitField("importance")}")
+                    appendLine("- RSS: $rssMb MB (PSS: $pssMb MB)")
+                    appendLine("- Exit time (UTC epoch ms): ${exitField("timestampUtc")}")
+                    if (description.isNotBlank()) {
+                        appendLine("- Description: $description")
+                    }
                 }
                 appendLine()
                 appendLine("## Exception")

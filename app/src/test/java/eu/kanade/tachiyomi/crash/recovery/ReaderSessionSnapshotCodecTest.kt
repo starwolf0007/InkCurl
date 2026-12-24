@@ -26,6 +26,7 @@ class ReaderSessionSnapshotCodecTest {
         consecutiveWebGpuCrashes = 2,
         timestampUtc = 1_799_999_999_000L,
         lastCrashInWebGpu = true,
+        processPid = 20610,
     )
 
     @Test
@@ -33,6 +34,7 @@ class ReaderSessionSnapshotCodecTest {
         val decoded = ReaderSessionSnapshotCodec.decode(ReaderSessionSnapshotCodec.encode(full))
 
         decoded shouldBe ReaderSessionSnapshotCodec.ParseResult.Ok(full)
+        (decoded as ReaderSessionSnapshotCodec.ParseResult.Ok).snapshot.unknownFields shouldBe emptyMap()
     }
 
     @Test
@@ -45,6 +47,7 @@ class ReaderSessionSnapshotCodecTest {
 
         encoded shouldContain "\"consecutiveWebGpuCrashes\": 0"
         encoded shouldContain "\"lastCrashInWebGpu\": false"
+        encoded shouldContain "\"processPid\": 0"
         ReaderSessionSnapshotCodec.decode(encoded) shouldBe
             ReaderSessionSnapshotCodec.ParseResult.Ok(defaults)
     }

@@ -129,18 +129,19 @@ class ReaderActivity : BaseActivity() {
     }
 
     // Crash recovery (Anchor 1): the session snapshot store, written on page
-    // turn / chapter switch / posture switch / onPause. Writes run on a
-    // single-threaded dispatcher so page-turn writes cannot overtake each other.
+    // turn / chapter switch / posture switch / onPause via the process-wide
+    // FIFO writer so onDestroy() cannot cancel a pending cleanExit=true write.
     private val sessionSnapshotStore by lazy {
         eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore.fromContext(applicationContext)
     }
-    private val snapshotWriteScope = kotlinx.coroutines.CoroutineScope(
-        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO.limitedParallelism(1),
-    )
 
-    private var cachedSessionSnapshot: eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshot? = null
+    @Volatile
+    private var exitingCleanly = false
 
-    private fun persistReaderSnapshot(cleanExit: Boolean) {
+    private var isActivityStarted = false
+
+    private fun persistReaderSnapshot(cleanExit: Boolean, resetWebGpuCrashGuard: Boolean = false) {
+        if (!cleanExit && (exitingCleanly || isFinishing)) return
         val state = viewModel.state.value
         val mangaId = viewModel.mangaId
         val chapterId = state.currentChapter?.chapter?.id ?: -1L
@@ -158,8 +159,12 @@ class ReaderActivity : BaseActivity() {
                 "/CLASSIC"
             }
         val pageIndex = (state.currentPage - 1).coerceAtLeast(0)
-        snapshotWriteScope.launch {
-            val previous = cachedSessionSnapshot ?: sessionSnapshotStore.load()
+        val nowUtc = System.currentTimeMillis()
+        val pid = android.os.Process.myPid()
+        val store = sessionSnapshotStore
+        val shouldResetGuard = cleanExit || resetWebGpuCrashGuard
+        eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore.enqueueWrite {
+            val previous = store.load()
             val nextSnapshot = eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshot(
                 mangaId = mangaId,
                 chapterId = chapterId,
@@ -167,17 +172,17 @@ class ReaderActivity : BaseActivity() {
                 viewerMode = viewerMode,
                 postureBucket = posture,
                 cleanExit = cleanExit,
-                consecutiveWebGpuCrashes = if (cleanExit) {
+                consecutiveWebGpuCrashes = if (shouldResetGuard) {
                     0
                 } else {
                     previous?.consecutiveWebGpuCrashes ?: 0
                 },
-                timestampUtc = System.currentTimeMillis(),
-                lastCrashInWebGpu = if (cleanExit) false else previous?.lastCrashInWebGpu ?: false,
+                timestampUtc = nowUtc,
+                lastCrashInWebGpu = if (shouldResetGuard) false else previous?.lastCrashInWebGpu ?: false,
+                processPid = pid,
                 unknownFields = previous?.unknownFields ?: emptyMap(),
             )
-            cachedSessionSnapshot = nextSnapshot
-            sessionSnapshotStore.save(nextSnapshot)
+            store.save(nextSnapshot)
         }
     }
 
@@ -341,18 +346,11 @@ class ReaderActivity : BaseActivity() {
             .map { Triple(it.currentPage, it.currentChapter?.chapter?.id, it.viewer?.javaClass?.name) }
             .distinctUntilChanged()
             .onEach { (currentPage, _, _) ->
-                persistReaderSnapshot(cleanExit = false)
                 val viewer = viewModel.state.value.viewer
-                if (currentPage >= 1 &&
+                val resetGuard = currentPage >= 1 &&
                     (viewer is WebGpuViewer ||
                         viewer is eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewerContinuous)
-                ) {
-                    snapshotWriteScope.launch {
-                        sessionSnapshotStore.update {
-                            it.copy(consecutiveWebGpuCrashes = 0, lastCrashInWebGpu = false)
-                        }
-                    }
-                }
+                persistReaderSnapshot(cleanExit = false, resetWebGpuCrashGuard = resetGuard)
             }
             .launchIn(lifecycleScope)
 
@@ -496,7 +494,6 @@ class ReaderActivity : BaseActivity() {
      * Called when the activity is destroyed. Cleans up the viewer, configuration and any view.
      */
     override fun onDestroy() {
-        snapshotWriteScope.cancel()
         super.onDestroy()
         viewModel.state.value.viewer?.destroy()
         config = null
@@ -504,14 +501,35 @@ class ReaderActivity : BaseActivity() {
         readingModeToast?.cancel()
     }
 
+    override fun onStart() {
+        super.onStart()
+        isActivityStarted = true
+        (viewModel.state.value.viewer as? WebGpuViewer)?.onActivityStart()
+    }
+
     override fun onPause() {
         viewModel.saveHistory()
-        // Crash recovery (Anchor 1): snapshot on onPause, session still live.
-        persistReaderSnapshot(cleanExit = false)
+        // Crash recovery (Anchor 1): preserve cleanExit=true when finishing so
+        // onPause() does not overwrite finish()'s snapshot back to false.
+        when (
+            eu.kanade.tachiyomi.crash.recovery.CrashRecoveryPolicy.resolvePauseCleanExit(
+                isFinishing = isFinishing,
+                alreadyExitingCleanly = exitingCleanly,
+            )
+        ) {
+            true -> {
+                exitingCleanly = true
+                persistReaderSnapshot(cleanExit = true)
+            }
+            false -> persistReaderSnapshot(cleanExit = false)
+            null -> {}
+        }
         super.onPause()
     }
 
     override fun onStop() {
+        isActivityStarted = false
+        (viewModel.state.value.viewer as? WebGpuViewer)?.onActivityStop()
         viewModel.flushPendingProgress()
         super.onStop()
     }
@@ -563,7 +581,10 @@ class ReaderActivity : BaseActivity() {
      */
     override fun finish() {
         // Crash recovery (Anchor 1): leaving the reader deliberately is a clean exit.
-        persistReaderSnapshot(cleanExit = true)
+        if (!exitingCleanly) {
+            exitingCleanly = true
+            persistReaderSnapshot(cleanExit = true)
+        }
         viewModel.onActivityFinish()
         super.finish()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -772,6 +793,9 @@ class ReaderActivity : BaseActivity() {
             binding.viewerContainer.removeAllViews()
         }
         viewModel.onViewerLoaded(newViewer)
+        if (!isActivityStarted) {
+            (newViewer as? WebGpuViewer)?.onActivityStop()
+        }
         (newViewer as? WebGpuViewer)?.onFoldStateChanged(latestFoldState)
         updateViewerInset(readerPreferences.fullscreen.get(), readerPreferences.drawUnderCutout.get())
         binding.viewerContainer.addView(newViewer.getView())

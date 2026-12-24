@@ -101,4 +101,23 @@ class WebGpuDiagnosticLogStoreTest {
         persisted shouldBe buffer.snapshot()
         persisted.map { it.label } shouldBe listOf("shader", "tile-uniform")
     }
+
+    @Test
+    fun `post-reboot clock reset keeps newer boot entries at the tail while sorting within each boot`(@TempDir dir: File) {
+        val file = File(dir, WebGpuDiagnosticLogStore.FILE_NAME)
+        val store = WebGpuDiagnosticLogStore(file)
+        // Boot 1 (out-of-order concurrent sink delivery within same boot, < 10s apart).
+        store.append(entry(589_077_500L, "boot1-late"))
+        store.append(entry(589_077_336L, "boot1-early"))
+        // Boot 2 after device reboot (monotonic clock reset far below segmentMaxMs).
+        store.append(entry(30_567_954L, "boot2-late"))
+        store.append(entry(30_565_894L, "boot2-early"))
+
+        store.readEntries().map { it.label } shouldBe listOf(
+            "boot1-early",
+            "boot1-late",
+            "boot2-early",
+            "boot2-late",
+        )
+    }
 }

@@ -17,15 +17,88 @@ object CrashRecoveryPolicy {
     /** Consecutive WebGPU crashes at/above which Safe 2D becomes the default. */
     const val SAFE_MODE_CRASH_THRESHOLD: Int = 2
 
+    /** Android `RunningAppProcessInfo.IMPORTANCE_CACHED` (background/empty process). */
+    const val IMPORTANCE_CACHED: Int = 400
+
     enum class RecoveryAction { RESUME, RESUME_SAFE_2D }
 
-    /** Show the recovery sheet only for a recent, unclean exit with somewhere to resume to. */
-    fun shouldOfferRecovery(snapshot: ReaderSessionSnapshot?, nowUtc: Long): Boolean {
+    /**
+     * Returns true when an OS-recorded process exit is intentional or routine
+     * background housekeeping rather than a crash or resource kill.
+     */
+    fun isNonCrashExit(exit: ProcessExitSummary): Boolean = when (exit.reason) {
+        ProcessExitReason.EXIT_SELF,
+        ProcessExitReason.USER_REQUESTED,
+        ProcessExitReason.USER_STOPPED,
+        ProcessExitReason.PACKAGE_UPDATED,
+        ProcessExitReason.PACKAGE_STATE_CHANGE,
+        ProcessExitReason.PERMISSION_CHANGE,
+        ProcessExitReason.FREEZER,
+        -> true
+        ProcessExitReason.OTHER -> exit.importance >= IMPORTANCE_CACHED
+        ProcessExitReason.UNKNOWN,
+        ProcessExitReason.SIGNALED,
+        ProcessExitReason.LOW_MEMORY,
+        ProcessExitReason.CRASH,
+        ProcessExitReason.CRASH_NATIVE,
+        ProcessExitReason.ANR,
+        ProcessExitReason.INITIALIZATION_FAILURE,
+        ProcessExitReason.EXCESSIVE_RESOURCE_USAGE,
+        ProcessExitReason.DEPENDENCY_DIED,
+        -> false
+    }
+
+    /** Show the recovery sheet only for a recent, unclean exit from a different process that was not a routine exit. */
+    fun shouldOfferRecovery(
+        snapshot: ReaderSessionSnapshot?,
+        nowUtc: Long,
+        currentProcessPid: Int = 0,
+        exitSummary: ProcessExitSummary? = null,
+    ): Boolean {
         if (snapshot == null || snapshot.cleanExit) return false
         if (snapshot.mangaId <= 0L || snapshot.chapterId <= 0L) return false
+        if (isSameProcess(snapshot, currentProcessPid)) return false
         val age = nowUtc - snapshot.timestampUtc
-        return age in 0..RECENT_CRASH_WINDOW_MS
+        if (age !in 0..RECENT_CRASH_WINDOW_MS) return false
+        if (exitSummary != null && !snapshot.lastCrashInWebGpu && isNonCrashExit(exitSummary)) return false
+        return true
     }
+
+    /**
+     * True when a persisted unclean snapshot from a prior process should be
+     * marked clean silently (expired past the recovery window or explained by
+     * a non-crash OS exit), so stale state does not linger.
+     */
+    fun shouldClearStaleUncleanSnapshot(
+        snapshot: ReaderSessionSnapshot?,
+        nowUtc: Long,
+        currentProcessPid: Int = 0,
+        exitSummary: ProcessExitSummary? = null,
+    ): Boolean {
+        if (snapshot == null || snapshot.cleanExit) return false
+        if (isSameProcess(snapshot, currentProcessPid)) return false
+        val age = nowUtc - snapshot.timestampUtc
+        val expired = age !in 0..RECENT_CRASH_WINDOW_MS
+        val explainedNonCrash = exitSummary != null && !snapshot.lastCrashInWebGpu && isNonCrashExit(exitSummary)
+        return expired || explainedNonCrash
+    }
+
+    /**
+     * Maps `ReaderActivity.onPause()` state to the snapshot's `cleanExit` write:
+     * `true` to mark a finishing exit clean, `false` for a normal pause, or
+     * `null` to skip writing and avoid clobbering an already-queued clean exit.
+     */
+    fun resolvePauseCleanExit(
+        isFinishing: Boolean,
+        alreadyExitingCleanly: Boolean,
+    ): Boolean? = when {
+        isFinishing && !alreadyExitingCleanly -> true
+        isFinishing || alreadyExitingCleanly -> null
+        else -> false
+    }
+
+    private fun isSameProcess(snapshot: ReaderSessionSnapshot, currentProcessPid: Int): Boolean =
+        snapshot.processPid > 0 && currentProcessPid > 0 && snapshot.processPid == currentProcessPid
 
     /**
      * Safe 2D is highlighted when the crash loop guard has tripped: enough

@@ -709,6 +709,8 @@ class JaNaiPageUpscaler internal constructor(
         }
     }
 
+    internal fun hasCachedWorkspaceForTest(): Boolean = synchronized(workspaceLock) { cachedWorkspace != null }
+
     init {
         coordinator?.bindUpscaler(
             onRelease = { release(waitForActiveRuns = true) },
@@ -728,12 +730,20 @@ class JaNaiPageUpscaler internal constructor(
             delegate = JaNaiViewerToken {
                 if (!closed.compareAndSet(false, true)) return@JaNaiViewerToken
                 terminateRunsForViewer(viewerId)
+                var releasedLastViewer = false
                 val toClose = sessionLock.withLock {
                     activeViewers = (activeViewers - 1).coerceAtLeast(0)
                     if (activeViewers == 0) {
+                        releasedLastViewer = true
                         retireAllCachedSessionsLocked()
                     } else {
                         emptyList()
+                    }
+                }
+                if (releasedLastViewer) {
+                    synchronized(workspaceLock) {
+                        cachedWorkspace = null
+                        workspaceEpoch++
                     }
                 }
                 closeRetiredIdleSessions(toClose)

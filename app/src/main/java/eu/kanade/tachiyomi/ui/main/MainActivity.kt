@@ -420,16 +420,46 @@ class MainActivity : BaseActivity() {
         var snapshot by remember {
             mutableStateOf<eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshot?>(null)
         }
+        var matchedExit by remember {
+            mutableStateOf<eu.kanade.tachiyomi.crash.recovery.ProcessExitSummary?>(null)
+        }
 
         LaunchedEffect(Unit) {
-            val loaded = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore
-                    .fromContext(context).load()
+            val outcome = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val store = eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore
+                    .fromContext(context)
+                val loaded = store.load()
+                val currentPid = android.os.Process.myPid()
+                val nowUtc = System.currentTimeMillis()
+                val exitSummary = if (loaded != null && !loaded.cleanExit && loaded.processPid != currentPid) {
+                    eu.kanade.tachiyomi.crash.recovery.ProcessExitInspector
+                        .findMatchingExit(context, loaded)
+                } else {
+                    null
+                }
+                if (eu.kanade.tachiyomi.crash.recovery.CrashRecoveryPolicy
+                        .shouldOfferRecovery(loaded, nowUtc, currentPid, exitSummary)
+                ) {
+                    loaded to exitSummary
+                } else {
+                    if (loaded != null &&
+                        eu.kanade.tachiyomi.crash.recovery.CrashRecoveryPolicy
+                            .shouldClearStaleUncleanSnapshot(loaded, nowUtc, currentPid, exitSummary)
+                    ) {
+                        store.update {
+                            if (it.timestampUtc == loaded.timestampUtc && it.processPid == loaded.processPid) {
+                                it.copy(cleanExit = true)
+                            } else {
+                                it
+                            }
+                        }
+                    }
+                    null
+                }
             }
-            if (eu.kanade.tachiyomi.crash.recovery.CrashRecoveryPolicy
-                    .shouldOfferRecovery(loaded, System.currentTimeMillis())
-            ) {
-                snapshot = loaded
+            if (outcome != null) {
+                snapshot = outcome.first
+                matchedExit = outcome.second
             }
         }
 
@@ -437,6 +467,7 @@ class MainActivity : BaseActivity() {
 
         fun consume() {
             snapshot = null
+            matchedExit = null
             scope.launch(Dispatchers.IO) {
                 eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore
                     .fromContext(context)
@@ -462,7 +493,8 @@ class MainActivity : BaseActivity() {
                 )
             },
             onExport = {
-                scope.launch { exportCrashDocument(context, current) }
+                val exitForExport = matchedExit
+                scope.launch { exportCrashDocument(context, current, exitForExport) }
             },
             onDismiss = { consume() },
         )
@@ -472,10 +504,11 @@ class MainActivity : BaseActivity() {
     private suspend fun exportCrashDocument(
         context: Context,
         snapshot: eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshot,
+        exitSummary: eu.kanade.tachiyomi.crash.recovery.ProcessExitSummary? = null,
     ) {
-        val markdown = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val shareFile = kotlinx.coroutines.withContext(Dispatchers.IO) {
             val writer = eu.kanade.tachiyomi.crash.recovery.CrashReportWriter.fromContext(context)
-            val reportJson = writer.latestReport()?.readText()
+            val reportJson = writer.latestReportForSession(snapshot.timestampUtc)?.readText()
                 ?: kotlinx.serialization.json.Json.encodeToString(
                     kotlinx.serialization.json.JsonElement.serializer(),
                     writer.buildReport(
@@ -497,6 +530,9 @@ class MainActivity : BaseActivity() {
                         // synthesized fallback — label it as one instead of
                         // letting its blank fields look like lost data.
                         fallbackNote = eu.kanade.tachiyomi.crash.recovery.CrashReportWriter.FALLBACK_REPORT_NOTE,
+                        processExit = exitSummary
+                            ?: eu.kanade.tachiyomi.crash.recovery.ProcessExitInspector
+                                .findMatchingExit(context, snapshot),
                     ),
                 )
             val rendered = eu.kanade.tachiyomi.crash.recovery.CrashReportWriter.renderMarkdown(
@@ -514,10 +550,10 @@ class MainActivity : BaseActivity() {
                 }
             } catch (_: Exception) {
             }
-            rendered
+            context.createFileInCacheDir("inkcurl_crash_report.md").apply {
+                writeText(rendered)
+            }
         }
-        val shareFile = context.createFileInCacheDir("inkcurl_crash_report.md")
-        shareFile.writeText(markdown)
         val uri = shareFile.getUriCompat(context)
         context.startActivity(uri.toShareIntent(context, "text/markdown"))
     }

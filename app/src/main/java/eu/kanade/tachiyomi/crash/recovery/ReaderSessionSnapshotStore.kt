@@ -1,6 +1,10 @@
 package eu.kanade.tachiyomi.crash.recovery
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -86,7 +90,26 @@ class ReaderSessionSnapshotStore(private val snapshotFile: File) {
     companion object {
         private val LOCK = Any()
 
+        /**
+         * Process-wide FIFO writer so [eu.kanade.tachiyomi.ui.reader.ReaderActivity.onDestroy]
+         * cannot cancel an in-flight `cleanExit = true` write and sequential reader instances
+         * cannot overtake one another.
+         */
+        private val writeScope = CoroutineScope(
+            SupervisorJob() + Dispatchers.IO.limitedParallelism(1),
+        )
+
         const val FILE_NAME = "reader_session_snapshot.json"
+
+        fun enqueueWrite(block: () -> Unit) {
+            writeScope.launch {
+                try {
+                    block()
+                } catch (_: Exception) {
+                    // Snapshot persistence is best-effort; never crash the app.
+                }
+            }
+        }
 
         fun fromContext(context: Context): ReaderSessionSnapshotStore =
             ReaderSessionSnapshotStore(File(context.filesDir, FILE_NAME))
