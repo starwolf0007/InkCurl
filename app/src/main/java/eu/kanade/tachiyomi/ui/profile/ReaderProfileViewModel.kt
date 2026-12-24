@@ -33,7 +33,6 @@ import tachiyomi.domain.manga.interactor.GetLibraryManga
 import java.io.ByteArrayOutputStream
 
 private const val MAX_AVATAR_BYTES = 5 * 1024 * 1024 // 5 MiB cap
-private const val MILLIS_PER_DAY = 86_400_000L
 
 @Inject
 @ViewModelKey
@@ -84,7 +83,7 @@ internal class ReaderProfileViewModel(
             val duration = readLocal { getTotalReadDuration.await() }
             val readEpochDays = library.orEmpty()
                 .flatMap { manga -> readLocal { getHistory.await(manga.id) }.orEmpty() }
-                .mapNotNull { it.readAt?.time?.takeIf { at -> at > 0L }?.div(MILLIS_PER_DAY) }
+                .mapNotNull { it.readAt?.time?.takeIf { at -> at > 0L }?.let(CompanionEvolution::epochMillisToLocalEpochDay) }
             val bestStreak = CompanionEvolution.computePersonalBestStreakDays(
                 readEpochDays = readEpochDays,
                 previousBest = active?.personalBestStreakDays ?: 0,
