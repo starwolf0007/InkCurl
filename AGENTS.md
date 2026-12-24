@@ -8,6 +8,14 @@ This repository (`starwolf0007/InkCurl`) is Bryan Hanbury's personal manga, comi
 - Do **not** redesign UI, refactor architecture, change navigation, or touch core reader/sync flows unless explicitly requested in the task prompt.
 - **Bryan Hanbury is the sole owner of merges and releases.** Never merge, tag, or push directly to `personal-main` or `main`.
 
+## Design & Development Guidelines
+- Follow Google's Material 3 Expressive design guidelines.
+- Use Kotlin and Jetpack Compose for development.
+- Support dynamic colors and system-wide dark mode.
+- Prioritize one-handed usability on tall smartphones.
+- Avoid unnecessary third-party dependencies.
+- Run relevant build and lint checks before marking a task complete.
+
 ## Hard Product Fences (Never Break)
 1. **Palette & Visuals:** Use InkCurl's existing `MaterialTheme.colorScheme` / archival paper tokens only (warm paper `#FBF7F2`, deep ink `#100F12`, vermilion `#D93A1E`). Never hardcode random hex colors. Never add stacked `Modifier.blur()` (must stay smooth on 6 GB RAM TCL NXTPAPER tablets).
 2. **Covers:** Book, comic, and magazine covers must remain **true-shape and uncropped**, with **zero overlays** on cover art.
