@@ -42,19 +42,16 @@ class InkCurlCrashHandler(
     fun flushCrash(threadName: String, throwable: Throwable?) {
         val now = nowUtc()
         val inWebGpu = CrashRecoveryPolicy.isWebGpuCrash(threadName, throwable)
+        val pid = android.os.Process.myPid()
+        val token = ReaderProcessIdentity.token
         val snapshot = snapshotStore.update { current ->
-            current.copy(
-                cleanExit = false,
-                consecutiveWebGpuCrashes = CrashRecoveryPolicy.nextConsecutiveWebGpuCrashes(
-                    previous = current.consecutiveWebGpuCrashes,
-                    crashedInWebGpu = inWebGpu,
-                    cleanRenderOrExit = false,
-                ),
-                lastCrashInWebGpu = inWebGpu,
-                timestampUtc = now,
-            )
+            CrashRecoveryPolicy.recordCrash(current, pid, now, inWebGpu, token)
+        }?.takeIf {
+            !it.cleanExit && it.processId == pid && it.readerProcessToken == token && it.crashRecordedAtUtc == now
         } ?: ReaderSessionSnapshot(
             cleanExit = false,
+            processId = pid,
+            crashRecordedAtUtc = now,
             consecutiveWebGpuCrashes = if (inWebGpu) 1 else 0,
             lastCrashInWebGpu = inWebGpu,
             timestampUtc = now,

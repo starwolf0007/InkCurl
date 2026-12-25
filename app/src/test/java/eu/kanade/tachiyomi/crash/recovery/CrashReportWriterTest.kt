@@ -83,7 +83,7 @@ class CrashReportWriterTest {
 
         val markdown = CrashReportWriter.renderMarkdown(report.toString(), "1.8.40")
         markdown shouldContain "No exception was captured"
-        markdown shouldContain "native crash or system process kill"
+        markdown shouldContain "does not establish a native crash or renderer fault"
         // No empty exception code block masquerading as lost data.
         markdown.contains("```\n\n```") shouldBe false
     }

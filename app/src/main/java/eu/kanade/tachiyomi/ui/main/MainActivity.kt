@@ -144,6 +144,7 @@ class MainActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         graph.inject(this)
         val isLaunch = savedInstanceState == null
+        android.util.Log.i("InkCurlRecovery", "MainActivity create pid=${android.os.Process.myPid()} launch=$isLaunch")
 
         // Prevent splash screen showing up on configuration changes
         val splashScreen = if (isLaunch) installSplashScreen() else null
@@ -408,10 +409,9 @@ class MainActivity : BaseActivity() {
     }
 
     /**
-     * Crash recovery (Anchor 1): on a cold start, if the previous reader
-     * session ended uncleanly within the last 10 minutes, offer the
-     * non-blocking recovery sheet. The offer is consumed (snapshot marked
-     * clean) on resume or dismiss so it never nags twice.
+     * Offer recovery only if a recent reader snapshot has correlated crash
+     * evidence. A live/paused snapshot or intentional task removal is not
+     * evidence of a crash; normal library Resume remains available.
      */
     @Composable
     private fun CrashRecoveryGate() {
@@ -423,43 +423,60 @@ class MainActivity : BaseActivity() {
 
         LaunchedEffect(Unit) {
             val loaded = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore
-                    .fromContext(context).load()
+                val saved = eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore
+                    .fromContext(context).load() ?: return@withContext null
+                val now = System.currentTimeMillis()
+                val evidence = eu.kanade.tachiyomi.crash.recovery.ReaderExitEvidence.read(context, saved, now)
+                val offer = eu.kanade.tachiyomi.crash.recovery.CrashRecoveryPolicy
+                    .shouldOfferRecovery(saved, now, evidence)
+                android.util.Log.i(
+                    "InkCurlRecovery",
+                    "previousPid=${saved.processId} evidence=$evidence clean=${saved.cleanExit} offer=$offer",
+                )
+                if (offer) saved else null
             }
-            if (eu.kanade.tachiyomi.crash.recovery.CrashRecoveryPolicy
-                    .shouldOfferRecovery(loaded, System.currentTimeMillis())
-            ) {
-                snapshot = loaded
-            }
+            snapshot = loaded
         }
 
         val current = snapshot ?: return
 
-        fun consume() {
+        fun consume(after: () -> Unit = {}) {
             snapshot = null
-            scope.launch(Dispatchers.IO) {
-                eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore
-                    .fromContext(context)
-                    .update { it.copy(cleanExit = true) }
+            scope.launch {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    // Only consume the snapshot the sheet actually presented;
+                    // finish persistence before starting the next reader.
+                    try {
+                        eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore
+                            .fromContext(context)
+                            .update { if (it == current) it.copy(cleanExit = true) else it }
+                    } catch (e: Exception) {
+                        // An unavailable diagnostics file must not block reading.
+                        android.util.Log.w("InkCurlRecovery", "Recovery consume failed: ${e.javaClass.simpleName}")
+                    }
+                }
+                after()
             }
         }
 
         eu.kanade.presentation.crash.CrashRecoverySheet(
             snapshot = current,
             onResume = {
-                consume()
-                startActivity(
-                    eu.kanade.tachiyomi.ui.reader.ReaderActivity
-                        .newIntent(context, current.mangaId, current.chapterId),
-                )
+                consume {
+                    startActivity(
+                        eu.kanade.tachiyomi.ui.reader.ReaderActivity
+                            .newIntent(context, current.mangaId, current.chapterId),
+                    )
+                }
             },
             onResumeSafeMode = {
-                eu.kanade.tachiyomi.crash.recovery.CrashRecoverySession.safeModeActive = true
-                consume()
-                startActivity(
-                    eu.kanade.tachiyomi.ui.reader.ReaderActivity
-                        .newIntent(context, current.mangaId, current.chapterId, safeMode = true),
-                )
+                consume {
+                    eu.kanade.tachiyomi.crash.recovery.CrashRecoverySession.safeModeActive = true
+                    startActivity(
+                        eu.kanade.tachiyomi.ui.reader.ReaderActivity
+                            .newIntent(context, current.mangaId, current.chapterId, safeMode = true),
+                    )
+                }
             },
             onExport = {
                 scope.launch { exportCrashDocument(context, current) }
@@ -475,8 +492,10 @@ class MainActivity : BaseActivity() {
     ) {
         val markdown = kotlinx.coroutines.withContext(Dispatchers.IO) {
             val writer = eu.kanade.tachiyomi.crash.recovery.CrashReportWriter.fromContext(context)
-            val reportJson = writer.latestReport()?.readText()
-                ?: kotlinx.serialization.json.Json.encodeToString(
+            val reportJson = snapshot.crashRecordedAtUtc.takeIf { it > 0L }?.let { epoch ->
+                writer.reportFiles().firstOrNull { it.name == "crash_$epoch.json" }
+                    ?.let { runCatching { it.readText() }.getOrNull() }
+            } ?: kotlinx.serialization.json.Json.encodeToString(
                     kotlinx.serialization.json.JsonElement.serializer(),
                     writer.buildReport(
                         epochMs = snapshot.timestampUtc,

@@ -9,9 +9,9 @@ import kotlinx.serialization.json.JsonElement
  * posture switch / onPause so a cold start after a crash can offer to resume
  * exactly where the reader died (Extension Track, Priority Anchor 1).
  *
- * [cleanExit] is the crash signal: the reader writes `false` while a session
- * is live and flips it to `true` on a clean pause/finish path. A cold start
- * that finds `false` knows the previous session did not end cleanly.
+ * [cleanExit] describes session completion, not why the process exited.
+ * [processId] correlates Android exit history; [crashRecordedAtUtc] is set
+ * only by the exception/device-loss handler. Older snapshots default to unknown.
  *
  * [postureBucket] is coarse by design: the reader does not run a fold
  * tracker of its own, so the bucket is derived from the window size class
@@ -40,6 +40,12 @@ data class ReaderSessionSnapshot(
     val lastCrashInWebGpu: Boolean = false,
     @Transient
     val unknownFields: Map<String, JsonElement> = emptyMap(),
+    val processId: Int = 0,
+    val crashRecordedAtUtc: Long = 0L,
+    /** Process-local ordered reader activity identity; zero for legacy snapshots. */
+    val readerSessionId: Long = 0L,
+    /** Distinguishes process generations even if Android reuses a PID. */
+    val readerProcessToken: String = "",
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
