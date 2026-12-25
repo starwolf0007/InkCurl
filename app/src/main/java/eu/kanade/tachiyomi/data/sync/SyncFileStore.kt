@@ -17,6 +17,16 @@ interface SyncFileStore {
 
     suspend fun read(): ReadResult
 
+    /** Explicit session target; simple in-memory stores may ignore the address. */
+    suspend fun readForProfile(profileId: String, treeUri: String): ReadResult = read()
+
+    suspend fun writeIfUnchangedForProfile(
+        profileId: String,
+        treeUri: String,
+        text: String,
+        expected: ReadResult,
+    ): WriteResult = writeIfUnchanged(text, expected)
+
     /** Writes [text] as the new file contents, creating the file if needed. Returns success. */
     suspend fun write(text: String): Boolean
 
@@ -121,8 +131,21 @@ class SafSyncFileStore(
         val treeUri = folderPref(profileId).get()
         if (treeUri.isBlank()) return SyncFileStore.ReadResult.NoFolder
         lastReadTarget = ReadTarget(profileId, treeUri)
+        return readForProfile(profileId, treeUri)
+    }
+
+    override suspend fun readForProfile(profileId: String, treeUri: String): SyncFileStore.ReadResult {
+        if (treeUri.isBlank()) return SyncFileStore.ReadResult.NoFolder
         return readFrom(profileId, treeUri)
     }
+
+    override suspend fun writeIfUnchangedForProfile(
+        profileId: String,
+        treeUri: String,
+        text: String,
+        expected: SyncFileStore.ReadResult,
+    ): SyncFileStore.WriteResult =
+        writeAgainstTarget(ReadTarget(profileId, treeUri), text, expected)
 
     override suspend fun write(text: String): Boolean {
         val profileId = activeProfileId()
@@ -143,6 +166,14 @@ class SafSyncFileStore(
             val profileId = activeProfileId()
             ReadTarget(profileId, folderPref(profileId).get())
         }
+        return writeAgainstTarget(target, text, expected)
+    }
+
+    private suspend fun writeAgainstTarget(
+        target: ReadTarget,
+        text: String,
+        expected: SyncFileStore.ReadResult,
+    ): SyncFileStore.WriteResult {
         if (target.treeUri.isBlank()) return SyncFileStore.WriteResult.Failed
         val current = readFrom(target.profileId, target.treeUri)
         if (current != expected) {

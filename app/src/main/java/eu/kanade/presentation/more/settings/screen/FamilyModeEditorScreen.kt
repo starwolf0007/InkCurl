@@ -32,6 +32,7 @@ import eu.kanade.tachiyomi.data.profile.ReaderProfile
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Close
+import tachiyomi.core.common.preference.getAndSet
 import tachiyomi.domain.family.FamilyContentFilter
 import tachiyomi.domain.family.SourceClassification
 import tachiyomi.domain.manga.model.Manga
@@ -119,13 +120,9 @@ object FamilyModeEditorScreen : Screen() {
                                 Switch(
                                     checked = profile.id in gatedProfileIds,
                                     onCheckedChange = { checked ->
-                                        preferences.gatedProfileIds.set(
-                                            if (checked) {
-                                                gatedProfileIds + profile.id
-                                            } else {
-                                                gatedProfileIds - profile.id
-                                            },
-                                        )
+                                        preferences.gatedProfileIds.getAndSet { current ->
+                                            if (checked) current + profile.id else current - profile.id
+                                        }
                                     },
                                 )
                             },
@@ -154,13 +151,9 @@ object FamilyModeEditorScreen : Screen() {
                                 checked = source.id in config.approvedSourceIds,
                                 enabled = approvable,
                                 onCheckedChange = { checked ->
-                                    preferences.approvedSourceIds.set(
-                                        if (checked) {
-                                            config.approvedSourceIds + source.id
-                                        } else {
-                                            config.approvedSourceIds - source.id
-                                        },
-                                    )
+                                    preferences.approvedSourceIds.getAndSet { current ->
+                                        if (checked) current + source.id else current - source.id
+                                    }
                                 },
                             )
                         },
@@ -184,7 +177,7 @@ object FamilyModeEditorScreen : Screen() {
                 }
                 items(networkTitles, key = { "title_${it.id}" }) { manga ->
                     val classification = gate.classificationOf(manga.source)
-                    val approvable = classification != SourceClassification.ADULT
+                    val approvable = FamilyContentFilter.isApprovable(classification)
                     ListItem(
                         headlineContent = { Text(manga.title) },
                         supportingContent = { manga.author?.let { Text(it) } },
@@ -193,13 +186,9 @@ object FamilyModeEditorScreen : Screen() {
                                 checked = manga.id in config.approvedTitleIds,
                                 enabled = approvable,
                                 onCheckedChange = { checked ->
-                                    preferences.approvedTitleIds.set(
-                                        if (checked) {
-                                            config.approvedTitleIds + manga.id
-                                        } else {
-                                            config.approvedTitleIds - manga.id
-                                        },
-                                    )
+                                    preferences.approvedTitleIds.getAndSet { current ->
+                                        if (checked) current + manga.id else current - manga.id
+                                    }
                                 },
                             )
                         },
@@ -222,13 +211,9 @@ object FamilyModeEditorScreen : Screen() {
                             Switch(
                                 checked = manga.id in config.approvedLocalTitleIds,
                                 onCheckedChange = { checked ->
-                                    preferences.approvedLocalTitleIds.set(
-                                        if (checked) {
-                                            config.approvedLocalTitleIds + manga.id
-                                        } else {
-                                            config.approvedLocalTitleIds - manga.id
-                                        },
-                                    )
+                                    preferences.approvedLocalTitleIds.getAndSet { current ->
+                                        if (checked) current + manga.id else current - manga.id
+                                    }
                                 },
                             )
                         },
@@ -251,7 +236,7 @@ object FamilyModeEditorScreen : Screen() {
                         trailingContent = {
                             IconButton(
                                 onClick = {
-                                    preferences.blockedKeywords.set(config.blockedKeywords - keyword)
+                                    preferences.blockedKeywords.getAndSet { it - keyword }
                                 },
                             ) {
                                 Icon(
@@ -281,7 +266,7 @@ object FamilyModeEditorScreen : Screen() {
                             onClick = {
                                 val keyword = keywordDraft.trim()
                                 if (keyword.isNotEmpty()) {
-                                    preferences.blockedKeywords.set(config.blockedKeywords + keyword)
+                                    preferences.blockedKeywords.getAndSet { it + keyword }
                                 }
                                 keywordDraft = ""
                             },

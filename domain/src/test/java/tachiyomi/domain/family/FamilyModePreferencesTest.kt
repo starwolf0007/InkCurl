@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
+import tachiyomi.core.common.preference.getAndSet
 
 class FamilyModePreferencesTest {
 
@@ -80,6 +81,38 @@ class FamilyModePreferencesTest {
         prefs.gatedProfileIds.set(setOf("profile_patrick"))
         assertFalse(prefs.isEffectiveForProfile("default"))
         assertTrue(prefs.isEffectiveForProfile("profile_patrick"))
+    }
+
+    @Test
+    fun `unresolved profile remains gated even when only a child profile is selected`() {
+        prefs.enabled.set(true)
+        prefs.gatedProfileIds.set(setOf("profile_child"))
+        assertTrue(prefs.isEffectiveForProfile(FamilyModePreferences.UNRESOLVED_PROFILE_ID))
+        assertFalse(prefs.isEffectiveForProfile("default"))
+    }
+
+    @Test
+    fun `leaving gated profile requires its current correct parent PIN`() {
+        prefs.enabled.set(true)
+        prefs.gatedProfileIds.set(setOf("profile_child"))
+        assertFalse(prefs.mayLeaveProfile("profile_child", null))
+        assertFalse(prefs.mayLeaveProfile("profile_child", "1234"))
+        prefs.setParentPin("1234")
+        assertFalse(prefs.mayLeaveProfile("profile_child", "9999"))
+        assertFalse(prefs.mayLeaveProfile("profile_child", null))
+        assertTrue(prefs.mayLeaveProfile("profile_child", "1234"))
+        assertTrue(prefs.mayLeaveProfile("default", null))
+    }
+
+    @Test
+    fun `sequential parent edits preserve earlier approvals and revocations`() {
+        prefs.gatedProfileIds.getAndSet { it + "child-a" }
+        prefs.gatedProfileIds.getAndSet { it + "child-b" }
+        assertEquals(setOf("child-a", "child-b"), prefs.gatedProfileIds.get())
+        prefs.approvedTitleIds.getAndSet { it + 1L }
+        prefs.approvedTitleIds.getAndSet { it + 2L }
+        prefs.approvedTitleIds.getAndSet { it - 1L }
+        assertEquals(setOf(2L), prefs.approvedTitleIds.get())
     }
 
     @Test

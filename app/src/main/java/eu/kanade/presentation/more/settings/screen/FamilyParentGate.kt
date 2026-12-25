@@ -84,12 +84,25 @@ fun ParentPinPromptDialog(
     preferences: FamilyModePreferences,
 ) {
     if (authorizer.pinPromptAction == null) return
+    ParentPinPromptDialog(
+        preferences = preferences,
+        onDismiss = authorizer::dismissPinPrompt,
+        onVerified = { authorizer.completePinPrompt() },
+    )
+}
 
+/** Strict PIN prompt for profile changes; no device-auth fallback. */
+@Composable
+fun ParentPinPromptDialog(
+    preferences: FamilyModePreferences,
+    onDismiss: () -> Unit,
+    onVerified: (String) -> Unit,
+) {
     var pin by remember { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
 
     AlertDialog(
-        onDismissRequest = authorizer::dismissPinPrompt,
+        onDismissRequest = onDismiss,
         title = { Text(text = composeStringResource(MR.strings.family_mode_pin_enter_title)) },
         text = {
             Column {
@@ -117,7 +130,7 @@ fun ParentPinPromptDialog(
             TextButton(
                 onClick = {
                     if (preferences.verifyParentPin(pin)) {
-                        authorizer.completePinPrompt()
+                        onVerified(pin)
                     } else {
                         showError = true
                     }
@@ -127,7 +140,7 @@ fun ParentPinPromptDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = authorizer::dismissPinPrompt) {
+            TextButton(onClick = onDismiss) {
                 Text(text = composeStringResource(MR.strings.action_cancel))
             }
         },

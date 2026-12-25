@@ -51,7 +51,7 @@ class FamilyModeGate(
     val preferences: FamilyModePreferences,
     extensionManager: ExtensionManager,
     private val getManga: GetManga,
-    profileStore: ReaderProfileStore,
+    private val profileStore: ReaderProfileStore,
 ) {
 
     data class Snapshot(
@@ -135,12 +135,42 @@ class FamilyModeGate(
         },
     )
 
-    fun current(): Snapshot = snapshot.value
+    fun current(): Snapshot {
+        val cached = snapshot.value
+        val profileId = profileStore.activeProfileIdFlow.value
+        // The combined flow can lag a profile switch. Synchronous callers
+        // must not briefly inherit an ungated profile's config.
+        if (cached.activeProfileId != profileId || cached.config.enabled != preferences.isEffectiveForProfile(profileId)) {
+            return snapshotForProfile(profileId)
+        }
+        return cached
+    }
+
+    /** Explicit policy for an isolated sync pass; never consult a later active profile. */
+    fun snapshotForProfile(profileId: String): Snapshot = Snapshot(
+        config = FamilyFilterConfig(
+            enabled = preferences.isEffectiveForProfile(profileId),
+            approvedSourceIds = preferences.approvedSourceIds.get(),
+            approvedLocalTitleIds = preferences.approvedLocalTitleIds.get(),
+            blockedKeywords = preferences.blockedKeywords.get(),
+            approvedTitleIds = preferences.approvedTitleIds.get(),
+        ),
+        classifications = snapshot.value.classifications,
+        activeProfileId = profileId,
+        gatedProfileIds = preferences.gatedProfileIds.get(),
+    )
+
+    fun isVisibleForSnapshot(manga: Manga, policy: Snapshot): Boolean =
+        FamilyContentFilter.isVisible(
+            policy.config,
+            policy.classifications[manga.source] ?: SourceClassification.UNKNOWN,
+            manga.toFamilyInput(),
+        )
 
     fun isEnabled(): Boolean = current().config.enabled
 
     fun classificationOf(sourceId: Long): SourceClassification {
-        return current().classifications[sourceId] ?: SourceClassification.UNKNOWN
+        return snapshot.value.classifications[sourceId] ?: SourceClassification.UNKNOWN
     }
 
     fun verdict(manga: Manga): FamilyVerdict = verdict(manga, metadataExpected = true)
@@ -155,7 +185,7 @@ class FamilyModeGate(
         val snap = current()
         return FamilyContentFilter.evaluate(
             snap.config,
-            classificationOf(manga.source),
+            snap.classifications[manga.source] ?: SourceClassification.UNKNOWN,
             manga.toFamilyInput(metadataExpected),
         )
     }
@@ -170,7 +200,7 @@ class FamilyModeGate(
         val snap = current()
         return CoverSplashPolicy.contentFor(
             snap.config,
-            classificationOf(manga.source),
+            snap.classifications[manga.source] ?: SourceClassification.UNKNOWN,
             manga.toFamilyInput(),
         )
     }
@@ -197,7 +227,7 @@ class FamilyModeGate(
         val snap = current()
         if (!snap.config.enabled) return true
         return sourceId in snap.config.approvedSourceIds &&
-            FamilyContentFilter.isApprovable(classificationOf(sourceId))
+            FamilyContentFilter.isApprovable(snap.classifications[sourceId] ?: SourceClassification.UNKNOWN)
     }
 
     fun filterSourceIds(sourceIds: List<Long>): List<Long> {
@@ -232,8 +262,7 @@ class FamilyModeGate(
             gatedProfileIds: Set<String>,
             activeProfileId: String,
         ): Boolean {
-            if (!enabled) return false
-            return gatedProfileIds.isEmpty() || activeProfileId in gatedProfileIds
+            return FamilyModePreferences.isEffectiveForProfile(enabled, gatedProfileIds, activeProfileId)
         }
 
         /**

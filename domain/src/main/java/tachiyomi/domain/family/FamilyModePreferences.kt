@@ -78,11 +78,12 @@ class FamilyModePreferences(
     /** Salted SHA-256 of the parent PIN, or empty when no PIN is set. Device-local only. */
     val parentPinHash: Preference<String> = preferenceStore.getString(key("parent_pin_hash"), "")
 
-    fun isEffectiveForProfile(profileId: String): Boolean {
-        if (!enabled.get()) return false
-        val gated = gatedProfileIds.get()
-        return gated.isEmpty() || profileId in gated
-    }
+    fun isEffectiveForProfile(profileId: String): Boolean =
+        isEffectiveForProfile(enabled.get(), gatedProfileIds.get(), profileId)
+
+    /** Authorize changing away from the current profile at the store boundary. */
+    fun mayLeaveProfile(profileId: String, parentPin: String?): Boolean =
+        !isEffectiveForProfile(profileId) || (parentPin != null && verifyParentPin(parentPin))
 
     fun hasParentPin(): Boolean = parentPinHash.get().isNotEmpty()
 
@@ -100,6 +101,12 @@ class FamilyModePreferences(
     }
 
     companion object {
+        /** Sentinel for missing or unreadable profile identity, never a real profile ID. */
+        const val UNRESOLVED_PROFILE_ID = "__unresolved_profile__"
+
+        fun isEffectiveForProfile(enabled: Boolean, gatedProfileIds: Set<String>, profileId: String): Boolean =
+            enabled && (profileId == UNRESOLVED_PROFILE_ID || gatedProfileIds.isEmpty() || profileId in gatedProfileIds)
+
         /** All Family Mode keys share this prefix; it starts with the app-state prefix on purpose. */
         const val KEY_PREFIX = "__APP_STATE_family_"
 

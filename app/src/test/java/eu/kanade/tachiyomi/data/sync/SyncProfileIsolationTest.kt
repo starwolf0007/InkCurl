@@ -28,6 +28,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.delay
 import mihon.domain.extension.model.ContentWarning
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.category.model.Category
+import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterRemoteUpdate
 import tachiyomi.domain.chapter.model.ChapterSummary
@@ -119,127 +121,219 @@ class SyncProfileIsolationTest {
     @Test
     fun `switching profiles syncs to separate Drive folders and keeps unapproved titles out of Patrick folder`(): Unit =
         runBlocking {
-            val tempDir = Files.createTempDirectory("sync-profile-manager").toFile()
-            val testAppScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            try {
-                val context = mockk<Context> {
-                    every { filesDir } returns tempDir
-                }
-                val provider = MultiTreeProvider()
-                val syncPrefs = SyncPreferences(InMemoryPreferenceStore()).apply {
-                    syncFolderUriFor(ReaderProfile.DEFAULT_PROFILE_ID).set(BRYAN_TREE)
-                    syncFolderUriFor(PATRICK_ID).set(PATRICK_TREE)
-                }
+            withProfileFixture { f ->
+                f.gate.isEnabled() shouldBe false
+                f.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+                f.provider.decoded(BRYAN_TREE).manga.map { it.url }.toSet() shouldBe setOf("/approved", "/parent-only")
+                f.provider.hasTree(PATRICK_TREE) shouldBe false
 
-                val approvedBook = Manga.create().copy(
-                    id = 1L,
-                    source = SAFE_SOURCE_ID,
-                    url = "/approved",
-                    title = "Kid Approved Series",
-                    genre = listOf("Adventure"),
-                    description = "Great adventure.",
-                    favoriteAt = FAV,
-                )
-                val parentOnlyBook = Manga.create().copy(
-                    id = 2L,
-                    source = OTHER_SOURCE_ID,
-                    url = "/parent-only",
-                    title = "Parent Only Series",
-                    genre = listOf("Action"),
-                    description = "Not in Patrick's approved set.",
-                    favoriteAt = FAV,
-                )
-                val mangaRepo = SimpleMangaRepository(listOf(approvedBook, parentOnlyBook))
-
-                val activeProfileFlow = MutableStateFlow(ReaderProfile.DEFAULT_PROFILE_ID)
-                val profileStore = mockk<ReaderProfileStore> {
-                    every { activeProfileIdFlow } returns activeProfileFlow
-                }
-                val familyPrefs = FamilyModePreferences(InMemoryPreferenceStore()).apply {
-                    enabled.set(true)
-                    approvedTitleIds.set(setOf(approvedBook.id))
-                    gatedProfileIds.set(setOf(PATRICK_ID))
-                }
-                val extensionManager = mockk<ExtensionManager> {
-                    every { loadedExtensionsFlow } returns MutableStateFlow(
-                        listOf(
-                            Extension.Loaded(
-                                name = "Safe Ext",
-                                pkgName = "eu.test.safe",
-                                versionName = "1.0",
-                                versionCode = 1,
-                                libVersion = 1.0,
-                                lang = "en",
-                                contentWarning = ContentWarning.SAFE,
-                                isShared = false,
-                                signatures = emptyList(),
-                                pkgFactory = null,
-                                sources = listOf(StubSource(id = SAFE_SOURCE_ID, lang = "en", name = "Safe")),
-                                icon = null,
-                            ),
-                        ),
-                    )
-                }
-                val gate = FamilyModeGate(
-                    preferences = familyPrefs,
-                    extensionManager = extensionManager,
-                    getManga = GetManga(mangaRepo),
-                    profileStore = profileStore,
-                )
-                withTimeout(5_000) {
-                    while (gate.classificationOf(SAFE_SOURCE_ID) != SourceClassification.SAFE) {
-                        delay(10)
-                    }
-                }
-
-                val publishedStore = FileSyncPublishedStore(context)
-                val fileStore = SafSyncFileStore(
-                    preferences = syncPrefs,
-                    provider = provider,
-                    activeProfileId = { activeProfileFlow.value },
-                )
-                val manager = SyncManager(
-                    chapterRepository = EmptyChapterRepository(),
-                    historyRepository = EmptyHistoryRepository(),
-                    mangaRepository = mangaRepo,
-                    categoryRepository = FakeCategoryRepository(),
-                    sourceManager = FakeSourceManager(),
-                    stubSourceRepository = FakeStubSourceRepository(),
-                    publishedStore = publishedStore,
-                    fileStore = fileStore,
-                    preferences = syncPrefs,
-                    appScope = testAppScope,
-                    layoutPreferences = emptyLayoutPreferences(),
-                    activeProfileId = { activeProfileFlow.value },
-                    familyModeGate = gate,
-                )
-
-                // 1. Bryan's profile (ungated) syncs to Bryan's Drive folder with both books.
-                gate.isEnabled() shouldBe false
-                manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
-                provider.decoded(BRYAN_TREE).manga.map { it.url }.toSet() shouldBe setOf("/approved", "/parent-only")
-                provider.hasTree(PATRICK_TREE) shouldBe false
-
-                // 2. Switch to Patrick's profile (gated): syncs ONLY to Patrick's Drive folder,
-                //    carrying ONLY Patrick's approved title (never Bryan's unapproved title).
-                activeProfileFlow.value = PATRICK_ID
-                manager.onProfileChanged()
-                withTimeout(5_000) {
-                    while (!gate.isEnabled()) {
-                        delay(10)
-                    }
-                }
-                manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
-                provider.decoded(PATRICK_TREE).manga.map { it.url } shouldBe listOf("/approved")
-                // Bryan's folder and published record remain untouched.
-                provider.decoded(BRYAN_TREE).manga.map { it.url }.toSet() shouldBe setOf("/approved", "/parent-only")
-                publishedStore.load(ReaderProfile.DEFAULT_PROFILE_ID).folderUri shouldBe BRYAN_TREE
-                publishedStore.load(PATRICK_ID).folderUri shouldBe PATRICK_TREE
-            } finally {
-                testAppScope.cancel()
-                tempDir.deleteRecursively()
+                f.switchTo(PATRICK_ID)
+                // No wait for the asynchronous gate combine: the pass uses the child policy.
+                f.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+                f.provider.decoded(PATRICK_TREE).manga.map { it.url } shouldBe listOf("/approved")
+                f.provider.decoded(BRYAN_TREE).manga.map { it.url }.toSet() shouldBe setOf("/approved", "/parent-only")
+                f.publishedStore.load(ReaderProfile.DEFAULT_PROFILE_ID).folderUri shouldBe BRYAN_TREE
+                f.publishedStore.load(PATRICK_ID).folderUri shouldBe PATRICK_TREE
             }
         }
+
+    @Test
+    fun `old profile pass aborts if profile switches while local snapshot is loading`(): Unit = runBlocking {
+        withProfileFixture { f ->
+            f.mangaRepo.beforeLibraryRead = { f.switchTo(PATRICK_ID) }
+            f.manager.syncNow() shouldBe SyncManager.Outcome.FAILED
+            f.provider.hasTree(BRYAN_TREE) shouldBe false
+            f.provider.hasTree(PATRICK_TREE) shouldBe false
+            f.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+            f.provider.decoded(PATRICK_TREE).manga.map { it.url } shouldBe listOf("/approved")
+        }
+    }
+
+    @Test
+    fun `explicit SAF session target cannot follow active profile into another folder`() = runTest {
+        val provider = MultiTreeProvider()
+        val prefs = SyncPreferences(InMemoryPreferenceStore()).apply {
+            syncFolderUriFor(ReaderProfile.DEFAULT_PROFILE_ID).set(BRYAN_TREE)
+            syncFolderUriFor(PATRICK_ID).set(PATRICK_TREE)
+        }
+        var active = ReaderProfile.DEFAULT_PROFILE_ID
+        val file = SafSyncFileStore(prefs, provider) { active }
+        val original = SyncFileCodec.encode(SyncFileData())
+        file.write(original) shouldBe true
+        active = PATRICK_ID
+        val read = file.readForProfile(ReaderProfile.DEFAULT_PROFILE_ID, BRYAN_TREE)
+        read shouldBe SyncFileStore.ReadResult.Content(original)
+        file.writeIfUnchangedForProfile(ReaderProfile.DEFAULT_PROFILE_ID, BRYAN_TREE, original, read) shouldBe
+            SyncFileStore.WriteResult.Written
+        provider.hasTree(PATRICK_TREE) shouldBe false
+    }
+
+    @Test
+    fun `hidden existing favorite is neither inserted nor deprived of its categories`(): Unit = runBlocking {
+        withProfileFixture { f ->
+            f.switchTo(PATRICK_ID)
+            val remote = SyncFileData(
+                manga = listOf(
+                    SyncLibraryEntry(
+                        sourceId = OTHER_SOURCE_ID,
+                        sourceName = "Remote source",
+                        sourceLang = "en",
+                        url = "/parent-only",
+                        title = "Existing remote entry",
+                        favoriteAt = FAV,
+                    ),
+                ),
+            )
+            f.fileStore.write(SyncFileCodec.encode(remote)) shouldBe true
+            f.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+            f.mangaRepo.insertCalls shouldBe 0
+            f.mangaRepo.categories[2L] shouldBe setOf(KEEP_CATEGORY.id)
+            f.mangaRepo.books.getValue(2L).favoriteAt shouldBe FAV
+            // Preserve opaque remote state without exporting the hidden local title.
+            f.provider.decoded(PATRICK_TREE).manga.single { it.url == "/parent-only" }.title shouldBe "Existing remote entry"
+        }
+    }
+
+    @Test
+    fun `revoking title approval does not mint a tombstone but genuine removal still does`(): Unit = runBlocking {
+        withProfileFixture { f ->
+            f.switchTo(PATRICK_ID)
+            f.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+            f.familyPrefs.approvedTitleIds.set(emptySet())
+            f.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+            f.provider.decoded(PATRICK_TREE).tombstones.any { it.url == "/approved" } shouldBe false
+            f.mangaRepo.books.getValue(1L).favoriteAt shouldBe FAV
+
+            // A real removal while still hidden must retain deletion propagation.
+            f.mangaRepo.books[1L] = f.mangaRepo.books.getValue(1L).copy(favoriteAt = null)
+            f.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+            f.provider.decoded(PATRICK_TREE).tombstones.any { it.url == "/approved" } shouldBe true
+        }
+    }
+
+    private data class ProfileFixture(
+        val provider: MultiTreeProvider,
+        val mangaRepo: SimpleMangaRepository,
+        val activeProfileFlow: MutableStateFlow<String>,
+        val familyPrefs: FamilyModePreferences,
+        val gate: FamilyModeGate,
+        val publishedStore: FileSyncPublishedStore,
+        val fileStore: SafSyncFileStore,
+        val manager: SyncManager,
+    ) {
+        fun switchTo(id: String) {
+            activeProfileFlow.value = id
+            manager.onProfileChanged()
+        }
+    }
+
+    private suspend fun withProfileFixture(block: suspend (ProfileFixture) -> Unit) {
+        val tempDir = Files.createTempDirectory("sync-profile-manager").toFile()
+        val testAppScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val context = mockk<Context> {
+                every { filesDir } returns tempDir
+            }
+            val provider = MultiTreeProvider()
+            val syncPrefs = SyncPreferences(InMemoryPreferenceStore()).apply {
+                syncFolderUriFor(ReaderProfile.DEFAULT_PROFILE_ID).set(BRYAN_TREE)
+                syncFolderUriFor(PATRICK_ID).set(PATRICK_TREE)
+            }
+
+            val approvedBook = Manga.create().copy(
+                id = 1L,
+                source = SAFE_SOURCE_ID,
+                url = "/approved",
+                title = "Kid Approved Series",
+                genre = listOf("Adventure"),
+                description = "Great adventure.",
+                favoriteAt = FAV,
+            )
+            val parentOnlyBook = Manga.create().copy(
+                id = 2L,
+                source = OTHER_SOURCE_ID,
+                url = "/parent-only",
+                title = "Parent Only Series",
+                genre = listOf("Action"),
+                description = "Not in Patrick's approved set.",
+                favoriteAt = FAV,
+            )
+            val mangaRepo = SimpleMangaRepository(listOf(approvedBook, parentOnlyBook))
+            mangaRepo.categories[2L] = setOf(KEEP_CATEGORY.id)
+
+            val activeProfileFlow = MutableStateFlow(ReaderProfile.DEFAULT_PROFILE_ID)
+            val profileStore = mockk<ReaderProfileStore> {
+                every { activeProfileIdFlow } returns activeProfileFlow
+            }
+            val familyPrefs = FamilyModePreferences(InMemoryPreferenceStore()).apply {
+                enabled.set(true)
+                approvedTitleIds.set(setOf(approvedBook.id))
+                gatedProfileIds.set(setOf(PATRICK_ID))
+            }
+            val extensionManager = mockk<ExtensionManager> {
+                every { loadedExtensionsFlow } returns MutableStateFlow(
+                    listOf(
+                        Extension.Loaded(
+                            name = "Safe Ext",
+                            pkgName = "eu.test.safe",
+                            versionName = "1.0",
+                            versionCode = 1,
+                            libVersion = 1.0,
+                            lang = "en",
+                            contentWarning = ContentWarning.SAFE,
+                            isShared = false,
+                            signatures = emptyList(),
+                            pkgFactory = null,
+                            sources = listOf(StubSource(id = SAFE_SOURCE_ID, lang = "en", name = "Safe")),
+                            icon = null,
+                        ),
+                    ),
+                )
+            }
+            val gate = FamilyModeGate(
+                preferences = familyPrefs,
+                extensionManager = extensionManager,
+                getManga = GetManga(mangaRepo),
+                profileStore = profileStore,
+            )
+            withTimeout(5_000) {
+                while (gate.classificationOf(SAFE_SOURCE_ID) != SourceClassification.SAFE) {
+                    delay(10)
+                }
+            }
+
+            val publishedStore = FileSyncPublishedStore(context)
+            val fileStore = SafSyncFileStore(
+                preferences = syncPrefs,
+                provider = provider,
+                activeProfileId = { activeProfileFlow.value },
+            )
+            val manager = SyncManager(
+                chapterRepository = EmptyChapterRepository(),
+                historyRepository = EmptyHistoryRepository(),
+                mangaRepository = mangaRepo,
+                categoryRepository = object : CategoryRepository by FakeCategoryRepository(listOf(KEEP_CATEGORY)) {
+                    override suspend fun getCategoriesByMangaId(mangaId: Long): List<Category> =
+                        listOf(KEEP_CATEGORY).filter { it.id in mangaRepo.categories[mangaId].orEmpty() }
+                },
+                sourceManager = FakeSourceManager(),
+                stubSourceRepository = FakeStubSourceRepository(),
+                publishedStore = publishedStore,
+                fileStore = fileStore,
+                preferences = syncPrefs,
+                appScope = testAppScope,
+                layoutPreferences = emptyLayoutPreferences(),
+                activeProfileId = { activeProfileFlow.value },
+                familyModeGate = gate,
+            )
+
+
+            block(ProfileFixture(provider, mangaRepo, activeProfileFlow, familyPrefs, gate, publishedStore, fileStore, manager))
+        } finally {
+            testAppScope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
 
     private class MultiTreeProvider : SyncDocumentProvider {
         class Item(
@@ -309,11 +403,20 @@ class SyncProfileIsolationTest {
     }
 
     private class SimpleMangaRepository(initial: List<Manga>) : MangaRepository {
-        private val books: MutableMap<Long, Manga> = initial.associateBy { it.id }.toMutableMap()
-        override suspend fun getLibraryManga(): List<LibraryManga> =
-            books.values.filter { it.favoriteAt != null }.map { manga ->
-                LibraryManga(manga, emptyList(), 0, 0, 0, 0, 0, 0)
+        val books: MutableMap<Long, Manga> = initial.associateBy { it.id }.toMutableMap()
+        val categories = mutableMapOf<Long, Set<Long>>()
+        var insertCalls = 0
+        var beforeLibraryRead: (() -> Unit)? = null
+
+        override suspend fun getLibraryManga(): List<LibraryManga> {
+            val snapshot = books.values.filter { it.favoriteAt != null }.map { manga ->
+                LibraryManga(manga, categories[manga.id].orEmpty().toList(), 0, 0, 0, 0, 0, 0)
             }
+            val callback = beforeLibraryRead
+            beforeLibraryRead = null
+            callback?.invoke()
+            return snapshot
+        }
         override suspend fun getReadMangaNotInLibrary(): List<Manga> = emptyList()
         override suspend fun getMangaById(id: Long): Manga = books.getValue(id)
         override fun getMangaByIdAsFlow(id: Long): Flow<Manga> = emptyFlow()
@@ -330,15 +433,24 @@ class SyncProfileIsolationTest {
         ): Flow<List<Manga>> = emptyFlow()
         override suspend fun resetViewerFlags(): Boolean = false
         override suspend fun deleteNonLibraryManga(sourceIds: List<Long>, keepReadManga: Boolean) = Unit
-        override suspend fun setMangaCategories(mangaId: Long, categoryIds: List<Long>) = Unit
+        override suspend fun setMangaCategories(mangaId: Long, categoryIds: List<Long>) {
+            categories[mangaId] = categoryIds.toSet()
+        }
         override suspend fun getExcludedScanlators(mangaId: Long): Set<String> = emptySet()
         override fun getExcludedScanlatorsAsFlow(mangaId: Long): Flow<Set<String>> = emptyFlow()
         override suspend fun setExcludedScanlators(mangaId: Long, excludedScanlators: Set<String>) = Unit
-        override suspend fun update(update: MangaUpdate): Boolean = true
+        override suspend fun update(update: MangaUpdate): Boolean {
+            val existing = books[update.id] ?: return false
+            if (update.isSet(MangaUpdate::favoriteAt)) books[update.id] = existing.copy(favoriteAt = update.favoriteAt)
+            return true
+        }
         override suspend fun updateRemote(update: MangaRemoteUpdate): Boolean = false
         override suspend fun updateUserMetadata(id: Long, edits: MangaUserEdits): Boolean = true
-        override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean = true
-        override suspend fun insertNetworkManga(manga: List<Manga>): List<Manga> = manga
+        override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean = mangaUpdates.all { update(it) }
+        override suspend fun insertNetworkManga(manga: List<Manga>): List<Manga> {
+            insertCalls += manga.size
+            return manga
+        }
     }
 
     private class EmptyChapterRepository : ChapterRepository {
@@ -373,6 +485,7 @@ class SyncProfileIsolationTest {
     }
 
     private companion object {
+        val KEEP_CATEGORY = Category(77L, "Keep", 0L, 0L)
         const val PATRICK_ID = "profile_patrick"
         const val BRYAN_TREE = "tree://bryan-drive-folder"
         const val PATRICK_TREE = "tree://patrick-drive-folder"

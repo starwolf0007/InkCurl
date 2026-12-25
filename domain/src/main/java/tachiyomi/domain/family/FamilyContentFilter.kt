@@ -161,6 +161,12 @@ object FamilyContentFilter {
             return FamilyVerdict.Hidden(FamilyBlockReason.SOURCE_ADULT)
         }
 
+        // A title approval never overrides an unresolved source classification,
+        // including the cold-start interval before extension loading completes.
+        if (classification == SourceClassification.UNKNOWN) {
+            return FamilyVerdict.Hidden(FamilyBlockReason.SOURCE_NOT_APPROVED)
+        }
+
         // Title-level approval supplements the source allowlist: a parent-approved
         // network title is visible even if its source is not allowlisted (and skips
         // the unknown-metadata gate because the parent reviewed the title itself).
@@ -169,7 +175,7 @@ object FamilyContentFilter {
         }
 
         // Layer 1: source allowlist. An unknown classification never clears.
-        if (classification == SourceClassification.UNKNOWN || input.sourceId !in config.approvedSourceIds) {
+        if (input.sourceId !in config.approvedSourceIds) {
             return FamilyVerdict.Hidden(FamilyBlockReason.SOURCE_NOT_APPROVED)
         }
 

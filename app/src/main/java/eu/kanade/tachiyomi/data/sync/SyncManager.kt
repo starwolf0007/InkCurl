@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.sync
 
 import eu.kanade.domain.family.FamilyModeGate
+import tachiyomi.domain.family.FamilyModePreferences
 import eu.kanade.tachiyomi.data.profile.ReaderProfile
 import tachiyomi.core.common.preference.Preference
 import eu.kanade.tachiyomi.data.library.LayoutPreferenceStore
@@ -178,6 +179,7 @@ class SyncManager(
         awaitPendingClears()
         val passEpoch = folderEpoch.get()
         val sessionProfileId = activeProfileId()
+        if (sessionProfileId == FamilyModePreferences.UNRESOLVED_PROFILE_ID) return Outcome.FAILED
         val generationAtStart = changeGeneration
         val outcome = try {
             doSync(passEpoch, sessionProfileId)
@@ -290,8 +292,10 @@ class SyncManager(
             val passEpoch = folderEpoch.get()
             val sessionProfileId = activeProfileId()
             val sessionFolderUri = folderPref(sessionProfileId).get()
+            if (sessionProfileId == FamilyModePreferences.UNRESOLVED_PROFILE_ID) return@withLock
             val nowIso = Instant.ofEpochMilli(nowMillis()).toString()
-            val library = loadLocalLibrarySnapshot()
+            val policy = familyModeGate?.snapshotForProfile(sessionProfileId)
+            val library = loadLocalLibrarySnapshot(policy)
             if (folderEpoch.get() != passEpoch ||
                 activeProfileId() != sessionProfileId ||
                 folderPref(sessionProfileId).get() != sessionFolderUri
@@ -381,6 +385,7 @@ class SyncManager(
      * The next [syncNow] re-binds to the new folder.
      */
     private suspend fun doSync(passEpoch: Long, sessionProfileId: String): Outcome {
+        if (sessionProfileId == FamilyModePreferences.UNRESOLVED_PROFILE_ID) return Outcome.FAILED
         val sessionFolderUri = folderPref(sessionProfileId).get()
         repeat(MAX_WRITE_ATTEMPTS) { attempt ->
             if (folderEpoch.get() != passEpoch ||
@@ -407,6 +412,19 @@ class SyncManager(
         sessionFolderUri: String,
         passEpoch: Long,
     ): Outcome? {
+        val policy = familyModeGate?.snapshotForProfile(sessionProfileId)
+        fun profileStillValid(): Boolean {
+            if (activeProfileId() != sessionProfileId) return false
+            val currentPolicy = familyModeGate?.snapshotForProfile(sessionProfileId)
+            return if (policy?.config?.enabled == true || currentPolicy?.config?.enabled == true) {
+                currentPolicy == policy
+            } else {
+                true
+            }
+        }
+        fun sessionStillValid(): Boolean =
+            profileStillValid() && folderEpoch.get() == passEpoch && folderPref(sessionProfileId).get() == sessionFolderUri
+
         val rawPublished = publishedStore.load(sessionProfileId)
         // H2/T4: only trust a published record explicitly bound to this
         // folder. An unbound legacy record (folderUri == null) or a record
@@ -420,11 +438,12 @@ class SyncManager(
         // One instant per pass: the clocks minted for bookmark and
         // category changes, and the library merge's own `now`, agree.
         val now = Instant.ofEpochMilli(nowMillis())
-        val localLibrary = loadLocalLibrarySnapshot()
-        val local = loadLocalSnapshot(published, now, localLibrary.libraryManga)
+        val localLibrary = loadLocalLibrarySnapshot(policy)
+        val local = loadLocalSnapshot(published, now, localLibrary.libraryManga, policy)
+        if (!sessionStillValid()) return Outcome.FAILED
 
         val remote: SyncFileData
-        val read = fileStore.read()
+        val read = fileStore.readForProfile(sessionProfileId, sessionFolderUri)
         when (read) {
             SyncFileStore.ReadResult.NoFolder -> return Outcome.NOT_CONFIGURED
             SyncFileStore.ReadResult.Unavailable -> return Outcome.FOLDER_UNAVAILABLE
@@ -445,13 +464,21 @@ class SyncManager(
         }
 
         val mergedChapters = mergeWithLocalKeys(local, remote.chapters)
+        // Visibility suppression is not a local removal. Ignore the prior
+        // membership baseline for still-present but hidden favorites when
+        // calculating deletions; genuine absent rows retain their baseline.
+        val hiddenKeys = localLibrary.hiddenKeys
+        val visiblePublished = published.copy(
+            mangaKeys = published.mangaKeys - hiddenKeys,
+            bookCategories = published.bookCategories.filterNot { SyncMangaKey(it.sourceId, it.url) in hiddenKeys },
+        )
         val mergedLibrary = SyncMerger.mergeLibrary(
             localManga = localLibrary.entries,
             localCategories = localLibrary.categoryEntries,
             remoteManga = remote.manga,
             remoteCategories = remote.categories,
             remoteTombstones = remote.tombstones,
-            published = published,
+            published = visiblePublished,
             now = now,
         )
 
@@ -477,7 +504,8 @@ class SyncManager(
             },
         )
 
-        when (fileStore.writeIfUnchanged(SyncFileCodec.encode(mergedData), read)) {
+        if (!sessionStillValid()) return Outcome.FAILED
+        when (fileStore.writeIfUnchangedForProfile(sessionProfileId, sessionFolderUri, SyncFileCodec.encode(mergedData), read)) {
             SyncFileStore.WriteResult.Written -> Unit
             SyncFileStore.WriteResult.Conflict -> return null
             SyncFileStore.WriteResult.Failed -> return Outcome.FAILED
@@ -485,6 +513,10 @@ class SyncManager(
         // Apply merged chapter, library, layout, and published state only after
         // conditional publication succeeds so a conflict retry or failed write
         // never leaves local DB state diverged from the published record.
+        // A provider write may finish after a switch; it is still addressed to
+        // the original profile and filtered by that policy. Never apply its result
+        // to the new session or advance the new session's published record.
+        if (!profileStillValid()) return Outcome.FAILED
         applyMerged(local, mergedChapters)
         applyLibrary(localLibrary, mergedLibrary)
         // Reconcile against the current store after publication, including edits during the write.
@@ -620,6 +652,7 @@ class SyncManager(
         published: SyncPublishedState,
         now: Instant,
         libraryManga: List<Manga>,
+        policy: FamilyModeGate.Snapshot?,
     ): LocalSnapshot {
         // A chapter this device last published with a bookmark (or a clocked
         // un-bookmark) must stay in the snapshot even with no other progress:
@@ -629,10 +662,7 @@ class SyncManager(
             .map { SyncKey(it.mangaId, it.url) }
             .toSet()
         val readOutsideLibrary = mangaRepository.getReadMangaNotInLibrary()
-            .let { list ->
-                val gate = familyModeGate
-                if (gate != null && gate.isEnabled()) list.filter(gate::isVisible) else list
-            }
+            .filter { isVisibleForSync(it, policy) }
         val allManga = (libraryManga + readOutsideLibrary).distinctBy { it.id }
         val mangaIds = allManga.map { it.id }
 
@@ -689,12 +719,12 @@ class SyncManager(
      * whole) and one entry per category (its `updatedAt` is stamped later,
      * by the merger, against the published record).
      */
-    private suspend fun loadLocalLibrarySnapshot(): LocalLibrarySnapshot {
-        val library = mangaRepository.getLibraryManga()
-            .let { list ->
-                val gate = familyModeGate
-                if (gate != null && gate.isEnabled()) list.filter { gate.isVisible(it.manga) } else list
-            }
+    private fun isVisibleForSync(manga: Manga, policy: FamilyModeGate.Snapshot?): Boolean =
+        policy == null || familyModeGate?.isVisibleForSnapshot(manga, policy) == true
+
+    private suspend fun loadLocalLibrarySnapshot(policy: FamilyModeGate.Snapshot?): LocalLibrarySnapshot {
+        val fullLibrary = mangaRepository.getLibraryManga()
+        val library = fullLibrary.filter { isVisibleForSync(it.manga, policy) }
         val allCategories = categoryRepository.getAll()
         val categoryNameById = allCategories.associate { it.id to it.name }
 
@@ -735,6 +765,7 @@ class SyncManager(
             entries = entries,
             categoryEntries = allCategories.map { SyncCategoryEntry(it.name, it.order, it.flags) },
             libraryManga = library.map { it.manga },
+            allLibraryManga = fullLibrary.map { it.manga },
         )
     }
 
@@ -747,8 +778,12 @@ class SyncManager(
 
         // Local rows by identity: exact (source, url), plus url groups for
         // the unique-url fallback — S1's re-keying rule, applied to books.
-        val localByKey = localLibrary.libraryManga.associateBy { SyncMangaKey(it.source, it.url) }
-        val localByUrl = localLibrary.libraryManga.groupBy { it.url }
+        // The publish snapshot is gate-filtered. Resolve existing DB identities
+        // against all favorites so a hidden existing row is never re-inserted.
+        val localByKey = localLibrary.allLibraryManga.associateBy { SyncMangaKey(it.source, it.url) }
+        val localByUrl = localLibrary.allLibraryManga.groupBy { it.url }
+        val visibleIds = localLibrary.libraryManga.map { it.id }.toSet()
+        fun isHidden(row: Manga): Boolean = row.id !in visibleIds
         fun resolveRow(key: SyncMangaKey): Manga? {
             localByKey[key]?.let { return it }
             return localByUrl[key.url].orEmpty().singleOrNull()
@@ -763,6 +798,7 @@ class SyncManager(
             val key = SyncMangaKey(tombstone.sourceId, tombstone.url)
             if (key in survivingKeys) return@forEach
             val row = resolveRow(key) ?: return@forEach
+            if (isHidden(row)) return@forEach
             if (row.favoriteAt != null) {
                 removalUpdates += MangaUpdate(row.id) { favoriteAt = null }
             }
@@ -778,7 +814,7 @@ class SyncManager(
         // Pre-fetch current category assignments for all existing rows in one
         // batched query instead of querying per book inside the loop.
         val existingMangaIds = merged.manga
-            .mapNotNull { resolveRow(it.key())?.id }
+            .mapNotNull { resolveRow(it.key())?.takeUnless(::isHidden)?.id }
             .distinct()
         val currentCategoryIdsByMangaId = if (existingMangaIds.isEmpty()) {
             emptyMap()
@@ -790,6 +826,9 @@ class SyncManager(
 
         merged.manga.forEach { entry ->
             val snapshotRow = resolveRow(entry.key())
+            // A gated-out row is not a new or remote-only title. Keep its
+            // local membership, metadata and categories untouched.
+            if (snapshotRow != null && isHidden(snapshotRow)) return@forEach
             val row = snapshotRow ?: insertFromEntry(entry) ?: return@forEach
             // Re-read the row: publication happened between the snapshot and
             // this apply, and library edits are not excluded by the sync
@@ -952,7 +991,14 @@ class SyncManager(
         val entries: List<SyncLibraryEntry>,
         val categoryEntries: List<SyncCategoryEntry>,
         val libraryManga: List<Manga>,
-    )
+        val allLibraryManga: List<Manga>,
+    ) {
+        val hiddenKeys: Set<SyncMangaKey>
+            get() {
+                val visible = libraryManga.map { it.id }.toSet()
+                return allLibraryManga.filterNot { it.id in visible }.map { SyncMangaKey(it.source, it.url) }.toSet()
+            }
+    }
 
     // endregion
 

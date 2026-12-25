@@ -187,14 +187,22 @@ class FamilyContentFilterTest {
                 title(mangaId = 501L, sourceId = 77L),
             ),
         )
-        // Approved title also clears unknown metadata and unknown source classification
-        // because the parent reviewed the title itself.
+        // Approval clears unknown metadata only after the source has a
+        // known non-adult classification. Cold-start UNKNOWN is blocked.
         assertEquals(
             FamilyVerdict.Visible,
             FamilyContentFilter.evaluate(
                 withTitle,
-                SourceClassification.UNKNOWN,
+                SourceClassification.SAFE,
                 title(mangaId = 501L, sourceId = 77L, genres = null, description = null),
+            ),
+        )
+        assertEquals(
+            FamilyBlockReason.SOURCE_NOT_APPROVED,
+            reason(
+                config = withTitle,
+                classification = SourceClassification.UNKNOWN,
+                input = title(mangaId = 501L, sourceId = 77L, genres = null, description = null),
             ),
         )
         // A different title on the same unapproved source stays hidden.

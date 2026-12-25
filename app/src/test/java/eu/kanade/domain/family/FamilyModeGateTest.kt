@@ -76,6 +76,7 @@ class FamilyModeGateTest {
         val preferences = FamilyModePreferences(store)
         val counting = CountingRepository(mangas)
         val activeProfileId = MutableStateFlow(initialProfileId)
+        val extensions = MutableStateFlow(listOf(loadedExtension(SAFE_SOURCE_ID)))
         val gate: FamilyModeGate
 
         init {
@@ -84,7 +85,7 @@ class FamilyModeGateTest {
             preferences.approvedTitleIds.set(approvedTitleIds)
             preferences.gatedProfileIds.set(gatedProfileIds)
             val extensionManager = mockk<ExtensionManager> {
-                every { loadedExtensionsFlow } returns MutableStateFlow(listOf(loadedExtension(SAFE_SOURCE_ID)))
+                every { loadedExtensionsFlow } returns extensions
             }
             val profileStore = mockk<ReaderProfileStore> {
                 every { activeProfileIdFlow } returns activeProfileId
@@ -266,6 +267,23 @@ class FamilyModeGateTest {
     }
 
     @Test
+    fun `unresolved profile stays gated and captured child policy cannot become parent policy`(): Unit = runBlocking {
+        val hidden = manga(3L, OTHER_SOURCE_ID)
+        val fixture = Fixture(
+            mangas = mapOf(3L to hidden),
+            gatedProfileIds = setOf(PATRICK_PROFILE_ID),
+            initialProfileId = FamilyModePreferences.UNRESOLVED_PROFILE_ID,
+        )
+        fixture.gate.isEnabled() shouldBe true
+        fixture.gate.isVisible(hidden) shouldBe false
+        val policy = fixture.gate.snapshotForProfile(PATRICK_PROFILE_ID)
+        fixture.activeProfileId.value = ReaderProfile.DEFAULT_PROFILE_ID
+        fixture.gate.isVisible(hidden) shouldBe true
+        fixture.gate.isVisibleForSnapshot(hidden, policy) shouldBe false
+        fixture.gate.snapshotForProfile(PATRICK_PROFILE_ID).config.enabled shouldBe true
+    }
+
+    @Test
     fun `approvedTitleIds lets an individually approved network title appear in Library and History`(): Unit = runBlocking {
         val approvedManga = manga(3L, OTHER_SOURCE_ID)
         val unapprovedManga = manga(4L, OTHER_SOURCE_ID)
@@ -282,6 +300,15 @@ class FamilyModeGateTest {
         fixture.awaitClassifications()
 
         fixture.gate.isEnabled() shouldBe true
+        // The approved title has an unresolved source until it is loaded.
+        fixture.gate.isVisible(approvedManga) shouldBe false
+        fixture.gate.filterHistory(listOf(entry(3L, 31L))) shouldBe emptyList()
+        fixture.extensions.value = listOf(loadedExtension(SAFE_SOURCE_ID), loadedExtension(OTHER_SOURCE_ID))
+        withTimeout(5_000) {
+            while (fixture.gate.classificationOf(OTHER_SOURCE_ID) != SourceClassification.SAFE) {
+                delay(10)
+            }
+        }
         fixture.gate.isVisible(approvedManga) shouldBe true
         fixture.gate.isVisible(unapprovedManga) shouldBe false
         fixture.gate.filterHistory(listOf(entry(3L, 31L), entry(4L, 41L))).map { it.mangaId } shouldBe listOf(3L)
