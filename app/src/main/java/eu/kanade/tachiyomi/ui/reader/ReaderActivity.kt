@@ -55,6 +55,8 @@ import eu.kanade.presentation.reader.ReaderPageActionsDialog
 import eu.kanade.presentation.reader.ReaderPageIndicator
 import eu.kanade.presentation.reader.ReadingModeSelectDialog
 import eu.kanade.presentation.reader.appbars.ReaderAppBars
+import eu.kanade.presentation.reader.audio.ReaderSoundscapeSheet
+import eu.kanade.presentation.reader.audio.rememberReaderAudio
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.tachiyomi.R
@@ -388,6 +390,8 @@ class ReaderActivity : BaseActivity() {
     private fun ReaderActivityBinding.setComposeOverlay(): Unit = composeOverlay.setComposeContent {
         val state by viewModel.state.collectAsState()
         val showPageNumber by readerPreferences.showPageNumber.collectAsState()
+        val ambientAudioEngine = rememberReaderAudio()
+        val ambientAudioState by ambientAudioEngine.state.collectAsState()
         val settingsviewModel = remember {
             ReaderSettingsViewModel(
                 readerState = viewModel.state,
@@ -411,7 +415,7 @@ class ReaderActivity : BaseActivity() {
 
             ContentOverlay(state = state)
 
-            AppBars(state = state)
+            AppBars(state = state, ambientAudioPlaying = ambientAudioState.isPlaying)
 
             // Cover splash while the reader prepares: the opened book's
             // cover over a warm-paper surface, cross-fading out when the
@@ -448,6 +452,12 @@ class ReaderActivity : BaseActivity() {
                     onShowMenus = { setMenuVisibility(true) },
                     onHideMenus = { setMenuVisibility(false) },
                     viewModel = settingsviewModel,
+                )
+            }
+            is ReaderViewModel.Dialog.AmbientAudio -> {
+                ReaderSoundscapeSheet(
+                    engine = ambientAudioEngine,
+                    onDismissRequest = onDismissRequest,
                 )
             }
             is ReaderViewModel.Dialog.FirstReadingMode -> {
@@ -629,7 +639,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     @Composable
-    fun AppBars(state: ReaderViewModel.State) {
+    fun AppBars(state: ReaderViewModel.State, ambientAudioPlaying: Boolean = false) {
         val isHttpSource = state.source is HttpSource
 
         val cropBorderPaged by readerPreferences.cropBorders.collectAsState()
@@ -716,6 +726,8 @@ class ReaderActivity : BaseActivity() {
             onClickGuidedReading = (state.viewer as? WebGpuViewer)?.takeIf { !it.isContinuous }?.let { viewer ->
                 { viewer.toggleGuidedReading() }
             },
+            ambientAudioPlaying = ambientAudioPlaying,
+            onClickAmbientAudio = viewModel::openAmbientAudioDialog,
         )
     }
 
