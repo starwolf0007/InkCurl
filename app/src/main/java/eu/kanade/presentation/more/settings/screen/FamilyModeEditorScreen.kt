@@ -28,6 +28,7 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
+import eu.kanade.tachiyomi.data.profile.ReaderProfile
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Close
@@ -42,8 +43,9 @@ import tachiyomi.source.local.isLocal
 
 /**
  * Parent-only editor for Family Mode (entry is parent-gated from
- * [SettingsFamilyModeScreen]): approve sources, approve local titles
- * individually, and manage blocked words.
+ * [SettingsFamilyModeScreen]): choose which profiles are gated, approve
+ * sources, approve individual network and local titles, and manage blocked
+ * words.
  *
  * Adult- and unknown-classified sources are shown for review but their
  * switches are disabled — they can never be approved. Everything here writes
@@ -64,14 +66,20 @@ object FamilyModeEditorScreen : Screen() {
         val extensions by appGraph.extensionManager.loadedExtensionsFlow
             .collectAsStateWithLifecycle(initialValue = emptyList())
 
+        var profiles by remember { mutableStateOf<List<ReaderProfile>>(emptyList()) }
         var localTitles by remember { mutableStateOf<List<Manga>>(emptyList()) }
+        var networkTitles by remember { mutableStateOf<List<Manga>>(emptyList()) }
         LaunchedEffect(Unit) {
-            localTitles = appGraph.getFavorites.await().filter { it.isLocal() }
+            profiles = runCatching { appGraph.readerProfileStore.readAll().profiles }.getOrDefault(emptyList())
+            val favorites = appGraph.getFavorites.await().sortedBy { it.title.lowercase() }
+            localTitles = favorites.filter { it.isLocal() }
+            networkTitles = favorites.filterNot { it.isLocal() }
         }
 
         var keywordDraft by remember { mutableStateOf("") }
 
         val config = snapshot.config
+        val gatedProfileIds = snapshot.gatedProfileIds
         val sourceRows = remember(extensions) {
             extensions.flatMap { it.sources }.distinctBy { it.id }.sortedBy { it.name.lowercase() }
         }
@@ -86,6 +94,45 @@ object FamilyModeEditorScreen : Screen() {
             },
         ) { contentPadding ->
             LazyColumn(contentPadding = contentPadding) {
+                if (profiles.isNotEmpty()) {
+                    item {
+                        SectionHeader(stringResource(MR.strings.family_mode_profiles_header))
+                    }
+                    item {
+                        Text(
+                            text = stringResource(MR.strings.family_mode_profiles_summary),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                    items(profiles, key = { "profile_${it.id}" }) { profile ->
+                        val label = profile.displayName.ifBlank {
+                            if (profile.id == ReaderProfile.DEFAULT_PROFILE_ID) {
+                                stringResource(MR.strings.family_mode_profile_default)
+                            } else {
+                                profile.id
+                            }
+                        }
+                        ListItem(
+                            headlineContent = { Text(label) },
+                            trailingContent = {
+                                Switch(
+                                    checked = profile.id in gatedProfileIds,
+                                    onCheckedChange = { checked ->
+                                        preferences.gatedProfileIds.set(
+                                            if (checked) {
+                                                gatedProfileIds + profile.id
+                                            } else {
+                                                gatedProfileIds - profile.id
+                                            },
+                                        )
+                                    },
+                                )
+                            },
+                        )
+                    }
+                }
+
                 item {
                     SectionHeader(stringResource(MR.strings.family_mode_sources_header))
                 }
@@ -94,7 +141,7 @@ object FamilyModeEditorScreen : Screen() {
                         EmptyNote(stringResource(MR.strings.family_mode_sources_empty))
                     }
                 }
-                items(sourceRows, key = { it.id }) { source ->
+                items(sourceRows, key = { "source_${it.id}" }) { source ->
                     val classification = gate.classificationOf(source.id)
                     val approvable = FamilyContentFilter.isApprovable(classification)
                     ListItem(
@@ -121,6 +168,45 @@ object FamilyModeEditorScreen : Screen() {
                 }
 
                 item {
+                    SectionHeader(stringResource(MR.strings.family_mode_titles_header))
+                }
+                item {
+                    Text(
+                        text = stringResource(MR.strings.family_mode_titles_summary),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+                if (networkTitles.isEmpty()) {
+                    item {
+                        EmptyNote(stringResource(MR.strings.family_mode_titles_empty))
+                    }
+                }
+                items(networkTitles, key = { "title_${it.id}" }) { manga ->
+                    val classification = gate.classificationOf(manga.source)
+                    val approvable = classification != SourceClassification.ADULT
+                    ListItem(
+                        headlineContent = { Text(manga.title) },
+                        supportingContent = { manga.author?.let { Text(it) } },
+                        trailingContent = {
+                            Switch(
+                                checked = manga.id in config.approvedTitleIds,
+                                enabled = approvable,
+                                onCheckedChange = { checked ->
+                                    preferences.approvedTitleIds.set(
+                                        if (checked) {
+                                            config.approvedTitleIds + manga.id
+                                        } else {
+                                            config.approvedTitleIds - manga.id
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
+                }
+
+                item {
                     SectionHeader(stringResource(MR.strings.family_mode_local_header))
                 }
                 if (localTitles.isEmpty()) {
@@ -128,7 +214,7 @@ object FamilyModeEditorScreen : Screen() {
                         EmptyNote(stringResource(MR.strings.family_mode_local_empty))
                     }
                 }
-                items(localTitles, key = { it.id }) { manga ->
+                items(localTitles, key = { "local_${it.id}" }) { manga ->
                     ListItem(
                         headlineContent = { Text(manga.title) },
                         supportingContent = { manga.author?.let { Text(it) } },
@@ -159,7 +245,7 @@ object FamilyModeEditorScreen : Screen() {
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
-                items(config.blockedKeywords.sorted(), key = { it }) { keyword ->
+                items(config.blockedKeywords.sorted(), key = { "keyword_$it" }) { keyword ->
                     ListItem(
                         headlineContent = { Text(keyword) },
                         trailingContent = {
@@ -208,9 +294,11 @@ object FamilyModeEditorScreen : Screen() {
                 item {
                     TextButton(
                         enabled = config.approvedSourceIds.isNotEmpty() ||
+                            config.approvedTitleIds.isNotEmpty() ||
                             config.approvedLocalTitleIds.isNotEmpty(),
                         onClick = {
                             preferences.approvedSourceIds.set(emptySet())
+                            preferences.approvedTitleIds.set(emptySet())
                             preferences.approvedLocalTitleIds.set(emptySet())
                         },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

@@ -2,7 +2,7 @@ package eu.kanade.tachiyomi.data.profile
 
 import tachiyomi.domain.library.model.LibraryManga
 
-internal data class ReaderProfile(
+data class ReaderProfile(
     val displayName: String = "",
     val avatar: ReaderAvatar = ReaderAvatar.Book,
     val id: String = DEFAULT_PROFILE_ID,
@@ -24,14 +24,14 @@ internal data class ReaderProfile(
     }
 }
 
-internal enum class ReaderAvatar(val key: String) {
+enum class ReaderAvatar(val key: String) {
     Book("book"),
     Moon("moon"),
     Lantern("lantern"),
     Mountain("mountain"),
 }
 
-internal enum class ReaderPersona(
+enum class ReaderPersona(
     val key: String,
     val displayName: String,
 ) {
@@ -84,7 +84,7 @@ internal data class ReaderProfileDraft(
     }
 }
 
-internal data class ReaderProfilesSnapshot(
+data class ReaderProfilesSnapshot(
     val activeProfileId: String = ReaderProfile.DEFAULT_PROFILE_ID,
     val profiles: List<ReaderProfile> = listOf(ReaderProfile()),
 ) {
@@ -93,7 +93,7 @@ internal data class ReaderProfilesSnapshot(
 }
 
 /** Stable identity and award date for story badges and milestones. */
-internal data class ReaderBadge(val id: String, val earnedAtMillis: Long)
+data class ReaderBadge(val id: String, val earnedAtMillis: Long)
 
 internal data class ReaderProfileStats(
     val libraryChaptersRead: Long? = null,

@@ -8,8 +8,9 @@ import tachiyomi.core.common.preference.PreferenceStore
 import java.security.MessageDigest
 
 /**
- * Family Mode state: the on/off gate, the parent's approved sources and local
- * titles, the parent's keyword blocks, and the parent PIN hash.
+ * Family Mode state: the on/off gate, the parent's approved sources, local
+ * titles, and network titles, the gated profile IDs, the parent's keyword
+ * blocks, and the parent PIN hash.
  *
  * Every key carries the `__APP_STATE_` prefix (see [Preference.isAppState]),
  * which keeps the whole state OUT of backups: a backup created anywhere can
@@ -46,11 +47,42 @@ class FamilyModePreferences(
         { it.toLongOrNull() },
     )
 
+    /**
+     * Title IDs (including network titles) the parent approved individually.
+     * Supplements [approvedSourceIds] — an approved title is visible even when
+     * its source is not in the allowlist.
+     */
+    val approvedTitleIds: Preference<Set<Long>> = preferenceStore.getObjectSetFromStringSet(
+        key("approved_title_ids"),
+        emptySet(),
+        { it.toString() },
+        { it.toLongOrNull() },
+    )
+
+    /**
+     * Reader profile IDs to which Family Mode applies when [enabled] is true.
+     *
+     * When non-empty, only profiles in this set are gated; other profiles
+     * (e.g. a parent's profile) remain ungated. When empty while [enabled] is
+     * true, the gate applies fail-closed to all profiles (preserving existing
+     * single-profile and upgraded installs).
+     */
+    val gatedProfileIds: Preference<Set<String>> = preferenceStore.getStringSet(
+        key("gated_profile_ids"),
+        emptySet(),
+    )
+
     /** Parent-entered keyword blocks; matched against title, author and artist. Always win. */
     val blockedKeywords: Preference<Set<String>> = preferenceStore.getStringSet(key("blocked_keywords"), emptySet())
 
     /** Salted SHA-256 of the parent PIN, or empty when no PIN is set. Device-local only. */
     val parentPinHash: Preference<String> = preferenceStore.getString(key("parent_pin_hash"), "")
+
+    fun isEffectiveForProfile(profileId: String): Boolean {
+        if (!enabled.get()) return false
+        val gated = gatedProfileIds.get()
+        return gated.isEmpty() || profileId in gated
+    }
 
     fun hasParentPin(): Boolean = parentPinHash.get().isNotEmpty()
 

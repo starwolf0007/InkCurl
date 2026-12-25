@@ -174,4 +174,78 @@ class FamilyContentFilterTest {
             ),
         )
     }
+
+    @Test
+    fun `approved network title is visible even when its source is not allowlisted`() {
+        val withTitle = config.copy(approvedTitleIds = setOf(501L))
+        // Source 77 is NOT in approvedSourceIds, yet mangaId 501 is visible.
+        assertEquals(
+            FamilyVerdict.Visible,
+            FamilyContentFilter.evaluate(
+                withTitle,
+                SourceClassification.SAFE,
+                title(mangaId = 501L, sourceId = 77L),
+            ),
+        )
+        // Approved title also clears unknown metadata and unknown source classification
+        // because the parent reviewed the title itself.
+        assertEquals(
+            FamilyVerdict.Visible,
+            FamilyContentFilter.evaluate(
+                withTitle,
+                SourceClassification.UNKNOWN,
+                title(mangaId = 501L, sourceId = 77L, genres = null, description = null),
+            ),
+        )
+        // A different title on the same unapproved source stays hidden.
+        assertEquals(
+            FamilyBlockReason.SOURCE_NOT_APPROVED,
+            reason(
+                config = withTitle,
+                classification = SourceClassification.SAFE,
+                input = title(mangaId = 502L, sourceId = 77L),
+            ),
+        )
+    }
+
+    @Test
+    fun `parent keyword blocks and hard adult signals beat approvedTitleIds`() {
+        val withTitle = config.copy(approvedTitleIds = setOf(501L))
+        // Parent keyword block wins over approvedTitleIds.
+        assertEquals(
+            FamilyBlockReason.PARENT_BLOCKED,
+            reason(
+                config = withTitle,
+                classification = SourceClassification.SAFE,
+                input = title(mangaId = 501L, sourceId = 77L, title = "The Cursed Tome Returns"),
+            ),
+        )
+        // Hard adult genre wins over approvedTitleIds.
+        assertEquals(
+            FamilyBlockReason.ADULT_METADATA,
+            reason(
+                config = withTitle,
+                classification = SourceClassification.MIXED,
+                input = title(mangaId = 501L, sourceId = 77L, genres = listOf("Action", "Hentai")),
+            ),
+        )
+        // Tracker adult flag wins over approvedTitleIds.
+        assertEquals(
+            FamilyBlockReason.TRACKER_ADULT,
+            reason(
+                config = withTitle,
+                classification = SourceClassification.SAFE,
+                input = title(mangaId = 501L, sourceId = 77L, trackerAdult = true),
+            ),
+        )
+        // Adult-classified source wins over approvedTitleIds.
+        assertEquals(
+            FamilyBlockReason.SOURCE_ADULT,
+            reason(
+                config = withTitle,
+                classification = SourceClassification.ADULT,
+                input = title(mangaId = 501L, sourceId = 77L),
+            ),
+        )
+    }
 }

@@ -17,6 +17,7 @@ import eu.kanade.tachiyomi.data.profile.ReaderProfile
 import eu.kanade.tachiyomi.data.profile.ReaderProfileStats
 import eu.kanade.tachiyomi.data.profile.ReaderProfileStore
 import eu.kanade.tachiyomi.data.profile.XpProgress
+import eu.kanade.tachiyomi.data.sync.SyncManager
 import eu.kanade.tachiyomi.data.profile.readerProfileExtendedStats
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,7 @@ internal class ReaderProfileViewModel(
     private val getTotalReadDuration: GetTotalReadDuration,
     private val getHistory: GetHistory,
     private val familyModeGate: FamilyModeGate,
+    private val syncManager: SyncManager,
 ) : ViewModel() {
     data class State(
         val profile: ReaderProfile? = null,
@@ -110,6 +112,7 @@ internal class ReaderProfileViewModel(
     fun switchProfile(profileId: String) {
         viewModelScope.launch {
             val snapshot = readLocal { store.switchProfile(profileId) } ?: return@launch
+            syncManager.onProfileChanged()
             val active = snapshot.activeProfile
             mutableState.update {
                 it.copy(
@@ -127,6 +130,7 @@ internal class ReaderProfileViewModel(
         if (mutableState.value.saving) return
         viewModelScope.launch {
             val created = readLocal { store.createProfile(displayName, persona) } ?: return@launch
+            syncManager.onProfileChanged()
             val snapshot = readLocal { store.readAll() }
             mutableState.update {
                 it.copy(

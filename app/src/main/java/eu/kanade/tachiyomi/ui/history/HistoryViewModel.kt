@@ -135,11 +135,23 @@ class HistoryViewModel(
     }
 
     suspend fun getNextChapter(): Chapter? {
-        return getNextChapters.await(onlyUnread = false).firstOrNull()
+        val candidate = getNextChapters.await(onlyUnread = false).firstOrNull()
+        if (!familyModeGate.isEnabled()) return candidate
+        if (candidate != null) {
+            val manga = getManga.await(candidate.mangaId)
+            if (manga != null && familyModeGate.isVisible(manga)) return candidate
+        }
+        val firstVisible = history.value.filterIsInstance<HistoryUiModel.Item>().firstOrNull()?.item
+            ?: return null
+        return getNextChapters.await(firstVisible.mangaId, firstVisible.chapterId, onlyUnread = false).firstOrNull()
     }
 
     fun getNextChapterForManga(mangaId: Long, chapterId: Long) {
         viewModelScope.launch {
+            if (familyModeGate.isEnabled()) {
+                val manga = getManga.await(mangaId)
+                if (manga == null || !familyModeGate.isVisible(manga)) return@launch
+            }
             sendNextChapterEvent(getNextChapters.await(mangaId, chapterId, onlyUnread = false))
         }
     }

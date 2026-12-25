@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.data.sync
 
-import dev.zacsweers.metro.AppScope
-import dev.zacsweers.metro.Inject
-import dev.zacsweers.metro.SingleIn
+import eu.kanade.domain.family.FamilyModeGate
+import eu.kanade.tachiyomi.data.profile.ReaderProfile
+import tachiyomi.core.common.preference.Preference
 import eu.kanade.tachiyomi.data.library.LayoutPreferenceStore
 import eu.kanade.tachiyomi.data.library.LayoutPreferenceTransfer
 import kotlinx.coroutines.CancellationException
@@ -48,8 +48,6 @@ import java.util.concurrent.atomic.AtomicLong
  * Every failure degrades to local-only: nothing here may crash, block the UI,
  * delete local progress, or overwrite a file it could not parse.
  */
-@Inject
-@SingleIn(AppScope::class)
 class SyncManager(
     private val chapterRepository: ChapterRepository,
     private val historyRepository: HistoryRepository,
@@ -62,7 +60,30 @@ class SyncManager(
     private val preferences: SyncPreferences,
     @AppCoroutineScope private val appScope: CoroutineScope,
     private val layoutPreferences: LayoutPreferenceStore,
+    private val activeProfileId: () -> String = { ReaderProfile.DEFAULT_PROFILE_ID },
+    private val familyModeGate: FamilyModeGate? = null,
 ) {
+
+    private fun folderPref(profileId: String): Preference<String> =
+        if (SyncPreferences.isDefaultProfile(profileId)) {
+            preferences.syncFolderUri
+        } else {
+            preferences.syncFolderUriFor(profileId)
+        }
+
+    private fun outcomePref(profileId: String): Preference<String> =
+        if (SyncPreferences.isDefaultProfile(profileId)) {
+            preferences.lastSyncOutcome
+        } else {
+            preferences.lastSyncOutcomeFor(profileId)
+        }
+
+    private fun lastSyncAtPref(profileId: String): Preference<Long> =
+        if (SyncPreferences.isDefaultProfile(profileId)) {
+            preferences.lastSyncAt
+        } else {
+            preferences.lastSyncAtFor(profileId)
+        }
 
     enum class Outcome {
         /** No sync folder picked yet — sync is not set up, nothing to do. */
@@ -156,25 +177,26 @@ class SyncManager(
     private suspend fun runPassUnderLock(): Outcome {
         awaitPendingClears()
         val passEpoch = folderEpoch.get()
+        val sessionProfileId = activeProfileId()
         val generationAtStart = changeGeneration
         val outcome = try {
-            doSync(passEpoch)
+            doSync(passEpoch, sessionProfileId)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             logcat(LogPriority.ERROR, e) { "Sync failed" }
             Outcome.FAILED
         }
-        // If the folder changed while this pass was running, do not stamp
-        // the old folder's outcome or backoff onto the new folder.
-        if (folderEpoch.get() != passEpoch) {
+        // If the folder or active profile changed while this pass was running,
+        // do not stamp the old target's outcome or backoff onto the new one.
+        if (folderEpoch.get() != passEpoch || activeProfileId() != sessionProfileId) {
             return outcome
         }
         val now = nowMillis()
         lastSyncFinishedAt = now
         // Persisted for the Settings → Sync status line: the durable signal
         // that sync is (or isn't) actually working.
-        preferences.lastSyncOutcome.set(outcome.name)
-        preferences.lastSyncAt.set(now)
+        outcomePref(sessionProfileId).set(outcome.name)
+        lastSyncAtPref(sessionProfileId).set(now)
         when (outcome) {
             Outcome.SUCCESS -> {
                 // Acknowledge only the edits this pass covered: a save that
@@ -218,18 +240,32 @@ class SyncManager(
     }
 
     /** The user picked a new sync folder or turned sync off: forget backoff and notice state. */
-    fun onFolderChanged() {
+    fun onFolderChanged(profileId: String = activeProfileId()) {
         folderEpoch.incrementAndGet()
         backoffUntilMillis = 0L
         degradedNoticeReady = false
         degradedNotified = false
         lastSyncFinishedAt = 0L
-        // The published record describes the OLD folder's file. Against a
-        // new folder the next pass must be a first sync — additive, minting
-        // no tombstones from a record that belongs to another file.
-        val clearJob = appScope.launch { publishedStore.clear() }
+        // The published record describes the OLD folder's file for this profile.
+        // Against a new folder the next pass must be a first sync — additive,
+        // minting no tombstones from a record that belongs to another file.
+        val clearJob = appScope.launch { publishedStore.clear(profileId) }
         pendingClearJobs += clearJob
         clearJob.invokeOnCompletion { pendingClearJobs.remove(clearJob) }
+    }
+
+    /**
+     * The active reader profile switched: abort any in-flight pass for the
+     * previous profile and reset transient backoff/debounce state without
+     * erasing either profile's isolated published-state file.
+     */
+    fun onProfileChanged() {
+        folderEpoch.incrementAndGet()
+        debounceJob?.cancel()
+        backoffUntilMillis = 0L
+        degradedNoticeReady = false
+        degradedNotified = false
+        lastSyncFinishedAt = 0L
     }
 
     /**
@@ -252,11 +288,15 @@ class SyncManager(
         mutex.withLock {
             awaitPendingClears()
             val passEpoch = folderEpoch.get()
-            val sessionFolderUri = preferences.syncFolderUri.get()
+            val sessionProfileId = activeProfileId()
+            val sessionFolderUri = folderPref(sessionProfileId).get()
             val nowIso = Instant.ofEpochMilli(nowMillis()).toString()
             val library = loadLocalLibrarySnapshot()
-            if (folderEpoch.get() != passEpoch || preferences.syncFolderUri.get() != sessionFolderUri) {
-                publishedStore.clear()
+            if (folderEpoch.get() != passEpoch ||
+                activeProfileId() != sessionProfileId ||
+                folderPref(sessionProfileId).get() != sessionFolderUri
+            ) {
+                publishedStore.clear(sessionProfileId)
                 return@withLock
             }
             publishedStore.save(
@@ -274,9 +314,13 @@ class SyncManager(
                     authoritativeAt = nowIso,
                     folderUri = sessionFolderUri,
                 ),
+                sessionProfileId,
             )
-            if (folderEpoch.get() != passEpoch || preferences.syncFolderUri.get() != sessionFolderUri) {
-                publishedStore.clear()
+            if (folderEpoch.get() != passEpoch ||
+                activeProfileId() != sessionProfileId ||
+                folderPref(sessionProfileId).get() != sessionFolderUri
+            ) {
+                publishedStore.clear(sessionProfileId)
                 return@withLock
             }
             // A restored device should sync promptly on next open, not sit
@@ -336,14 +380,17 @@ class SyncManager(
      * them re-read the new folder and write this session's merge into it.
      * The next [syncNow] re-binds to the new folder.
      */
-    private suspend fun doSync(passEpoch: Long): Outcome {
-        val sessionFolderUri = preferences.syncFolderUri.get()
+    private suspend fun doSync(passEpoch: Long, sessionProfileId: String): Outcome {
+        val sessionFolderUri = folderPref(sessionProfileId).get()
         repeat(MAX_WRITE_ATTEMPTS) { attempt ->
-            if (folderEpoch.get() != passEpoch || preferences.syncFolderUri.get() != sessionFolderUri) {
-                logcat(LogPriority.WARN) { "Sync folder changed during the pass; aborting retries" }
+            if (folderEpoch.get() != passEpoch ||
+                activeProfileId() != sessionProfileId ||
+                folderPref(sessionProfileId).get() != sessionFolderUri
+            ) {
+                logcat(LogPriority.WARN) { "Sync folder or profile changed during the pass; aborting retries" }
                 return Outcome.FAILED
             }
-            val outcome = syncPass(sessionFolderUri, passEpoch)
+            val outcome = syncPass(sessionProfileId, sessionFolderUri, passEpoch)
             if (outcome != null) return outcome
             logcat(LogPriority.WARN) { "Sync file changed during the pass (attempt ${attempt + 1}); retrying" }
         }
@@ -355,8 +402,12 @@ class SyncManager(
      * Returns the pass's outcome, or null when the write found the file
      * changed since the read and nothing was written (the caller retries).
      */
-    private suspend fun syncPass(sessionFolderUri: String, passEpoch: Long): Outcome? {
-        val rawPublished = publishedStore.load()
+    private suspend fun syncPass(
+        sessionProfileId: String,
+        sessionFolderUri: String,
+        passEpoch: Long,
+    ): Outcome? {
+        val rawPublished = publishedStore.load(sessionProfileId)
         // H2/T4: only trust a published record explicitly bound to this
         // folder. An unbound legacy record (folderUri == null) or a record
         // from another folder degrades to an additive first sync so neither
@@ -440,10 +491,15 @@ class SyncManager(
         if (remoteLayout != null && mergedLayout != null) {
             layoutPreferences.importLayout(mergedLayout)
         }
-        // H2/T2: if the user switched folders before we save, do not write
-        // the old folder's published record over the new folder's clean slate.
-        if (folderEpoch.get() != passEpoch || preferences.syncFolderUri.get() != sessionFolderUri) {
-            publishedStore.clear()
+        // H2/T2: if the user switched folders or profiles before we save, do not
+        // write the old folder's published record over the new target's clean slate.
+        if (folderEpoch.get() != passEpoch ||
+            activeProfileId() != sessionProfileId ||
+            folderPref(sessionProfileId).get() != sessionFolderUri
+        ) {
+            if (activeProfileId() == sessionProfileId) {
+                publishedStore.clear(sessionProfileId)
+            }
             return Outcome.SUCCESS
         }
         // The published record advances only on a successful write: it is
@@ -465,12 +521,18 @@ class SyncManager(
                 },
                 folderUri = sessionFolderUri,
             ),
+            sessionProfileId,
         )
         // H2/T2: if onFolderChanged() ran while publishedStore.save() was
         // suspended, our save may have landed after clear() and resurrected
         // the old folder's record. Wipe it immediately.
-        if (folderEpoch.get() != passEpoch || preferences.syncFolderUri.get() != sessionFolderUri) {
-            publishedStore.clear()
+        if (folderEpoch.get() != passEpoch ||
+            activeProfileId() != sessionProfileId ||
+            folderPref(sessionProfileId).get() != sessionFolderUri
+        ) {
+            if (activeProfileId() == sessionProfileId) {
+                publishedStore.clear(sessionProfileId)
+            }
         }
         return Outcome.SUCCESS
     }
@@ -567,6 +629,10 @@ class SyncManager(
             .map { SyncKey(it.mangaId, it.url) }
             .toSet()
         val readOutsideLibrary = mangaRepository.getReadMangaNotInLibrary()
+            .let { list ->
+                val gate = familyModeGate
+                if (gate != null && gate.isEnabled()) list.filter(gate::isVisible) else list
+            }
         val allManga = (libraryManga + readOutsideLibrary).distinctBy { it.id }
         val mangaIds = allManga.map { it.id }
 
@@ -625,6 +691,10 @@ class SyncManager(
      */
     private suspend fun loadLocalLibrarySnapshot(): LocalLibrarySnapshot {
         val library = mangaRepository.getLibraryManga()
+            .let { list ->
+                val gate = familyModeGate
+                if (gate != null && gate.isEnabled()) list.filter { gate.isVisible(it.manga) } else list
+            }
         val allCategories = categoryRepository.getAll()
         val categoryNameById = allCategories.associate { it.id to it.name }
 

@@ -4,10 +4,16 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.domain.family.FamilyModeGate
+import eu.kanade.tachiyomi.data.profile.ReaderProfileStore
 import eu.kanade.tachiyomi.data.sync.DocumentsContractSyncDocumentProvider
+import eu.kanade.tachiyomi.data.sync.LayoutPreferenceStore
 import eu.kanade.tachiyomi.data.sync.SafSyncFileStore
 import eu.kanade.tachiyomi.data.sync.SyncDocumentProvider
 import eu.kanade.tachiyomi.data.sync.SyncFileStore
+import eu.kanade.tachiyomi.data.sync.SyncManager
+import eu.kanade.tachiyomi.data.sync.SyncPreferences
+import eu.kanade.tachiyomi.data.sync.SyncPublishedStore
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +27,12 @@ import nl.adaptivity.xmlutil.XmlDeclMode
 import nl.adaptivity.xmlutil.core.XmlVersion
 import nl.adaptivity.xmlutil.serialization.XML
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.category.repository.CategoryRepository
+import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.domain.history.repository.HistoryRepository
+import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.domain.source.repository.StubSourceRepository
+import tachiyomi.domain.source.service.SourceManager
 
 @BindingContainer
 object AppBindings {
@@ -67,7 +79,47 @@ object AppBindings {
 
     @Provides
     @SingleIn(AppScope::class)
-    fun providesSyncFileStore(impl: SafSyncFileStore): SyncFileStore = impl
+    fun providesSyncFileStore(
+        preferences: SyncPreferences,
+        provider: SyncDocumentProvider,
+        profileStore: ReaderProfileStore,
+    ): SyncFileStore = SafSyncFileStore(
+        preferences = preferences,
+        provider = provider,
+        activeProfileId = { profileStore.activeProfileIdFlow.value },
+    )
+
+    @Provides
+    @SingleIn(AppScope::class)
+    fun providesSyncManager(
+        chapterRepository: ChapterRepository,
+        historyRepository: HistoryRepository,
+        mangaRepository: MangaRepository,
+        categoryRepository: CategoryRepository,
+        sourceManager: SourceManager,
+        stubSourceRepository: StubSourceRepository,
+        publishedStore: SyncPublishedStore,
+        fileStore: SyncFileStore,
+        preferences: SyncPreferences,
+        @AppCoroutineScope appScope: CoroutineScope,
+        layoutPreferences: LayoutPreferenceStore,
+        profileStore: ReaderProfileStore,
+        familyModeGate: FamilyModeGate,
+    ): SyncManager = SyncManager(
+        chapterRepository = chapterRepository,
+        historyRepository = historyRepository,
+        mangaRepository = mangaRepository,
+        categoryRepository = categoryRepository,
+        sourceManager = sourceManager,
+        stubSourceRepository = stubSourceRepository,
+        publishedStore = publishedStore,
+        fileStore = fileStore,
+        preferences = preferences,
+        appScope = appScope,
+        layoutPreferences = layoutPreferences,
+        activeProfileId = { profileStore.activeProfileIdFlow.value },
+        familyModeGate = familyModeGate,
+    )
 
     @Provides
     @SingleIn(AppScope::class)

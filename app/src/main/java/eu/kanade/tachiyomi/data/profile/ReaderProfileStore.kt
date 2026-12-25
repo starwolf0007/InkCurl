@@ -6,6 +6,9 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -29,17 +32,34 @@ import java.util.UUID
  */
 @Inject
 @SingleIn(AppScope::class)
-internal class ReaderProfileStore(context: Context) {
+class ReaderProfileStore(context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "reader_profile_v1.json"))
     private val avatarsDir = File(context.noBackupFilesDir, "profile_avatars")
     private val mutex = Mutex()
 
+    private val _activeProfileIdFlow = MutableStateFlow(readInitialActiveProfileId())
+
+    /**
+     * Reactive active profile ID observed by [eu.kanade.domain.family.FamilyModeGate]
+     * and per-profile Drive sync. Seeded synchronously from disk on construction so
+     * gated profiles start fail-closed on cold launch before any async read finishes.
+     */
+    val activeProfileIdFlow: StateFlow<String> = _activeProfileIdFlow.asStateFlow()
+
     suspend fun read(): ReaderProfile = withContext(Dispatchers.IO) {
-        mutex.withLock { readSnapshotLocked().activeProfile }
+        mutex.withLock {
+            val snapshot = readSnapshotLocked()
+            _activeProfileIdFlow.value = snapshot.activeProfileId
+            snapshot.activeProfile
+        }
     }
 
     suspend fun readAll(): ReaderProfilesSnapshot = withContext(Dispatchers.IO) {
-        mutex.withLock { readSnapshotLocked() }
+        mutex.withLock {
+            val snapshot = readSnapshotLocked()
+            _activeProfileIdFlow.value = snapshot.activeProfileId
+            snapshot
+        }
     }
 
     suspend fun save(profile: ReaderProfile): ReaderProfile = withContext(Dispatchers.IO) {
@@ -57,6 +77,7 @@ internal class ReaderProfileStore(context: Context) {
                 profiles = updatedList,
             )
             writeSnapshotLocked(next)
+            _activeProfileIdFlow.value = next.activeProfileId
             normalized
         }
     }
@@ -67,6 +88,7 @@ internal class ReaderProfileStore(context: Context) {
             require(current.profiles.any { it.id == profileId }) { "Unknown profile id: $profileId" }
             val next = current.copy(activeProfileId = profileId)
             writeSnapshotLocked(next)
+            _activeProfileIdFlow.value = next.activeProfileId
             next
         }
     }
@@ -89,6 +111,7 @@ internal class ReaderProfileStore(context: Context) {
                 profiles = current.profiles + created,
             )
             writeSnapshotLocked(next)
+            _activeProfileIdFlow.value = next.activeProfileId
             created
         }
     }
@@ -153,6 +176,10 @@ internal class ReaderProfileStore(context: Context) {
             }
         }
     }
+
+    private fun readInitialActiveProfileId(): String = runCatching {
+        readSnapshotLocked().activeProfileId
+    }.getOrDefault(ReaderProfile.DEFAULT_PROFILE_ID)
 
     private fun readSnapshotLocked(): ReaderProfilesSnapshot {
         val doc = readDocument()

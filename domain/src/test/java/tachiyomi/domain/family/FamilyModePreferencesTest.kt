@@ -22,6 +22,8 @@ class FamilyModePreferencesTest {
         assertFalse(prefs.enabled.get())
         assertTrue(prefs.approvedSourceIds.get().isEmpty())
         assertTrue(prefs.approvedLocalTitleIds.get().isEmpty())
+        assertTrue(prefs.approvedTitleIds.get().isEmpty())
+        assertTrue(prefs.gatedProfileIds.get().isEmpty())
         assertTrue(prefs.blockedKeywords.get().isEmpty())
         assertFalse(prefs.hasParentPin())
     }
@@ -39,10 +41,12 @@ class FamilyModePreferencesTest {
         prefs.enabled.set(true)
         prefs.approvedSourceIds.set(setOf(1L))
         prefs.approvedLocalTitleIds.set(setOf(2L))
+        prefs.approvedTitleIds.set(setOf(3L))
+        prefs.gatedProfileIds.set(setOf("profile_patrick"))
         prefs.blockedKeywords.set(setOf("x"))
         prefs.setParentPin("1234")
         val keys = store.getAll().keys
-        assertEquals(5, keys.size)
+        assertEquals(7, keys.size)
         keys.forEach { key ->
             assertTrue(Preference.isAppState(key), "key=$key")
             assertTrue(FamilyModePreferences.isFamilyKey(key), "key=$key")
@@ -54,7 +58,28 @@ class FamilyModePreferencesTest {
     @Test
     fun `source and title id sets round trip as longs`() {
         prefs.approvedSourceIds.set(setOf(10L, -5L, 123456789L))
-        assertEquals(setOf(10L, -5L, 123456789L), FamilyModePreferences(store).approvedSourceIds.get())
+        prefs.approvedTitleIds.set(setOf(42L, 9001L))
+        prefs.gatedProfileIds.set(setOf("profile_patrick"))
+        val reloaded = FamilyModePreferences(store)
+        assertEquals(setOf(10L, -5L, 123456789L), reloaded.approvedSourceIds.get())
+        assertEquals(setOf(42L, 9001L), reloaded.approvedTitleIds.get())
+        assertEquals(setOf("profile_patrick"), reloaded.gatedProfileIds.get())
+    }
+
+    @Test
+    fun `isEffectiveForProfile gates only selected profiles when gatedProfileIds is non-empty`() {
+        assertFalse(prefs.isEffectiveForProfile("default"))
+        assertFalse(prefs.isEffectiveForProfile("profile_patrick"))
+
+        // Enabled with empty gatedProfileIds: fail-closed for all profiles.
+        prefs.enabled.set(true)
+        assertTrue(prefs.isEffectiveForProfile("default"))
+        assertTrue(prefs.isEffectiveForProfile("profile_patrick"))
+
+        // Scoped to Patrick's profile: Bryan's default profile is ungated.
+        prefs.gatedProfileIds.set(setOf("profile_patrick"))
+        assertFalse(prefs.isEffectiveForProfile("default"))
+        assertTrue(prefs.isEffectiveForProfile("profile_patrick"))
     }
 
     @Test
