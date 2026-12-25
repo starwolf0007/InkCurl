@@ -23,7 +23,6 @@ import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.history.repository.HistoryRepository
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.repository.StubSourceRepository
@@ -209,7 +208,9 @@ class SyncManager(
         // Re-check under the mutex: a pass that finished while this call
         // waited for the lock already covered the open, so don't run again.
         return mutex.withLock {
-            if (!dirty && nowMillis() - lastSyncFinishedAt < MIN_OPEN_INTERVAL_MS) {
+            if (nowMillis() < backoffUntilMillis ||
+                (!dirty && nowMillis() - lastSyncFinishedAt < MIN_OPEN_INTERVAL_MS)
+            ) {
                 null
             } else {
                 runPassUnderLock()
@@ -317,7 +318,7 @@ class SyncManager(
         // Re-check dirty under the mutex: a queued trigger whose save was
         // already flushed by the pass it waited behind must not run again.
         mutex.withLock {
-            if (dirty) runPassUnderLock()
+            if (dirty && nowMillis() >= backoffUntilMillis) runPassUnderLock()
         }
     }
 
@@ -521,28 +522,16 @@ class SyncManager(
             ) {
                 return@mapNotNull null
             }
-            // Publication happens between the snapshot and this apply, and
-            // the sync mutex does not exclude reader writes: if the row no
-            // longer matches the snapshot, a save landed during the write
-            // and wins locally. The next pass merges it against the file.
-            val current = chapterRepository.getChapterById(chapter.id) ?: return@mapNotNull null
-            if (current.read != chapter.read ||
-                current.lastPageRead != chapter.lastPageRead ||
-                current.bookmark != chapter.bookmark
-            ) {
-                return@mapNotNull null
-            }
-            ChapterUpdate(chapter.id) {
+            // Bind the write to the original snapshot and logical chapter identity.
+            // The database evaluates guards at the update itself, not before a suspension.
+            chapter to ChapterUpdate(chapter.id) {
                 read = entry.read
                 lastPageRead = entry.lastPageRead
-                // The merged bookmark follows its own clock (OR only
-                // where no clock exists), so applying it can clear a
-                // bookmark the other device removed as well as set one.
                 bookmark = entry.bookmark
             }
         }
         if (updates.isNotEmpty()) {
-            chapterRepository.updateAll(updates)
+            chapterRepository.applySyncUpdates(updates)
         }
     }
 
@@ -688,17 +677,17 @@ class SyncManager(
         // local library. The row itself stays — leaving the library is
         // favoriteAt null, exactly as the app's own remove does.
         val survivingKeys = merged.manga.map { it.key() }.toSet()
-        val removalUpdates = mutableListOf<MangaUpdate>()
+        val removalSnapshots = mutableListOf<Manga>()
         merged.tombstones.filter { it.kind == SyncTombstone.Kind.MANGA }.forEach { tombstone ->
             val key = SyncMangaKey(tombstone.sourceId, tombstone.url)
             if (key in survivingKeys) return@forEach
             val row = resolveRow(key) ?: return@forEach
             if (row.favoriteAt != null) {
-                removalUpdates += MangaUpdate(row.id) { favoriteAt = null }
+                removalSnapshots += row
             }
         }
-        if (removalUpdates.isNotEmpty()) {
-            mangaRepository.updateAll(removalUpdates)
+        if (removalSnapshots.isNotEmpty()) {
+            mangaRepository.removeFavoritesIfUnchanged(removalSnapshots)
         }
 
         val categoryIdByName = categoryRepository.getAll().associate { it.name to it.id }
@@ -731,12 +720,13 @@ class SyncManager(
                 row
             }
 
-            if (entry.favoriteAt != null && row.favoriteAt != entry.favoriteAt &&
+            val desiredFavoriteAt = entry.favoriteAt
+            if (desiredFavoriteAt != null && row.favoriteAt != desiredFavoriteAt &&
                 currentRow.favoriteAt == row.favoriteAt
             ) {
-                // Apply immediately after the freshness check so a concurrent
-                // removal later in this loop cannot be overwritten by a deferred batch.
-                mangaRepository.update(MangaUpdate(row.id) { favoriteAt = entry.favoriteAt })
+                // Local membership edits can race even this re-read. The
+                // database write must still match the original snapshot.
+                mangaRepository.updateFavoriteIfUnchanged(row, desiredFavoriteAt)
             }
             // The reader's layer merges per field, this device first — the
             // restore precedent, applied at the row so a book matched by

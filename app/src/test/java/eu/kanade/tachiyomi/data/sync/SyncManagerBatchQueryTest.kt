@@ -503,6 +503,12 @@ class SyncManagerBatchQueryTest {
             applyUpdate(update)
             return true
         }
+        override suspend fun removeFavoritesIfUnchanged(snapshots: List<Manga>) =
+            removeFavoritesIfUnchangedInMemory(snapshots)
+
+        override suspend fun updateFavoriteIfUnchanged(snapshot: Manga, favoriteAt: Long) =
+            updateFavoriteIfUnchangedInMemory(snapshot, favoriteAt)
+
         override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean {
             batchUpdateCalls++
             mangaUpdates.forEach { applyUpdate(it) }
@@ -544,6 +550,9 @@ class SyncManagerBatchQueryTest {
         var batchGetCalls = 0
 
         override suspend fun update(chapterUpdate: ChapterUpdate) = Unit
+        override suspend fun applySyncUpdates(updates: List<Pair<Chapter, ChapterUpdate>>) =
+            applySyncUpdatesInMemory(updates)
+
         override suspend fun updateAll(chapterUpdates: List<ChapterUpdate>) = Unit
         override suspend fun updateFromRemote(
             removedIds: List<Long>,

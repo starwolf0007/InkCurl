@@ -12,6 +12,15 @@ interface ChapterRepository {
 
     suspend fun updateAll(chapterUpdates: List<ChapterUpdate>)
 
+    /**
+     * Reconcile sync state against the captured local rows, atomically at the write.
+     * Progress (read/page) and bookmark have independent compare-and-write guards.
+     * Implementations must never fall back to a non-atomic read followed by a write.
+     */
+    suspend fun applySyncUpdates(updates: List<Pair<Chapter, ChapterUpdate>>) {
+        error("Atomic sync chapter updates are not implemented")
+    }
+
     suspend fun updateFromRemote(
         removedIds: List<Long>,
         added: List<Chapter>,
