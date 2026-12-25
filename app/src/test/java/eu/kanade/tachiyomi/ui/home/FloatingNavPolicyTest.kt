@@ -67,4 +67,19 @@ class FloatingNavPolicyTest {
         assertFalse(foldedHidden.isVisible)
         assertFalse(unfoldedHidden.isVisible)
     }
+    @Test
+    fun `compact dock keeps all five destinations in one row at normal scale`() {
+        assertEquals(listOf(5), FloatingNavPolicy.compactRowSizes(340f, 1f, 5))
+    }
+
+    @Test
+    fun `compact dock balances rows at large font scale without dropping tabs`() {
+        assertEquals(listOf(3, 2), FloatingNavPolicy.compactRowSizes(340f, 2f, 5))
+    }
+
+    @Test
+    fun `narrow split screen keeps all targets reachable`() {
+        assertEquals(listOf(3, 2), FloatingNavPolicy.compactRowSizes(180f, 1f, 5))
+        assertEquals(listOf(1, 1, 1, 1, 1), FloatingNavPolicy.compactRowSizes(80f, 1f, 5))
+    }
 }
