@@ -47,7 +47,11 @@ object CrashRecoveryPolicy {
             ?.evidence ?: ExitEvidence.UNKNOWN
     }
 
-    /** A live/paused snapshot is a resume position, not crash evidence. */
+    /**
+     * A live/paused snapshot is a resume position, not crash evidence.
+     * Confirmed intentional or system exits override a marker; a confirmed
+     * crash is sufficient; ambiguous/missing evidence requires a fresh marker.
+     */
     fun shouldOfferRecovery(
         snapshot: ReaderSessionSnapshot?,
         nowUtc: Long,
@@ -101,8 +105,10 @@ object CrashRecoveryPolicy {
         processId: Int,
         nowUtc: Long,
         inWebGpu: Boolean,
+        processToken: String? = null,
     ): ReaderSessionSnapshot {
         if (snapshot.cleanExit || snapshot.processId != processId) return snapshot
+        if (processToken != null && snapshot.readerProcessToken != processToken) return snapshot
         return snapshot.copy(
             cleanExit = false,
             crashRecordedAtUtc = nowUtc,

@@ -27,7 +27,7 @@ object ReaderSessionSnapshotCodec {
     private val knownKeys = setOf(
         "schemaVersion", "mangaId", "chapterId", "pageIndex", "viewerMode",
         "postureBucket", "cleanExit", "consecutiveWebGpuCrashes", "timestampUtc",
-        "lastCrashInWebGpu", "processId", "crashRecordedAtUtc",
+        "lastCrashInWebGpu", "processId", "crashRecordedAtUtc", "readerSessionId", "readerProcessToken",
     )
 
     fun encode(snapshot: ReaderSessionSnapshot): String {

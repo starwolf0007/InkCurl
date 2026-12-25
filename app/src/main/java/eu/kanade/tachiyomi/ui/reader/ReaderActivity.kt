@@ -140,6 +140,7 @@ class ReaderActivity : BaseActivity() {
         eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore.fromContext(applicationContext)
     }
     private var readerFinishing = false
+    private val readerSessionId = eu.kanade.tachiyomi.crash.recovery.ReaderProcessIdentity.nextSessionId()
 
     private fun persistReaderSnapshot(cleanExit: Boolean, cleanRender: Boolean = false) {
         val state = viewModel.state.value
@@ -163,29 +164,22 @@ class ReaderActivity : BaseActivity() {
         val timestamp = System.currentTimeMillis()
         val completed = cleanExit || readerFinishing || isFinishing
         val store = sessionSnapshotStore
+        val observation = eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshot(
+            mangaId = mangaId,
+            chapterId = chapterId,
+            pageIndex = pageIndex,
+            viewerMode = viewerMode,
+            postureBucket = posture,
+            cleanExit = completed,
+            timestampUtc = timestamp,
+            processId = pid,
+            readerSessionId = readerSessionId,
+            readerProcessToken = eu.kanade.tachiyomi.crash.recovery.ReaderProcessIdentity.token,
+        )
         snapshotWriteScope.launch {
             store.saveOrUpdate { previous ->
-                // A synchronous crash flush can win while a previous page
-                // snapshot is queued. Never overwrite newer evidence.
-                if (previous != null && previous.timestampUtc > timestamp) return@saveOrUpdate previous
-                if (previous != null && previous.crashRecordedAtUtc >= timestamp &&
-                    previous.processId == pid
-                ) return@saveOrUpdate previous
-                val reset = completed || cleanRender
-                val sameProcess = previous?.processId == pid
-                eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshot(
-                    mangaId = mangaId,
-                    chapterId = chapterId,
-                    pageIndex = pageIndex,
-                    viewerMode = viewerMode,
-                    postureBucket = posture,
-                    cleanExit = completed,
-                    consecutiveWebGpuCrashes = if (reset) 0 else previous?.consecutiveWebGpuCrashes ?: 0,
-                    timestampUtc = timestamp,
-                    lastCrashInWebGpu = !reset && (previous?.lastCrashInWebGpu ?: false),
-                    unknownFields = previous?.unknownFields ?: emptyMap(),
-                    processId = pid,
-                    crashRecordedAtUtc = if (!reset && sameProcess) previous?.crashRecordedAtUtc ?: 0L else 0L,
+                eu.kanade.tachiyomi.crash.recovery.ReaderSnapshotTransition.apply(
+                    previous, observation, cleanRender,
                 )
             }
         }

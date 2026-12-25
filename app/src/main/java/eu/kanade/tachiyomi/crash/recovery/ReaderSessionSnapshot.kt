@@ -42,6 +42,10 @@ data class ReaderSessionSnapshot(
     val unknownFields: Map<String, JsonElement> = emptyMap(),
     val processId: Int = 0,
     val crashRecordedAtUtc: Long = 0L,
+    /** Process-local ordered reader activity identity; zero for legacy snapshots. */
+    val readerSessionId: Long = 0L,
+    /** Distinguishes process generations even if Android reuses a PID. */
+    val readerProcessToken: String = "",
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1

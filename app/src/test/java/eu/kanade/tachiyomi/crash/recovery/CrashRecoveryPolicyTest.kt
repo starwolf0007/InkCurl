@@ -182,6 +182,27 @@ class CrashRecoveryPolicyTest {
     }
 
     @Test
+    fun `ambiguous android exit reasons defer to an explicit crash marker`() {
+        val now = 1_002_000L
+        val saved = snapshot().copy(crashRecordedAtUtc = 1_000_000L)
+        val ambiguous = listOf(
+            android.app.ApplicationExitInfo.REASON_SIGNALED,
+            android.app.ApplicationExitInfo.REASON_OTHER,
+            android.app.ApplicationExitInfo.REASON_UNKNOWN,
+            android.app.ApplicationExitInfo.REASON_DEPENDENCY_DIED,
+            999,
+        )
+        for (reason in ambiguous) {
+            val evidence = ReaderExitEvidence.mapReason(reason)
+            evidence shouldBe ExitEvidence.UNKNOWN
+            CrashRecoveryPolicy.shouldOfferRecovery(saved, now, evidence) shouldBe true
+            CrashRecoveryPolicy.shouldOfferRecovery(saved.copy(crashRecordedAtUtc = 0L), now, evidence) shouldBe false
+        }
+        CrashRecoveryPolicy.shouldOfferRecovery(saved, now, ExitEvidence.SYSTEM_INTERRUPTION) shouldBe false
+        CrashRecoveryPolicy.shouldOfferRecovery(saved, now, ExitEvidence.INTENTIONAL) shouldBe false
+    }
+
+    @Test
     fun `unrelated app crashes cannot reopen a completed reader`() {
         val completed = snapshot(cleanExit = true).copy(processId = 7775)
         CrashRecoveryPolicy.recordCrash(completed, 7775, 1_002_000L, true) shouldBe completed

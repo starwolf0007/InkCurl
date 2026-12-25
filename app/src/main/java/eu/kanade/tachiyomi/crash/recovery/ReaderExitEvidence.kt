@@ -40,7 +40,13 @@ object ReaderExitEvidence {
         ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE,
         ApplicationExitInfo.REASON_EXIT_SELF,
         -> ExitEvidence.INTENTIONAL
-        ApplicationExitInfo.REASON_UNKNOWN -> ExitEvidence.UNKNOWN
-        else -> ExitEvidence.SYSTEM_INTERRUPTION
+        ApplicationExitInfo.REASON_LOW_MEMORY,
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE,
+        ApplicationExitInfo.REASON_FREEZER,
+        -> ExitEvidence.SYSTEM_INTERRUPTION
+        // SIGNALED, OTHER, UNKNOWN, initialization/dependency failures and
+        // future Android reasons do not establish the nature of the exit.
+        else -> ExitEvidence.UNKNOWN
     }
 }
