@@ -23,7 +23,6 @@ import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.history.repository.HistoryRepository
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.repository.StubSourceRepository
@@ -721,12 +720,13 @@ class SyncManager(
                 row
             }
 
-            if (entry.favoriteAt != null && row.favoriteAt != entry.favoriteAt &&
+            val desiredFavoriteAt = entry.favoriteAt
+            if (desiredFavoriteAt != null && row.favoriteAt != desiredFavoriteAt &&
                 currentRow.favoriteAt == row.favoriteAt
             ) {
-                // Apply immediately after the freshness check so a concurrent
-                // removal later in this loop cannot be overwritten by a deferred batch.
-                mangaRepository.update(MangaUpdate(row.id) { favoriteAt = entry.favoriteAt })
+                // Local membership edits can race even this re-read. The
+                // database write must still match the original snapshot.
+                mangaRepository.updateFavoriteIfUnchanged(row, desiredFavoriteAt)
             }
             // The reader's layer merges per field, this device first — the
             // restore precedent, applied at the row so a book matched by

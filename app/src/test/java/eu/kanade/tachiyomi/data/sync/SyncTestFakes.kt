@@ -114,3 +114,15 @@ internal suspend fun MangaRepository.removeFavoritesIfUnchangedInMemory(snapshot
     }
     if (accepted.isNotEmpty()) updateAll(accepted)
 }
+
+// Sequential in-memory fixtures only; the production implementation uses one SQL statement.
+internal suspend fun MangaRepository.updateFavoriteIfUnchangedInMemory(snapshot: Manga, favoriteAt: Long) {
+    val current = try {
+        getMangaById(snapshot.id)
+    } catch (_: NoSuchElementException) {
+        return
+    }
+    if (current.favoriteAt == snapshot.favoriteAt && current.source == snapshot.source && current.url == snapshot.url) {
+        update(MangaUpdate(snapshot.id) { this.favoriteAt = favoriteAt })
+    }
+}

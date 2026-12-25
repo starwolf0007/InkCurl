@@ -356,3 +356,12 @@ WHERE id = :id
 AND source_id = :sourceId
 AND remote_url = :remoteUrl
 AND user_favorite_at = :expectedFavoriteAt;
+
+-- Non-null peer membership updates must preserve intervening local edits.
+updateSyncFavoriteIfUnchanged:
+UPDATE manga
+SET user_favorite_at = :favoriteAt
+WHERE id = :id
+AND source_id = :sourceId
+AND remote_url = :remoteUrl
+AND user_favorite_at IS :expectedFavoriteAt;

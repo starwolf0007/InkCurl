@@ -412,6 +412,68 @@ class SyncDataIntegrityTest {
 
     // endregion
 
+    @Test
+    fun `local removal immediately before remote membership write survives`() = runTest {
+        verifyRemoteMembershipWrite(backgroundScope, localMutation = true, concurrentFavoriteAt = null)
+    }
+
+    @Test
+    fun `local re-add immediately before remote membership write survives`() = runTest {
+        verifyRemoteMembershipWrite(backgroundScope, localMutation = true, concurrentFavoriteAt = T_READD)
+    }
+
+    @Test
+    fun `uncontested remote membership timestamp is applied`() = runTest {
+        verifyRemoteMembershipWrite(backgroundScope, localMutation = false, concurrentFavoriteAt = null)
+    }
+
+    private suspend fun verifyRemoteMembershipWrite(
+        appScope: CoroutineScope,
+        localMutation: Boolean,
+        concurrentFavoriteAt: Long?,
+    ) {
+        // The merge takes the older membership clock. Both devices have the book.
+        val store = GatedSyncStore(
+            content = SyncFileCodec.encode(
+                SyncFileData(
+                    manga = listOf(
+                        SyncLibraryEntry(
+                            sourceId = 5L,
+                            sourceName = "MangaDex",
+                            sourceLang = "en",
+                            url = "series-x",
+                            title = "Book series-x",
+                            favoriteAt = FAV,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val device = TestDevice(
+            store = store,
+            books = listOf(book(id = 1L, url = "series-x", favoriteAt = T_BASE)),
+            appScope = appScope,
+        )
+        device.manager.nowMillis = { T_CONFLICT_RETRY }
+        var writeAttempts = 0
+        device.mangaRepo.beforeFavoriteWrite = {
+            writeAttempts++
+            if (localMutation) {
+                // Model the change after SyncManager's read but before the DB statement.
+                val current = device.mangaRepo.books.getValue(1L)
+                device.mangaRepo.books[1L] = current.copy(favoriteAt = null)
+                if (concurrentFavoriteAt != null) {
+                    device.mangaRepo.books[1L] = current.copy(favoriteAt = concurrentFavoriteAt)
+                }
+            }
+        }
+
+        device.manager.syncNow() shouldBe SyncManager.Outcome.SUCCESS
+        writeAttempts shouldBe 1
+        device.mangaRepo.books.getValue(1L).favoriteAt shouldBe
+            if (localMutation) concurrentFavoriteAt else FAV
+    }
+
     // region 3. Offline reading followed by reconnection
 
     @Test
@@ -830,6 +892,7 @@ class SyncDataIntegrityTest {
     ) : MangaRepository {
         val books: MutableMap<Long, Manga> = initialBooks.associateBy { it.id }.toMutableMap()
         private var nextId = (initialBooks.maxOfOrNull { it.id } ?: 0L) + 1
+        var beforeFavoriteWrite: (() -> Unit)? = null
 
         override suspend fun getLibraryManga(): List<LibraryManga> =
             books.values.filter { it.favoriteAt != null }.map { manga ->
@@ -870,6 +933,7 @@ class SyncDataIntegrityTest {
         override fun getExcludedScanlatorsAsFlow(mangaId: Long): Flow<Set<String>> = emptyFlow()
         override suspend fun setExcludedScanlators(mangaId: Long, excludedScanlators: Set<String>) = Unit
         override suspend fun update(update: MangaUpdate): Boolean {
+            if (update.isSet(MangaUpdate::favoriteAt)) beforeFavoriteWrite?.invoke()
             val current = books[update.id] ?: return false
             if (update.isSet(MangaUpdate::favoriteAt)) {
                 books[update.id] = current.copy(favoriteAt = update.favoriteAt)
@@ -884,6 +948,16 @@ class SyncDataIntegrityTest {
         }
         override suspend fun removeFavoritesIfUnchanged(snapshots: List<Manga>) =
             removeFavoritesIfUnchangedInMemory(snapshots)
+
+        override suspend fun updateFavoriteIfUnchanged(snapshot: Manga, favoriteAt: Long) {
+            beforeFavoriteWrite?.invoke()
+            val current = books[snapshot.id] ?: return
+            if (current.source == snapshot.source && current.url == snapshot.url &&
+                current.favoriteAt == snapshot.favoriteAt
+            ) {
+                books[snapshot.id] = current.copy(favoriteAt = favoriteAt)
+            }
+        }
 
         override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean = mangaUpdates.all { update(it) }
         override suspend fun insertNetworkManga(manga: List<Manga>): List<Manga> = manga.map { entry ->

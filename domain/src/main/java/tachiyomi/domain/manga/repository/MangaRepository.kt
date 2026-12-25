@@ -92,5 +92,10 @@ interface MangaRepository {
         error("Atomic sync favorite removal is not implemented")
     }
 
+    /** Apply a non-null sync membership only if identity and membership still match the snapshot. */
+    suspend fun updateFavoriteIfUnchanged(snapshot: Manga, favoriteAt: Long) {
+        error("Atomic sync favorite update is not implemented")
+    }
+
     suspend fun insertNetworkManga(manga: List<Manga>): List<Manga>
 }

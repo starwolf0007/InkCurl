@@ -239,4 +239,60 @@ class RepositoryChunkingTest {
         }
     }
 
+    @Test
+    fun `sync favorite timestamp CAS preserves concurrent removal`(): Unit = runBlocking {
+        verifyFavoriteTimestampCas(removeFirst = true, readdAt = null, expectedFinal = null)
+    }
+
+    @Test
+    fun `sync favorite timestamp CAS preserves concurrent re-add`(): Unit = runBlocking {
+        verifyFavoriteTimestampCas(removeFirst = true, readdAt = 300L, expectedFinal = 300L)
+    }
+
+    @Test
+    fun `sync favorite timestamp CAS applies uncontested remote update`(): Unit = runBlocking {
+        verifyFavoriteTimestampCas(removeFirst = false, readdAt = null, expectedFinal = 75L)
+    }
+
+    private suspend fun verifyFavoriteTimestampCas(
+        removeFirst: Boolean,
+        readdAt: Long?,
+        expectedFinal: Long?,
+    ) {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        try {
+            Database.Schema.create(driver).await()
+            val db = DatabaseBindings.providesDatabase(driver)
+            val prefs = mockk<LibraryPreferences> {
+                every { defaultChapterFlags() } returns 0L
+            }
+            val repo = MangaRepositoryImpl(db, prefs)
+            val expected = repo.insertNetworkManga(
+                listOf(
+                    Manga.create().copy(
+                        source = 5L,
+                        url = "/series",
+                        title = "Series",
+                        remoteTitle = "Series",
+                        favoriteAt = 100L,
+                    ),
+                ),
+            ).single()
+
+            repo.updateFavoriteIfUnchanged(expected.copy(url = "/other"), 75L)
+            repo.getMangaById(expected.id).favoriteAt shouldBe 100L
+            if (removeFirst) {
+                repo.update(MangaUpdate(expected.id) { favoriteAt = null }) shouldBe true
+            }
+            if (readdAt != null) {
+                repo.update(MangaUpdate(expected.id) { favoriteAt = readdAt }) shouldBe true
+            }
+            // Same original snapshot after the intervening local writer commits.
+            repo.updateFavoriteIfUnchanged(expected, 75L)
+            repo.getMangaById(expected.id).favoriteAt shouldBe expectedFinal
+        } finally {
+            driver.close()
+        }
+    }
+
 }

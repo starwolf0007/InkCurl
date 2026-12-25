@@ -224,6 +224,18 @@ class MangaRepositoryImpl(
         }
     }
 
+    override suspend fun updateFavoriteIfUnchanged(snapshot: Manga, favoriteAt: Long) {
+        database.transaction {
+            database.mangaQueries.updateSyncFavoriteIfUnchanged(
+                id = snapshot.id,
+                sourceId = snapshot.source,
+                remoteUrl = snapshot.url,
+                expectedFavoriteAt = snapshot.favoriteAt,
+                favoriteAt = favoriteAt,
+            )
+        }
+    }
+
     override suspend fun insertNetworkManga(manga: List<Manga>): List<Manga> {
         val defaultFlags = libraryPreferences.defaultChapterFlags()
         return database.transactionWithResult {

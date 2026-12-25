@@ -667,6 +667,9 @@ class SyncManagerTest {
         override suspend fun removeFavoritesIfUnchanged(snapshots: List<Manga>) =
             removeFavoritesIfUnchangedInMemory(snapshots)
 
+        override suspend fun updateFavoriteIfUnchanged(snapshot: Manga, favoriteAt: Long) =
+            updateFavoriteIfUnchangedInMemory(snapshot, favoriteAt)
+
         override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean =
             throw UnsupportedOperationException()
         override suspend fun insertNetworkManga(manga: List<Manga>): List<Manga> =

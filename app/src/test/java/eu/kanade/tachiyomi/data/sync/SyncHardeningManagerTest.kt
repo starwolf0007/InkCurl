@@ -795,6 +795,9 @@ class SyncHardeningManagerTest {
 
             removeFavoritesIfUnchangedInMemory(snapshots)
 
+        override suspend fun updateFavoriteIfUnchanged(snapshot: Manga, favoriteAt: Long) =
+            updateFavoriteIfUnchangedInMemory(snapshot, favoriteAt)
+
 
         override suspend fun updateAll(mangaUpdates: List<MangaUpdate>): Boolean {
             mangaUpdates.forEach { update(it) }
