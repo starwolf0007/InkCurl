@@ -18,6 +18,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
@@ -356,7 +358,7 @@ class LocalSource(
         }
     }
 
-    private fun updateCover(chapter: SChapter, manga: SManga): UniFile? {
+    private suspend fun updateCover(chapter: SChapter, manga: SManga): UniFile? {
         return try {
             when (val format = getFormat(chapter)) {
                 is Format.Directory -> {
@@ -373,14 +375,19 @@ class LocalSource(
                     entry?.let { coverManager.update(manga, it.openInputStream()) }
                 }
                 is Format.Archive -> {
+                    val coroutineContext = currentCoroutineContext()
                     format.file.archiveReader(context).use { reader ->
-                        val entry = reader.useEntries { entries ->
-                            entries
-                                .sortedWith { f1, f2 -> f1.name.compareToCaseInsensitiveNaturalOrder(f2.name) }
-                                .find { it.isFile && ImageUtil.isImage(it.name) { reader.getInputStream(it.name)!! } }
+                        var coverName: String? = null
+                        reader.filterFileEntries(coroutineContext::ensureActive) { candidate, stream ->
+                            val previous = coverName
+                            val sortsEarlier = previous == null ||
+                                candidate.name.compareToCaseInsensitiveNaturalOrder(previous) < 0
+                            (sortsEarlier && ImageUtil.isImage(candidate.name) { stream }).also {
+                                if (it) coverName = candidate.name
+                            }
                         }
 
-                        entry?.let { coverManager.update(manga, reader.getInputStream(it.name)!!) }
+                        coverName?.let { coverManager.update(manga, reader.getInputStream(it)!!) }
                     }
                 }
                 is Format.Epub -> {
@@ -391,6 +398,8 @@ class LocalSource(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e) { "Error updating cover for ${manga.title}" }
             null
