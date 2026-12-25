@@ -354,7 +354,7 @@ class SyncProfileIsolationTest {
         override fun getScanlatorsByMangaIdAsFlow(mangaId: Long): Flow<List<String>> = emptyFlow()
         override suspend fun getBookmarkedChaptersByMangaId(mangaId: Long): List<Chapter> = emptyList()
         override suspend fun getChapterById(id: Long): Chapter? = null
-        override fun getChapterByMangaIdAsFlow(mangaId: Long, applyFilter: Boolean): Flow<List<Chapter>> = emptyFlow()
+        override suspend fun getChapterByMangaIdAsFlow(mangaId: Long, applyScanlatorFilter: Boolean): Flow<List<Chapter>> = emptyFlow()
         override suspend fun getChapterByUrlAndMangaId(url: String, mangaId: Long): Chapter? = null
         override suspend fun getChapterSummaryByMangaId(mangaId: Long): ChapterSummary =
             throw UnsupportedOperationException()
