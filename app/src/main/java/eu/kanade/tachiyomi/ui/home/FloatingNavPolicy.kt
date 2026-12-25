@@ -26,7 +26,7 @@ data class FloatingNavResolvedState(
  * Pure layout & state policy for InkCurl's dockable floating glass navigation pill.
  *
  * - On compact / folded viewports (< 600dp), centers at the bottom as a full 5-destination
- *   pill so all five short labels ("Library", "Updates", "History", "New Stories", "More")
+ *   pill (wrapping rows when needed) so all five short labels ("Library", "Updates", "History", "New Stories", "More")
  *   remain directly reachable.
  * - On wide / unfolded foldable & tablet viewports (>= 600dp), docks to the bottom corner
  *   on the owner's persisted holding side (`dockEnd = true` -> bottom-right, `false` ->
@@ -36,6 +36,22 @@ data class FloatingNavResolvedState(
  */
 object FloatingNavPolicy {
     const val WIDE_DOCK_BREAKPOINT_DP = 600f
+
+    /**
+     * Keep all destinations visible, balancing into additional rows only
+     * when the actual compact content width or font scale demands it.
+     * Each cell has at least a 48dp target whenever the viewport permits.
+     */
+    fun compactRowSizes(availableWidthDp: Float, fontScale: Float, itemCount: Int): List<Int> {
+        if (itemCount <= 0) return emptyList()
+        val preferredCellWidth = 48f * fontScale.coerceAtLeast(1f)
+        val gap = 2f
+        val columns = ((availableWidthDp + gap) / (preferredCellWidth + gap)).toInt().coerceIn(1, itemCount)
+        val rowCount = (itemCount - 1) / columns + 1
+        val baseSize = itemCount / rowCount
+        val extra = itemCount % rowCount
+        return List(rowCount) { index -> baseSize + if (index < extra) 1 else 0 }
+    }
 
     fun resolve(
         availableWidthDp: Float,
