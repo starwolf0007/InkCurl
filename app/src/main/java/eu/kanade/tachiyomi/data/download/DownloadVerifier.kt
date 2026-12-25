@@ -8,7 +8,9 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.util.lang.compareToCaseInsensitiveNaturalOrder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.archive.ArchiveReader
@@ -32,7 +34,7 @@ class DownloadVerifier(
     private val context: Context,
 ) {
 
-    /** One counted page of a downloaded chapter. [openStream] must be cheap to call more than once. */
+    /** One counted page of a downloaded chapter. Only the first and last pages are reopened for decoding. */
     private class PageFacts(
         val sizeBytes: Long,
         val openStream: () -> InputStream,
@@ -45,12 +47,13 @@ class DownloadVerifier(
         try {
             if (chapterFile.isFile) {
                 chapterFile.archiveReader(context).use { reader ->
-                    assess(collectArchivePages(reader), expectedPages)
+                    assess(collectArchivePages(reader) { ensureActive() }, expectedPages)
                 }
             } else {
                 assess(collectDirectoryPages(chapterFile), expectedPages)
             }
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             logcat(LogPriority.ERROR, e) { "Failed to verify downloaded chapter: ${chapterFile.name}" }
             DownloadVerificationResult(setOf(DownloadHealthProblem.CANNOT_OPEN), pageCount = null)
         }
@@ -85,36 +88,33 @@ class DownloadVerifier(
             }
     }
 
-    /** Null when the archive's entries cannot be read at all. */
-    private fun collectArchivePages(reader: ArchiveReader): List<PageFacts>? {
-        val names = try {
-            reader.useEntries { entries ->
-                entries
-                    .filter { it.isFile && countsAsDownloadedPage(it.name) }
-                    .map { it.name }
-                    .toList()
+    private fun collectArchivePages(reader: ArchiveReader, onCheckCancelled: () -> Unit): List<PageFacts> {
+        val names = mutableListOf<String>()
+        val sizes = mutableMapOf<String, Long>()
+        reader.forEachEntry(onCheckCancelled) { entry, stream ->
+            if (countsAsDownloadedPage(entry.name)) {
+                // Match the first occurrence used by getInputStream when a name repeats.
+                sizes.getOrPut(entry.name) { archivePageSize(stream) }
+                if (entry.isFile) names += entry.name
             }
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e) { "Failed to read downloaded archive entries" }
-            return null
         }
         return names
             .sortedWith { a, b -> a.compareToCaseInsensitiveNaturalOrder(b) }
             .map { name ->
                 PageFacts(
-                    // Archive entries expose no size; only emptiness is assessed,
-                    // which one byte proves either way.
-                    sizeBytes = if (hasAnyByte { reader.getInputStream(name) }) 1L else 0L,
-                    openStream = { reader.getInputStream(name)!! },
+                    sizeBytes = sizes.getValue(name),
+                    openStream = { reader.getInputStream(name, onCheckCancelled)!! },
                 )
             }
     }
 
-    private fun hasAnyByte(openStream: () -> InputStream?): Boolean {
+    private fun archivePageSize(stream: InputStream): Long {
         return try {
-            openStream()?.use { it.read() != -1 } ?: false
+            // Only emptiness is assessed; read from the current entry without restarting the scan.
+            if (stream.read() == -1) 0L else 1L
         } catch (e: Exception) {
-            false
+            if (e is CancellationException) throw e
+            0L
         }
     }
 
@@ -127,6 +127,7 @@ class DownloadVerifier(
         val bytes = try {
             openStream().use { readBounded(it) }
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             return false
         } ?: return ImageUtil.findImageType(openStream) != null
         if (bytes.isEmpty()) return false
