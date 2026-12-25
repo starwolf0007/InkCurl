@@ -45,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,6 +64,7 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.more.settings.screen.ParentPinPromptDialog
 import eu.kanade.presentation.theme.paperBackground
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.profile.CompanionEvolution
@@ -105,6 +107,7 @@ internal class ReaderProfileScreen : Screen() {
         var avatarImportFailed by rememberSaveable { mutableStateOf(false) }
         var showEvolutionPreview by rememberSaveable { mutableStateOf(false) }
         var showAddFamilyDialog by rememberSaveable { mutableStateOf(false) }
+        var pendingProfileChange by remember { mutableStateOf<((String) -> Unit)?>(null) }
 
         androidx.compose.runtime.LaunchedEffect(profile?.id) {
             val loaded = profile ?: return@LaunchedEffect
@@ -215,7 +218,15 @@ internal class ReaderProfileScreen : Screen() {
                     FamilyProfileChips(
                         profiles = state.profiles,
                         activeId = profile.id,
-                        onSelect = { model.switchProfile(it) },
+                        onSelect = { targetId ->
+                            if (targetId != profile.id) {
+                                if (model.requiresParentPin()) {
+                                    pendingProfileChange = { pin -> model.switchProfile(targetId, pin) }
+                                } else {
+                                    model.switchProfile(targetId)
+                                }
+                            }
+                        },
                         onAdd = { showAddFamilyDialog = true },
                     )
                     if (!useTwoPane) {
@@ -361,16 +372,35 @@ internal class ReaderProfileScreen : Screen() {
             )
         }
 
+        pendingProfileChange?.let { change ->
+            ParentPinPromptDialog(
+                preferences = model.familyPreferences,
+                onDismiss = { pendingProfileChange = null },
+                onVerified = { pin ->
+                    pendingProfileChange = null
+                    change(pin)
+                },
+            )
+        }
+
         if (showAddFamilyDialog) {
             AddFamilyProfileDialog(
                 onDismiss = { showAddFamilyDialog = false },
                 onCreate = { name, persona ->
-                    model.createProfile(name, persona) { created ->
-                        draftProfileId = created.id
-                        draftName = created.displayName
-                        draftPersonaKey = created.persona.key
-                        draftCustomAvatarPath = null
+                    val create: (String?) -> Unit = { pin ->
+                        model.createProfile(name, persona, pin) { created ->
+                            draftProfileId = created.id
+                            draftName = created.displayName
+                            draftPersonaKey = created.persona.key
+                            draftCustomAvatarPath = null
+                            showAddFamilyDialog = false
+                        }
+                    }
+                    if (model.requiresParentPin()) {
                         showAddFamilyDialog = false
+                        pendingProfileChange = { pin -> create(pin) }
+                    } else {
+                        create(null)
                     }
                 },
             )

@@ -6,6 +6,9 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -18,6 +21,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.FileNotFoundException
+import tachiyomi.domain.family.FamilyModePreferences
 import java.util.UUID
 
 /**
@@ -29,17 +33,37 @@ import java.util.UUID
  */
 @Inject
 @SingleIn(AppScope::class)
-internal class ReaderProfileStore(context: Context) {
+class ReaderProfileStore(
+    context: Context,
+    private val familyPreferences: FamilyModePreferences,
+) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "reader_profile_v1.json"))
     private val avatarsDir = File(context.noBackupFilesDir, "profile_avatars")
     private val mutex = Mutex()
 
+    private val _activeProfileIdFlow = MutableStateFlow(readInitialActiveProfileId())
+
+    /**
+     * Reactive active profile ID observed by [eu.kanade.domain.family.FamilyModeGate]
+     * and per-profile Drive sync. Seeded synchronously from disk on construction so
+     * gated profiles start fail-closed on cold launch before any async read finishes.
+     */
+    val activeProfileIdFlow: StateFlow<String> = _activeProfileIdFlow.asStateFlow()
+
     suspend fun read(): ReaderProfile = withContext(Dispatchers.IO) {
-        mutex.withLock { readSnapshotLocked().activeProfile }
+        mutex.withLock {
+            val snapshot = readSnapshotLocked()
+            _activeProfileIdFlow.value = snapshot.activeProfileId
+            snapshot.activeProfile
+        }
     }
 
     suspend fun readAll(): ReaderProfilesSnapshot = withContext(Dispatchers.IO) {
-        mutex.withLock { readSnapshotLocked() }
+        mutex.withLock {
+            val snapshot = readSnapshotLocked()
+            _activeProfileIdFlow.value = snapshot.activeProfileId
+            snapshot
+        }
     }
 
     suspend fun save(profile: ReaderProfile): ReaderProfile = withContext(Dispatchers.IO) {
@@ -47,26 +71,28 @@ internal class ReaderProfileStore(context: Context) {
             val normalized = profile.copy(displayName = ReaderProfile.normalizeName(profile.displayName))
             require(ReaderProfile.isNameValid(normalized.displayName))
             val current = readSnapshotLocked()
-            val updatedList = if (current.profiles.any { it.id == normalized.id }) {
-                current.profiles.map { if (it.id == normalized.id) normalized else it }
-            } else {
-                current.profiles + normalized
-            }
+            // Identity edits may not implicitly change the active profile.
+            require(normalized.id == current.activeProfileId) { "Profile changed while editing" }
+            val updatedList = current.profiles.map { if (it.id == normalized.id) normalized else it }
             val next = current.copy(
                 activeProfileId = normalized.id,
                 profiles = updatedList,
             )
             writeSnapshotLocked(next)
+            _activeProfileIdFlow.value = next.activeProfileId
             normalized
         }
     }
 
-    suspend fun switchProfile(profileId: String): ReaderProfilesSnapshot = withContext(Dispatchers.IO) {
+    suspend fun switchProfile(profileId: String, parentPin: String? = null): ReaderProfilesSnapshot = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = readSnapshotLocked()
             require(current.profiles.any { it.id == profileId }) { "Unknown profile id: $profileId" }
+            if (current.activeProfileId == profileId) return@withLock current
+            require(familyPreferences.mayLeaveProfile(current.activeProfileId, parentPin)) { "Parent PIN required" }
             val next = current.copy(activeProfileId = profileId)
             writeSnapshotLocked(next)
+            _activeProfileIdFlow.value = next.activeProfileId
             next
         }
     }
@@ -74,6 +100,7 @@ internal class ReaderProfileStore(context: Context) {
     suspend fun createProfile(
         displayName: String,
         persona: ReaderPersona = ReaderPersona.Fox,
+        parentPin: String? = null,
     ): ReaderProfile = withContext(Dispatchers.IO) {
         mutex.withLock {
             val normalizedName = ReaderProfile.normalizeName(displayName)
@@ -84,11 +111,13 @@ internal class ReaderProfileStore(context: Context) {
                 persona = persona,
             )
             val current = readSnapshotLocked()
+            require(familyPreferences.mayLeaveProfile(current.activeProfileId, parentPin)) { "Parent PIN required" }
             val next = current.copy(
                 activeProfileId = created.id,
                 profiles = current.profiles + created,
             )
             writeSnapshotLocked(next)
+            _activeProfileIdFlow.value = next.activeProfileId
             created
         }
     }
@@ -154,24 +183,46 @@ internal class ReaderProfileStore(context: Context) {
         }
     }
 
-    private fun readSnapshotLocked(): ReaderProfilesSnapshot {
+    private fun readInitialActiveProfileId(): String = activeProfileIdOrUnresolved {
+        decodeSnapshot().activeProfileId
+    }
+
+    private fun readSnapshotLocked(): ReaderProfilesSnapshot = try {
+        decodeSnapshot().also { _activeProfileIdFlow.value = it.activeProfileId }
+    } catch (e: Exception) {
+        // Retain an unresolved identity on later failures too. Never turn
+        // a corrupt profile document into an unrestricted default session.
+        _activeProfileIdFlow.value = FamilyModePreferences.UNRESOLVED_PROFILE_ID
+        throw e
+    }
+
+    private fun decodeSnapshot(): ReaderProfilesSnapshot {
         val doc = readDocument()
-        val profilesArray = doc["profiles"] as? JsonArray
-        if (profilesArray != null && profilesArray.isNotEmpty()) {
-            val parsed = profilesArray.mapNotNull { (it as? JsonObject)?.toProfile() }
-            if (parsed.isNotEmpty()) {
-                val activeId = (doc["activeProfileId"] as? JsonPrimitive)?.contentOrNull
-                    ?.takeIf { id -> parsed.any { it.id == id } }
-                    ?: parsed.first().id
-                return ReaderProfilesSnapshot(activeProfileId = activeId, profiles = parsed)
-            }
+        // A legacy or missing document cannot establish which profile was
+        // active once specific profiles have been gated.
+        require("profiles" in doc || !familyPreferences.enabled.get() || familyPreferences.gatedProfileIds.get().isEmpty()) {
+            "Profile identity is unavailable"
         }
-        // Legacy v1 single-profile migration path.
+        val activeId = validatedActiveProfileId(doc)
+        if ("profiles" in doc) {
+            val parsed = (doc.getValue("profiles") as JsonArray).map { (it as JsonObject).toProfile() }
+            return ReaderProfilesSnapshot(activeProfileId = activeId, profiles = parsed)
+        }
+        // Valid legacy v1 single-profile or a genuinely new install.
         val legacy = doc.toProfile()
-        return ReaderProfilesSnapshot(activeProfileId = legacy.id, profiles = listOf(legacy))
+        return ReaderProfilesSnapshot(activeProfileId = activeId, profiles = listOf(legacy))
     }
 
     private fun writeSnapshotLocked(snapshot: ReaderProfilesSnapshot) {
+        try {
+            persistSnapshot(snapshot)
+        } catch (e: Exception) {
+            _activeProfileIdFlow.value = FamilyModePreferences.UNRESOLVED_PROFILE_ID
+            throw e
+        }
+    }
+
+    private fun persistSnapshot(snapshot: ReaderProfilesSnapshot) {
         val active = snapshot.activeProfile
         val existing = readDocument()
         val document = JsonObject(
@@ -247,4 +298,36 @@ internal class ReaderProfileStore(context: Context) {
             )
         },
     )
+}
+
+/** Do not guess the active identity when the profile document cannot be read. */
+internal fun activeProfileIdOrUnresolved(read: () -> String): String =
+    runCatching(read).getOrDefault(FamilyModePreferences.UNRESOLVED_PROFILE_ID)
+
+/** Strict active identity parsing; legacy single-profile documents are supported. */
+internal fun validatedActiveProfileId(doc: JsonObject): String {
+    fun validId(value: JsonPrimitive?): String {
+        val primitive = requireNotNull(value) { "Missing profile identity" }
+        require(primitive.isString) { "Invalid profile identity" }
+        val id = primitive.content
+        require(id.isNotBlank() && id != FamilyModePreferences.UNRESOLVED_PROFILE_ID)
+        return id
+    }
+    if ("profiles" !in doc) {
+        require("activeProfileId" !in doc) { "Missing profile list" }
+        return if ("id" in doc) {
+            validId(doc["id"] as? JsonPrimitive)
+        } else {
+            ReaderProfile.DEFAULT_PROFILE_ID
+        }
+    }
+    val profiles = doc["profiles"] as? JsonArray ?: error("Invalid profiles")
+    val ids = profiles.map { row ->
+        val profile = row as? JsonObject ?: error("Invalid profile")
+        validId(profile["id"] as? JsonPrimitive)
+    }
+    require(ids.isNotEmpty() && ids.distinct().size == ids.size)
+    val activeId = validId(doc["activeProfileId"] as? JsonPrimitive)
+    require(activeId in ids) { "Unknown active profile" }
+    return activeId
 }

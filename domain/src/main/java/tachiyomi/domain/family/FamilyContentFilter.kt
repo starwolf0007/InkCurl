@@ -54,6 +54,13 @@ data class FamilyFilterConfig(
     val approvedSourceIds: Set<Long>,
     val approvedLocalTitleIds: Set<Long>,
     val blockedKeywords: Set<String>,
+    /**
+     * Parent-approved title IDs across network (and optionally local) titles.
+     * Supplements [approvedSourceIds]: an approved title is visible even if
+     * its source is not in the source allowlist, while still respecting
+     * [blockedKeywords] and hard adult signals above it.
+     */
+    val approvedTitleIds: Set<Long> = emptySet(),
 ) {
     companion object {
         val DISABLED = FamilyFilterConfig(
@@ -61,6 +68,7 @@ data class FamilyFilterConfig(
             approvedSourceIds = emptySet(),
             approvedLocalTitleIds = emptySet(),
             blockedKeywords = emptySet(),
+            approvedTitleIds = emptySet(),
         )
     }
 }
@@ -126,7 +134,7 @@ object FamilyContentFilter {
     ): FamilyVerdict {
         if (!config.enabled) return FamilyVerdict.Visible
 
-        // Parent blocks always win, even over approvals.
+        // Parent blocks always win, even over title or source approvals.
         matchParentBlock(config, input)?.let { return it }
 
         // Hard adult findings take precedence over any approval.
@@ -141,19 +149,33 @@ object FamilyContentFilter {
         // approved local title skips the source and unknown-metadata gates —
         // the parent reviewed the title itself.
         if (input.isLocal) {
-            return if (input.mangaId in config.approvedLocalTitleIds) {
+            return if (input.mangaId in config.approvedLocalTitleIds || input.mangaId in config.approvedTitleIds) {
                 FamilyVerdict.Visible
             } else {
                 FamilyVerdict.Hidden(FamilyBlockReason.LOCAL_TITLE_NOT_APPROVED)
             }
         }
 
-        // Layer 1: source allowlist. An adult-classified source can never be
-        // approved; an unknown classification never clears.
+        // Adult-classified sources are hard-blocked regardless of title or source approval.
         if (classification == SourceClassification.ADULT) {
             return FamilyVerdict.Hidden(FamilyBlockReason.SOURCE_ADULT)
         }
-        if (classification == SourceClassification.UNKNOWN || input.sourceId !in config.approvedSourceIds) {
+
+        // A title approval never overrides an unresolved source classification,
+        // including the cold-start interval before extension loading completes.
+        if (classification == SourceClassification.UNKNOWN) {
+            return FamilyVerdict.Hidden(FamilyBlockReason.SOURCE_NOT_APPROVED)
+        }
+
+        // Title-level approval supplements the source allowlist: a parent-approved
+        // network title is visible even if its source is not allowlisted (and skips
+        // the unknown-metadata gate because the parent reviewed the title itself).
+        if (input.mangaId in config.approvedTitleIds) {
+            return FamilyVerdict.Visible
+        }
+
+        // Layer 1: source allowlist. An unknown classification never clears.
+        if (input.sourceId !in config.approvedSourceIds) {
             return FamilyVerdict.Hidden(FamilyBlockReason.SOURCE_NOT_APPROVED)
         }
 

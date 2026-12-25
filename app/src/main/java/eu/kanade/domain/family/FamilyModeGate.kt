@@ -3,6 +3,8 @@ package eu.kanade.domain.family
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.tachiyomi.data.profile.ReaderProfile
+import eu.kanade.tachiyomi.data.profile.ReaderProfileStore
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import kotlinx.coroutines.CoroutineScope
@@ -33,11 +35,15 @@ import tachiyomi.source.local.isLocal
  * Continue Reading, Shelf, Storefront, Search, Updates, History, and profile
  * counts, and before opening notifications or deep links").
  *
- * Holds a live [Snapshot] of the parent's configuration plus the source
- * classifications derived from loaded extensions. The snapshot starts
- * fail-closed: until extensions have loaded, every classification is
- * [SourceClassification.UNKNOWN], so with Family Mode on nothing renders
- * before the gate is ready.
+ * Holds a live [Snapshot] of the parent's configuration, the active reader
+ * profile, and the source classifications derived from loaded extensions.
+ * Profile-scoped: when [FamilyModePreferences.gatedProfileIds] is non-empty,
+ * the gate is active only while the current profile is in that set; ungated
+ * profiles (e.g. a parent's profile) pass through without restriction.
+ *
+ * The snapshot starts fail-closed: until extensions have loaded, every
+ * classification is [SourceClassification.UNKNOWN], so while the active
+ * profile is gated nothing renders before the gate is ready.
  */
 @Inject
 @SingleIn(AppScope::class)
@@ -45,51 +51,126 @@ class FamilyModeGate(
     val preferences: FamilyModePreferences,
     extensionManager: ExtensionManager,
     private val getManga: GetManga,
+    private val profileStore: ReaderProfileStore,
 ) {
 
     data class Snapshot(
         val config: FamilyFilterConfig,
         val classifications: Map<Long, SourceClassification>,
+        val activeProfileId: String = ReaderProfile.DEFAULT_PROFILE_ID,
+        val gatedProfileIds: Set<String> = emptySet(),
+    )
+
+    private data class RawPolicy(
+        val enabled: Boolean,
+        val approvedSourceIds: Set<Long>,
+        val approvedLocalTitleIds: Set<Long>,
+        val approvedTitleIds: Set<Long>,
+        val blockedKeywords: Set<String>,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    val snapshot: StateFlow<Snapshot> = combine(
+    private val rawPolicyFlow = combine(
         preferences.enabled.changes(),
         preferences.approvedSourceIds.changes(),
         preferences.approvedLocalTitleIds.changes(),
+        preferences.approvedTitleIds.changes(),
         preferences.blockedKeywords.changes(),
+    ) { enabled, approvedSources, approvedLocal, approvedTitles, blockedKeywords ->
+        RawPolicy(
+            enabled = enabled,
+            approvedSourceIds = approvedSources,
+            approvedLocalTitleIds = approvedLocal,
+            approvedTitleIds = approvedTitles,
+            blockedKeywords = blockedKeywords,
+        )
+    }
+
+    val snapshot: StateFlow<Snapshot> = combine(
+        rawPolicyFlow,
+        preferences.gatedProfileIds.changes(),
+        profileStore.activeProfileIdFlow,
         extensionManager.loadedExtensionsFlow,
-    ) { enabled, approvedSources, approvedLocal, blockedKeywords, extensions ->
+    ) { policy, gatedProfiles, activeProfileId, extensions ->
+        val effectivelyEnabled = isEffectiveForProfile(
+            enabled = policy.enabled,
+            gatedProfileIds = gatedProfiles,
+            activeProfileId = activeProfileId,
+        )
         Snapshot(
             config = FamilyFilterConfig(
-                enabled = enabled,
-                approvedSourceIds = approvedSources,
-                approvedLocalTitleIds = approvedLocal,
-                blockedKeywords = blockedKeywords,
+                enabled = effectivelyEnabled,
+                approvedSourceIds = policy.approvedSourceIds,
+                approvedLocalTitleIds = policy.approvedLocalTitleIds,
+                blockedKeywords = policy.blockedKeywords,
+                approvedTitleIds = policy.approvedTitleIds,
             ),
             classifications = classificationsOf(extensions),
+            activeProfileId = activeProfileId,
+            gatedProfileIds = gatedProfiles,
         )
     }.stateIn(
         scope,
         SharingStarted.Eagerly,
-        Snapshot(
-            config = FamilyFilterConfig(
-                enabled = preferences.enabled.get(),
-                approvedSourceIds = preferences.approvedSourceIds.get(),
-                approvedLocalTitleIds = preferences.approvedLocalTitleIds.get(),
-                blockedKeywords = preferences.blockedKeywords.get(),
-            ),
-            classifications = emptyMap(),
-        ),
+        run {
+            val initialProfileId = profileStore.activeProfileIdFlow.value
+            val initialGated = preferences.gatedProfileIds.get()
+            Snapshot(
+                config = FamilyFilterConfig(
+                    enabled = isEffectiveForProfile(
+                        enabled = preferences.enabled.get(),
+                        gatedProfileIds = initialGated,
+                        activeProfileId = initialProfileId,
+                    ),
+                    approvedSourceIds = preferences.approvedSourceIds.get(),
+                    approvedLocalTitleIds = preferences.approvedLocalTitleIds.get(),
+                    blockedKeywords = preferences.blockedKeywords.get(),
+                    approvedTitleIds = preferences.approvedTitleIds.get(),
+                ),
+                classifications = emptyMap(),
+                activeProfileId = initialProfileId,
+                gatedProfileIds = initialGated,
+            )
+        },
     )
 
-    fun current(): Snapshot = snapshot.value
+    fun current(): Snapshot {
+        val cached = snapshot.value
+        val profileId = profileStore.activeProfileIdFlow.value
+        // The combined flow can lag a profile switch. Synchronous callers
+        // must not briefly inherit an ungated profile's config.
+        if (cached.activeProfileId != profileId || cached.config.enabled != preferences.isEffectiveForProfile(profileId)) {
+            return snapshotForProfile(profileId)
+        }
+        return cached
+    }
+
+    /** Explicit policy for an isolated sync pass; never consult a later active profile. */
+    fun snapshotForProfile(profileId: String): Snapshot = Snapshot(
+        config = FamilyFilterConfig(
+            enabled = preferences.isEffectiveForProfile(profileId),
+            approvedSourceIds = preferences.approvedSourceIds.get(),
+            approvedLocalTitleIds = preferences.approvedLocalTitleIds.get(),
+            blockedKeywords = preferences.blockedKeywords.get(),
+            approvedTitleIds = preferences.approvedTitleIds.get(),
+        ),
+        classifications = snapshot.value.classifications,
+        activeProfileId = profileId,
+        gatedProfileIds = preferences.gatedProfileIds.get(),
+    )
+
+    fun isVisibleForSnapshot(manga: Manga, policy: Snapshot): Boolean =
+        FamilyContentFilter.isVisible(
+            policy.config,
+            policy.classifications[manga.source] ?: SourceClassification.UNKNOWN,
+            manga.toFamilyInput(),
+        )
 
     fun isEnabled(): Boolean = current().config.enabled
 
     fun classificationOf(sourceId: Long): SourceClassification {
-        return current().classifications[sourceId] ?: SourceClassification.UNKNOWN
+        return snapshot.value.classifications[sourceId] ?: SourceClassification.UNKNOWN
     }
 
     fun verdict(manga: Manga): FamilyVerdict = verdict(manga, metadataExpected = true)
@@ -104,7 +185,7 @@ class FamilyModeGate(
         val snap = current()
         return FamilyContentFilter.evaluate(
             snap.config,
-            classificationOf(manga.source),
+            snap.classifications[manga.source] ?: SourceClassification.UNKNOWN,
             manga.toFamilyInput(metadataExpected),
         )
     }
@@ -119,7 +200,7 @@ class FamilyModeGate(
         val snap = current()
         return CoverSplashPolicy.contentFor(
             snap.config,
-            classificationOf(manga.source),
+            snap.classifications[manga.source] ?: SourceClassification.UNKNOWN,
             manga.toFamilyInput(),
         )
     }
@@ -146,7 +227,7 @@ class FamilyModeGate(
         val snap = current()
         if (!snap.config.enabled) return true
         return sourceId in snap.config.approvedSourceIds &&
-            FamilyContentFilter.isApprovable(classificationOf(sourceId))
+            FamilyContentFilter.isApprovable(snap.classifications[sourceId] ?: SourceClassification.UNKNOWN)
     }
 
     fun filterSourceIds(sourceIds: List<Long>): List<Long> {
@@ -176,6 +257,14 @@ class FamilyModeGate(
     }
 
     companion object {
+        fun isEffectiveForProfile(
+            enabled: Boolean,
+            gatedProfileIds: Set<String>,
+            activeProfileId: String,
+        ): Boolean {
+            return FamilyModePreferences.isEffectiveForProfile(enabled, gatedProfileIds, activeProfileId)
+        }
+
         /**
          * Maps loaded extensions to per-source classifications. When two
          * extensions expose the same source ID, the most restrictive

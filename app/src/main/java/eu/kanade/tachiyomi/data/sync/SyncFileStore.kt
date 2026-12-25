@@ -1,10 +1,11 @@
 package eu.kanade.tachiyomi.data.sync
 
-import dev.zacsweers.metro.Inject
+import eu.kanade.tachiyomi.data.profile.ReaderProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.util.system.logcat
 
 /**
@@ -15,6 +16,16 @@ import tachiyomi.core.common.util.system.logcat
 interface SyncFileStore {
 
     suspend fun read(): ReadResult
+
+    /** Explicit session target; simple in-memory stores may ignore the address. */
+    suspend fun readForProfile(profileId: String, treeUri: String): ReadResult = read()
+
+    suspend fun writeIfUnchangedForProfile(
+        profileId: String,
+        treeUri: String,
+        text: String,
+        expected: ReadResult,
+    ): WriteResult = writeIfUnchanged(text, expected)
 
     /** Writes [text] as the new file contents, creating the file if needed. Returns success. */
     suspend fun write(text: String): Boolean
@@ -79,50 +90,92 @@ interface SyncFileStore {
  * answers that create with an empty folder of that name — so S1's writes
  * never landed and every attempt minted another folder. Here the file is
  * created with its full name, the created document is verified before use,
- * its URI is remembered in [SyncPreferences.syncFileUri], and every write
+ * its URI is remembered in [SyncPreferences.syncFileUriFor], and every write
  * is read back before it counts as success.
  */
-@Inject
 class SafSyncFileStore(
     private val preferences: SyncPreferences,
     private val provider: SyncDocumentProvider,
+    private val activeProfileId: () -> String = { ReaderProfile.DEFAULT_PROFILE_ID },
 ) : SyncFileStore {
 
+    private data class ReadTarget(val profileId: String, val treeUri: String)
+
     /**
-     * H2: the tree the most recent [read] addressed. A conditional write
-     * belongs to the pass that produced its `expected` read, so both its
+     * H2: the profile + tree the most recent [read] addressed. A conditional
+     * write belongs to the pass that produced its `expected` read, so both its
      * precondition re-read and the write itself are addressed to that
-     * tree — a folder picked after the read cannot redirect them. A
-     * later [read] re-binds it. A standalone [write] is its own
-     * operation and uses the folder picked when it runs.
+     * profile/tree — a folder or profile switch after the read cannot redirect
+     * them. A later [read] re-binds it. A standalone [write] is its own
+     * operation and uses the active profile's folder picked when it runs.
      */
     @Volatile
-    private var lastReadTreeUri: String? = null
+    private var lastReadTarget: ReadTarget? = null
+
+    private fun folderPref(profileId: String): Preference<String> =
+        if (SyncPreferences.isDefaultProfile(profileId)) {
+            preferences.syncFolderUri
+        } else {
+            preferences.syncFolderUriFor(profileId)
+        }
+
+    private fun filePref(profileId: String): Preference<String> =
+        if (SyncPreferences.isDefaultProfile(profileId)) {
+            preferences.syncFileUri
+        } else {
+            preferences.syncFileUriFor(profileId)
+        }
 
     override suspend fun read(): SyncFileStore.ReadResult {
-        val treeUri = preferences.syncFolderUri.get()
+        val profileId = activeProfileId()
+        val treeUri = folderPref(profileId).get()
         if (treeUri.isBlank()) return SyncFileStore.ReadResult.NoFolder
-        lastReadTreeUri = treeUri
-        return readFrom(treeUri)
+        lastReadTarget = ReadTarget(profileId, treeUri)
+        return readForProfile(profileId, treeUri)
     }
 
+    override suspend fun readForProfile(profileId: String, treeUri: String): SyncFileStore.ReadResult {
+        if (treeUri.isBlank()) return SyncFileStore.ReadResult.NoFolder
+        return readFrom(profileId, treeUri)
+    }
+
+    override suspend fun writeIfUnchangedForProfile(
+        profileId: String,
+        treeUri: String,
+        text: String,
+        expected: SyncFileStore.ReadResult,
+    ): SyncFileStore.WriteResult =
+        writeAgainstTarget(ReadTarget(profileId, treeUri), text, expected)
+
     override suspend fun write(text: String): Boolean {
-        val treeUri = preferences.syncFolderUri.get()
+        val profileId = activeProfileId()
+        val treeUri = folderPref(profileId).get()
         if (treeUri.isBlank()) return false
-        return writeTo(treeUri, text)
+        return writeTo(profileId, treeUri, text)
     }
 
     override suspend fun writeIfUnchanged(
         text: String,
         expected: SyncFileStore.ReadResult,
     ): SyncFileStore.WriteResult {
-        // Bound to the folder the expected read came from (see
-        // [lastReadTreeUri]): the comparison re-reads through that same
+        // Bound to the profile & folder the expected read came from (see
+        // [lastReadTarget]): the comparison re-reads through that same
         // folder, so it sees what the write would be replacing, and the
         // write lands there too — never in a folder picked mid-pass.
-        val treeUri = lastReadTreeUri ?: preferences.syncFolderUri.get()
-        if (treeUri.isBlank()) return SyncFileStore.WriteResult.Failed
-        val current = readFrom(treeUri)
+        val target = lastReadTarget ?: run {
+            val profileId = activeProfileId()
+            ReadTarget(profileId, folderPref(profileId).get())
+        }
+        return writeAgainstTarget(target, text, expected)
+    }
+
+    private suspend fun writeAgainstTarget(
+        target: ReadTarget,
+        text: String,
+        expected: SyncFileStore.ReadResult,
+    ): SyncFileStore.WriteResult {
+        if (target.treeUri.isBlank()) return SyncFileStore.WriteResult.Failed
+        val current = readFrom(target.profileId, target.treeUri)
         if (current != expected) {
             return when (current) {
                 is SyncFileStore.ReadResult.Content,
@@ -135,82 +188,61 @@ class SafSyncFileStore(
                 -> SyncFileStore.WriteResult.Failed
             }
         }
-        return if (writeTo(treeUri, text)) {
+        return if (writeTo(target.profileId, target.treeUri, text)) {
             SyncFileStore.WriteResult.Written
         } else {
             SyncFileStore.WriteResult.Failed
         }
     }
 
-    private suspend fun readFrom(treeUri: String): SyncFileStore.ReadResult = withContext(Dispatchers.IO) {
-        try {
-            if (provider.queryTreeRoot(treeUri) == null) {
-                return@withContext SyncFileStore.ReadResult.Unavailable
+    private suspend fun readFrom(profileId: String, treeUri: String): SyncFileStore.ReadResult =
+        withContext(Dispatchers.IO) {
+            try {
+                if (provider.queryTreeRoot(treeUri) == null) {
+                    return@withContext SyncFileStore.ReadResult.Unavailable
+                }
+                val fileUri = resolveFileUri(profileId, treeUri, create = false)
+                    ?: return@withContext SyncFileStore.ReadResult.NotFound
+                val text = provider.openInputStream(fileUri)?.use { it.readBytes().decodeToString() }
+                    ?: return@withContext SyncFileStore.ReadResult.Unavailable
+                SyncFileStore.ReadResult.Content(text)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                logcat(LogPriority.ERROR, e) { "Failed to read sync file" }
+                SyncFileStore.ReadResult.Unavailable
             }
-            val fileUri = resolveFileUri(treeUri, create = false)
-                ?: return@withContext SyncFileStore.ReadResult.NotFound
-            val text = provider.openInputStream(fileUri)?.use { it.readBytes().decodeToString() }
-                ?: return@withContext SyncFileStore.ReadResult.Unavailable
-            SyncFileStore.ReadResult.Content(text)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            logcat(LogPriority.ERROR, e) { "Failed to read sync file" }
-            SyncFileStore.ReadResult.Unavailable
         }
-    }
 
-    private suspend fun writeTo(treeUri: String, text: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            if (provider.queryTreeRoot(treeUri) == null) return@withContext false
-            val fileUri = resolveFileUri(treeUri, create = true) ?: return@withContext false
-            val bytes = text.encodeToByteArray()
-            val stream = provider.openOutputStream(fileUri) ?: return@withContext false
-            stream.use {
-                it.write(bytes)
-                it.flush()
+    private suspend fun writeTo(profileId: String, treeUri: String, text: String): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                if (provider.queryTreeRoot(treeUri) == null) return@withContext false
+                val fileUri = resolveFileUri(profileId, treeUri, create = true) ?: return@withContext false
+                val bytes = text.encodeToByteArray()
+                val stream = provider.openOutputStream(fileUri) ?: return@withContext false
+                stream.use {
+                    it.write(bytes)
+                    it.flush()
+                }
+                // Verify the write actually landed: read the bytes back through
+                // the same document. Only a matching read-back is a success —
+                // a provider that minted the wrong item or dropped the write
+                // must surface as a failure, not silence.
+                val readBack = provider.openInputStream(fileUri)?.use { it.readBytes() }
+                    ?: return@withContext false
+                readBack.contentEquals(bytes)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                logcat(LogPriority.ERROR, e) { "Failed to write sync file" }
+                false
             }
-            // Verify the write actually landed: read the bytes back through
-            // the same document. Only a matching read-back is a success —
-            // a provider that minted the wrong item or dropped the write
-            // must surface as a failure, not silence.
-            val readBack = provider.openInputStream(fileUri)?.use { it.readBytes() }
-                ?: return@withContext false
-            readBack.contentEquals(bytes)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            logcat(LogPriority.ERROR, e) { "Failed to write sync file" }
-            false
         }
-    }
 
     /**
      * Finds the sync file inside the picked folder, creating it when
      * [create] is set. Returns the file's document URI, or null.
-     *
-     * Resolution order: a listing of the folder's children matched by
-     * exact name, files only — the listing is authoritative. When matches
-     * exist, the most recently modified wins and its URI replaces the
-     * remembered one in [SyncPreferences]. Only when the listing is empty
-     * does the remembered URI get a say: child listings can lag behind a
-     * create, so a just-created file may be invisible to the listing while
-     * still being perfectly usable. With [create], a missing file is
-     * created with its full display name and verified; if the provider
-     * minted the wrong thing (a directory, a different name), that one
-     * item is deleted again and resolution fails rather than writing into
-     * it or minting a second one.
-     *
-     * Why the listing beats the remembered URI: convergence. When two
-     * devices each created a file before either had seen the other's
-     * (Drive happily holds duplicate display names), a remembered-first
-     * check locks each device onto its own file forever and the two
-     * libraries never meet — this exact split-brain happened live. With
-     * the listing first, every device adopts the current winner; a device
-     * whose file loses the race re-publishes its local state into the
-     * winner on its next merge (merges are union, newer-readAt-wins), so
-     * no data is lost by switching. The stale duplicate is left untouched
-     * — deleting the user's files is not this fix's business.
      */
-    private fun resolveFileUri(treeUri: String, create: Boolean): String? {
+    private fun resolveFileUri(profileId: String, treeUri: String, create: Boolean): String? {
         val matches = provider.listChildren(treeUri)
             .filter { it.displayName == SyncFileStore.FILE_NAME && !it.isDirectory }
         // Duplicates can exist (other tools, older bugs, two devices that
@@ -218,7 +250,7 @@ class SafSyncFileStore(
         // recently modified wins, deterministically.
         val chosen = matches.maxWithOrNull(compareBy({ it.lastModified }, { it.uri }))
         if (chosen != null) {
-            rememberFileUri(treeUri, chosen.uri)
+            rememberFileUri(profileId, treeUri, chosen.uri)
             return chosen.uri
         }
 
@@ -226,15 +258,15 @@ class SafSyncFileStore(
         // yet, or the provider's listing lags behind a recent create. A
         // remembered URI that still validates AND belongs to this tree
         // covers the lag case without ever adopting another folder's file (H2/T3).
-        val remembered = preferences.syncFileUri.get()
+        val remembered = filePref(profileId).get()
         if (remembered.isNotBlank()) {
             if (provider.isDocumentInTree(treeUri, remembered)) {
                 val doc = provider.queryDocument(remembered)
                 if (doc != null && doc.displayName == SyncFileStore.FILE_NAME && !doc.isDirectory) {
                     return remembered
                 }
-            } else if (preferences.syncFolderUri.get() == treeUri) {
-                preferences.syncFileUri.set("")
+            } else if (folderPref(profileId).get() == treeUri) {
+                filePref(profileId).set("")
             }
         }
 
@@ -252,18 +284,19 @@ class SafSyncFileStore(
             }
             return null
         }
-        rememberFileUri(treeUri, createdUri)
+        rememberFileUri(profileId, treeUri, createdUri)
         return createdUri
     }
 
     /**
-     * Remembers [fileUri] only while [treeUri] is still the picked folder, so a
-     * late in-flight resolve on an old folder cannot repopulate [SyncPreferences.syncFileUri]
-     * after the picker switched folders and cleared it.
+     * Remembers [fileUri] only while [treeUri] is still the picked folder for
+     * [profileId], so a late in-flight resolve on an old folder cannot
+     * repopulate [SyncPreferences.syncFileUriFor] after the picker switched
+     * folders and cleared it.
      */
-    private fun rememberFileUri(treeUri: String, fileUri: String) {
-        if (preferences.syncFolderUri.get() == treeUri) {
-            preferences.syncFileUri.set(fileUri)
+    private fun rememberFileUri(profileId: String, treeUri: String, fileUri: String) {
+        if (folderPref(profileId).get() == treeUri) {
+            filePref(profileId).set(fileUri)
         }
     }
 

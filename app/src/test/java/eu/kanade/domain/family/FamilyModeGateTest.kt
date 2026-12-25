@@ -1,5 +1,7 @@
 package eu.kanade.domain.family
 
+import eu.kanade.tachiyomi.data.profile.ReaderProfile
+import eu.kanade.tachiyomi.data.profile.ReaderProfileStore
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import io.kotest.matchers.shouldBe
@@ -66,19 +68,29 @@ class FamilyModeGateTest {
     private class Fixture(
         mangas: Map<Long, Manga>,
         approvedSourceIds: Set<Long> = emptySet(),
+        approvedTitleIds: Set<Long> = emptySet(),
+        gatedProfileIds: Set<String> = emptySet(),
+        initialProfileId: String = ReaderProfile.DEFAULT_PROFILE_ID,
     ) {
         val store = FlowPreferenceStore()
         val preferences = FamilyModePreferences(store)
         val counting = CountingRepository(mangas)
+        val activeProfileId = MutableStateFlow(initialProfileId)
+        val extensions = MutableStateFlow(listOf(loadedExtension(SAFE_SOURCE_ID)))
         val gate: FamilyModeGate
 
         init {
             preferences.enabled.set(true)
             preferences.approvedSourceIds.set(approvedSourceIds)
+            preferences.approvedTitleIds.set(approvedTitleIds)
+            preferences.gatedProfileIds.set(gatedProfileIds)
             val extensionManager = mockk<ExtensionManager> {
-                every { loadedExtensionsFlow } returns MutableStateFlow(listOf(loadedExtension(SAFE_SOURCE_ID)))
+                every { loadedExtensionsFlow } returns extensions
             }
-            gate = FamilyModeGate(preferences, extensionManager, GetManga(counting.repository))
+            val profileStore = mockk<ReaderProfileStore> {
+                every { activeProfileIdFlow } returns activeProfileId
+            }
+            gate = FamilyModeGate(preferences, extensionManager, GetManga(counting.repository), profileStore)
         }
 
         /** The gate's snapshot is assembled on a background scope; wait for it. */
@@ -214,6 +226,102 @@ class FamilyModeGateTest {
         fixture.counting.batchCalls shouldBe 1
         fixture.counting.byIdCalls shouldBe 0
     }
+
+    @Test
+    fun `profile scoping gates only gated profiles and reacts live on profile switch`(): Unit = runBlocking {
+        val fixture = Fixture(
+            mangas = mapOf(
+                1L to manga(1L, SAFE_SOURCE_ID),
+                3L to manga(3L, OTHER_SOURCE_ID),
+            ),
+            approvedSourceIds = setOf(SAFE_SOURCE_ID),
+            gatedProfileIds = setOf(PATRICK_PROFILE_ID),
+            initialProfileId = ReaderProfile.DEFAULT_PROFILE_ID,
+        )
+        fixture.awaitClassifications()
+
+        // Bryan's profile (default) is ungated: all titles and history entries pass through.
+        fixture.gate.isEnabled() shouldBe false
+        fixture.gate.isVisible(manga(3L, OTHER_SOURCE_ID)) shouldBe true
+        val entries = listOf(entry(1L, 11L), entry(3L, 31L))
+        fixture.gate.filterHistory(entries).map { it.mangaId } shouldBe listOf(1L, 3L)
+
+        // Switch to Patrick's profile: gate activates reactively and hides unapproved title 3.
+        fixture.activeProfileId.value = PATRICK_PROFILE_ID
+        withTimeout(5_000) {
+            while (!fixture.gate.isEnabled()) {
+                delay(10)
+            }
+        }
+        fixture.gate.isVisible(manga(3L, OTHER_SOURCE_ID)) shouldBe false
+        fixture.gate.filterHistory(entries).map { it.mangaId } shouldBe listOf(1L)
+
+        // Switch back to Bryan's profile: ungated again.
+        fixture.activeProfileId.value = ReaderProfile.DEFAULT_PROFILE_ID
+        withTimeout(5_000) {
+            while (fixture.gate.isEnabled()) {
+                delay(10)
+            }
+        }
+        fixture.gate.filterHistory(entries).map { it.mangaId } shouldBe listOf(1L, 3L)
+    }
+
+    @Test
+    fun `unresolved profile stays gated and captured child policy cannot become parent policy`(): Unit = runBlocking {
+        val hidden = manga(3L, OTHER_SOURCE_ID)
+        val fixture = Fixture(
+            mangas = mapOf(3L to hidden),
+            gatedProfileIds = setOf(PATRICK_PROFILE_ID),
+            initialProfileId = FamilyModePreferences.UNRESOLVED_PROFILE_ID,
+        )
+        fixture.gate.isEnabled() shouldBe true
+        fixture.gate.isVisible(hidden) shouldBe false
+        val policy = fixture.gate.snapshotForProfile(PATRICK_PROFILE_ID)
+        fixture.activeProfileId.value = ReaderProfile.DEFAULT_PROFILE_ID
+        fixture.gate.isVisible(hidden) shouldBe true
+        fixture.gate.isVisibleForSnapshot(hidden, policy) shouldBe false
+        fixture.gate.snapshotForProfile(PATRICK_PROFILE_ID).config.enabled shouldBe true
+    }
+
+    @Test
+    fun `approvedTitleIds lets an individually approved network title appear in Library and History`(): Unit = runBlocking {
+        val approvedManga = manga(3L, OTHER_SOURCE_ID)
+        val unapprovedManga = manga(4L, OTHER_SOURCE_ID)
+        val fixture = Fixture(
+            mangas = mapOf(
+                3L to approvedManga,
+                4L to unapprovedManga,
+            ),
+            approvedSourceIds = emptySet(),
+            approvedTitleIds = setOf(3L),
+            gatedProfileIds = setOf(PATRICK_PROFILE_ID),
+            initialProfileId = PATRICK_PROFILE_ID,
+        )
+        fixture.awaitClassifications()
+
+        fixture.gate.isEnabled() shouldBe true
+        // The approved title has an unresolved source until it is loaded.
+        fixture.gate.isVisible(approvedManga) shouldBe false
+        fixture.gate.filterHistory(listOf(entry(3L, 31L))) shouldBe emptyList()
+        fixture.extensions.value = listOf(loadedExtension(SAFE_SOURCE_ID), loadedExtension(OTHER_SOURCE_ID))
+        withTimeout(5_000) {
+            while (fixture.gate.classificationOf(OTHER_SOURCE_ID) != SourceClassification.SAFE) {
+                delay(10)
+            }
+        }
+        fixture.gate.isVisible(approvedManga) shouldBe true
+        fixture.gate.isVisible(unapprovedManga) shouldBe false
+        fixture.gate.filterHistory(listOf(entry(3L, 31L), entry(4L, 41L))).map { it.mangaId } shouldBe listOf(3L)
+
+        // Parent keyword block still beats approvedTitleIds.
+        fixture.preferences.blockedKeywords.set(setOf("Title 3"))
+        withTimeout(5_000) {
+            while (fixture.gate.isVisible(approvedManga)) {
+                delay(10)
+            }
+        }
+        fixture.gate.filterHistory(listOf(entry(3L, 31L), entry(4L, 41L))) shouldBe emptyList()
+    }
 }
 
 /** A [PreferenceStore] whose preferences emit live changes, for gate tests. */
@@ -316,6 +424,7 @@ private class FlowPreferenceStore : PreferenceStore {
 
 private const val SAFE_SOURCE_ID = 100L
 private const val OTHER_SOURCE_ID = 200L
+private const val PATRICK_PROFILE_ID = "profile_patrick"
 
 private fun manga(id: Long, sourceId: Long): Manga = Manga.create().copy(
     id = id,

@@ -1451,6 +1451,12 @@
     <string name="family_mode_classification_mixed">Mixed — adult titles inside stay hidden</string>
     <string name="family_mode_classification_adult">Adult — can\'t be approved</string>
     <string name="family_mode_classification_unknown">Unknown — can\'t be approved</string>
+    <string name="family_mode_profiles_header">Gated profiles</string>
+    <string name="family_mode_profiles_summary">Choose which profiles Family Mode applies to. Leave all off to gate every profile while Family Mode is enabled.</string>
+    <string name="family_mode_profile_default">Default profile</string>
+    <string name="family_mode_titles_header">Approved titles</string>
+    <string name="family_mode_titles_summary">Individually approved titles stay visible even when their source isn't approved. Blocked words and adult signals still win.</string>
+    <string name="family_mode_titles_empty">No network library titles yet</string>
     <string name="family_mode_local_header">Local titles</string>
     <string name="family_mode_local_empty">No local titles in the library</string>
     <string name="family_mode_keywords_header">Blocked words</string>
