@@ -7,7 +7,7 @@ import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.tachiyomi.data.profile.ReaderProfileStore
 import eu.kanade.tachiyomi.data.sync.DocumentsContractSyncDocumentProvider
-import eu.kanade.tachiyomi.data.sync.LayoutPreferenceStore
+import eu.kanade.tachiyomi.data.library.LayoutPreferenceStore
 import eu.kanade.tachiyomi.data.sync.SafSyncFileStore
 import eu.kanade.tachiyomi.data.sync.SyncDocumentProvider
 import eu.kanade.tachiyomi.data.sync.SyncFileStore
