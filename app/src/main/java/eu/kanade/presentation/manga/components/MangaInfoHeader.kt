@@ -9,6 +9,7 @@ import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -55,6 +57,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -204,9 +207,8 @@ fun MangaActionRow(
         }
     }
 
-    Column(modifier = modifier) {
-        Row(modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp)) {
-            MangaActionButton(
+    val actions = listOfNotNull(
+        MangaHeaderAction(
             title = if (favorite) {
                 stringResource(MR.strings.action_kept)
             } else {
@@ -220,8 +222,8 @@ fun MangaActionRow(
             color = if (favorite) MaterialTheme.colorScheme.primary else defaultActionButtonColor,
             onClick = onAddToLibraryClicked,
             onLongClick = onEditCategory,
-        )
-        MangaActionButton(
+        ),
+        MangaHeaderAction(
             title = when (nextUpdateDays) {
                 null -> stringResource(MR.strings.not_applicable)
                 0 -> stringResource(MR.strings.manga_interval_expected_update_soon)
@@ -234,14 +236,14 @@ fun MangaActionRow(
             icon = MaterialSymbols.Rounded.HourglassEmpty,
             color = if (isUserIntervalMode) MaterialTheme.colorScheme.primary else defaultActionButtonColor,
             onClick = { onEditIntervalClicked?.invoke() },
-        )
-        MangaActionButton(
+        ),
+        MangaHeaderAction(
             title = stringResource(MR.strings.action_edit_info),
             icon = MaterialSymbols.Rounded.Edit,
             color = defaultActionButtonColor,
             onClick = onEditInfoClicked,
-        )
-        MangaActionButton(
+        ),
+        MangaHeaderAction(
             title = if (trackingCount == 0) {
                 stringResource(MR.strings.manga_tracking_tab)
             } else {
@@ -250,16 +252,47 @@ fun MangaActionRow(
             icon = if (trackingCount == 0) MaterialSymbols.Rounded.Sync else MaterialSymbols.Rounded.Done,
             color = if (trackingCount == 0) defaultActionButtonColor else MaterialTheme.colorScheme.primary,
             onClick = onTrackingClicked,
-        )
-        if (onWebViewClicked != null) {
-            MangaActionButton(
+        ),
+        onWebViewClicked?.let {
+            MangaHeaderAction(
                 title = stringResource(MR.strings.action_web_view),
                 icon = MaterialSymbols.Rounded.Public,
                 color = defaultActionButtonColor,
-                onClick = onWebViewClicked,
+                onClick = it,
                 onLongClick = onWebViewLongClicked,
             )
-        }
+        },
+    )
+
+    Column(modifier = modifier) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .padding(start = 16.dp, top = 8.dp, end = 16.dp)
+                .fillMaxWidth(),
+        ) {
+            val fontScale = LocalDensity.current.fontScale
+            val rowSizes = mangaHeaderActionRowSizes(actions.size, maxWidth.value, fontScale)
+            Column {
+                var offset = 0
+                rowSizes.forEach { rowSize ->
+                    val rowActions = actions.subList(offset, offset + rowSize)
+                    offset += rowSize
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        rowActions.forEach { action ->
+                            MangaActionButton(
+                                title = action.title,
+                                icon = action.icon,
+                                color = action.color,
+                                onClick = action.onClick,
+                                onLongClick = action.onLongClick,
+                            )
+                        }
+                    }
+                }
+            }
         }
         if (favorite && keepBehavior != null) {
             Text(
@@ -744,6 +777,14 @@ private fun TagsChip(
     }
 }
 
+private data class MangaHeaderAction(
+    val title: String,
+    val icon: ImageVector,
+    val color: Color,
+    val onClick: () -> Unit,
+    val onLongClick: (() -> Unit)? = null,
+)
+
 @Composable
 private fun RowScope.MangaActionButton(
     title: String,
@@ -754,8 +795,9 @@ private fun RowScope.MangaActionButton(
 ) {
     TextButton(
         onClick = onClick,
-        modifier = Modifier.weight(1f),
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
         onLongClick = onLongClick,
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(
@@ -770,10 +812,7 @@ private fun RowScope.MangaActionButton(
                 color = color,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
-                // Keep each action label (e.g. "WebView") on one centred line instead
-                // of wrapping mid-word inside its equal-weight slot.
-                maxLines = 1,
-                softWrap = false,
+                // Let localized/accessibility-sized labels wrap rather than disappear.
             )
         }
     }
