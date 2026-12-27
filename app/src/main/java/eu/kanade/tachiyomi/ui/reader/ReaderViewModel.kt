@@ -44,6 +44,7 @@ import eu.kanade.tachiyomi.ui.reader.loader.ChapterLoader
 import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
 import eu.kanade.tachiyomi.ui.reader.loader.DownloadedSpreadPreloader
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
+import eu.kanade.tachiyomi.ui.reader.loader.awaitTerminalPageStates
 import eu.kanade.tachiyomi.ui.reader.loader.isNearChapterEnd
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
@@ -73,7 +74,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -519,10 +519,10 @@ class ReaderViewModel(
             if (!canLoadAhead()) return@launch
             val current = chapters.currChapter
             // Only online pages load in the background; other loaders load a page once it's shown
-            if (current.pageLoader is HttpPageLoader) {
-                current.pages.orEmpty().forEach { page ->
-                    page.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
-                }
+            if (current.pageLoader is HttpPageLoader && !awaitTerminalPageStates(current.pages.orEmpty())) {
+                // A stalled page should not keep the opportunistic next-chapter
+                // preload alive indefinitely or start more IO while it waits.
+                return@launch
             }
             preload(nextChapter)
         }
@@ -1107,6 +1107,10 @@ class ReaderViewModel(
         mutableState.update { it.copy(dialog = Dialog.Settings) }
     }
 
+    fun openAmbientAudioDialog() {
+        mutableState.update { it.copy(dialog = Dialog.AmbientAudio) }
+    }
+
     fun closeDialog() {
         mutableState.update { it.copy(dialog = null) }
     }
@@ -1305,6 +1309,7 @@ class ReaderViewModel(
     sealed interface Dialog {
         data object Loading : Dialog
         data object Settings : Dialog
+        data object AmbientAudio : Dialog
         data object ReadingModeSelect : Dialog
         data object FirstReadingMode : Dialog
         data object OrientationModeSelect : Dialog

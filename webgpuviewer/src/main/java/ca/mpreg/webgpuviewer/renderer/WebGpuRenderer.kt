@@ -298,6 +298,7 @@ class WebGpuRenderer {
 
     @Synchronized
     fun init(scope: CoroutineScope, surface: Surface, width: Int, height: Int) {
+        Log.i("WebGpuRenderer", "surface init pid=${android.os.Process.myPid()} renderer=${System.identityHashCode(this)}")
         if (!isAvailable) {
             Log.w("WebGpuRenderer", "init called but WebGPU not available: $unavailableReason")
             return
@@ -507,11 +508,13 @@ class WebGpuRenderer {
     }
 
     fun cleanup() {
+        Log.i("WebGpuRenderer", "cleanup requested pid=${android.os.Process.myPid()} renderer=${System.identityHashCode(this)}")
         // Check if already on dispatcher thread to avoid deadlock
         val isOnDispatcherThread = Thread.currentThread().name == "WebGPU-Render-Thread"
 
         val doCleanup: suspend () -> Unit = {
             mutex.withLock {
+                Log.i("WebGpuRenderer", "cleanup begin pid=${android.os.Process.myPid()} renderer=${System.identityHashCode(this)}")
                 // Once the device is lost there is nothing to free, and calling into its objects
                 // crashed in native code.
                 if (!deviceLost) {
@@ -526,6 +529,7 @@ class WebGpuRenderer {
                 }
                 pendingSurface = null
                 resizePending = false
+                Log.i("WebGpuRenderer", "cleanup complete pid=${android.os.Process.myPid()} renderer=${System.identityHashCode(this)}")
             }
         }
 
