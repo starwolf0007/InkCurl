@@ -55,6 +55,8 @@ import eu.kanade.presentation.reader.ReaderPageActionsDialog
 import eu.kanade.presentation.reader.ReaderPageIndicator
 import eu.kanade.presentation.reader.ReadingModeSelectDialog
 import eu.kanade.presentation.reader.appbars.ReaderAppBars
+import eu.kanade.presentation.reader.audio.ReaderSoundscapeSheet
+import eu.kanade.presentation.reader.audio.rememberReaderAudio
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.tachiyomi.R
@@ -90,7 +92,6 @@ import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -118,6 +119,12 @@ class ReaderActivity : BaseActivity() {
     companion object {
         const val EXTRA_SAFE_MODE = "crash_recovery_safe_mode"
 
+        // Process-wide ordered writer: activity destruction must not cancel a
+        // queued final snapshot or let an old activity overtake a newer one.
+        private val snapshotWriteScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + Dispatchers.IO.limitedParallelism(1),
+        )
+
         fun newIntent(context: Context, mangaId: Long?, chapterId: Long?, safeMode: Boolean = false): Intent {
             return Intent(context, ReaderActivity::class.java).apply {
                 putExtra("manga", mangaId)
@@ -134,17 +141,14 @@ class ReaderActivity : BaseActivity() {
     private val sessionSnapshotStore by lazy {
         eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore.fromContext(applicationContext)
     }
-    private val snapshotWriteScope = kotlinx.coroutines.CoroutineScope(
-        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO.limitedParallelism(1),
-    )
+    private var readerFinishing = false
+    private val readerSessionId = eu.kanade.tachiyomi.crash.recovery.ReaderProcessIdentity.nextSessionId()
 
-    private var cachedSessionSnapshot: eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshot? = null
-
-    private fun persistReaderSnapshot(cleanExit: Boolean) {
+    private fun persistReaderSnapshot(cleanExit: Boolean, cleanRender: Boolean = false) {
         val state = viewModel.state.value
         val mangaId = viewModel.mangaId
         val chapterId = state.currentChapter?.chapter?.id ?: -1L
-        if (mangaId <= 0L) return
+        if (mangaId <= 0L || chapterId <= 0L) return
         val posture = eu.kanade.tachiyomi.crash.recovery.ReaderPostureBucket.fromWindowSize(
             resources.configuration.screenWidthDp,
             resources.configuration.screenHeightDp,
@@ -158,27 +162,37 @@ class ReaderActivity : BaseActivity() {
                 "/CLASSIC"
             }
         val pageIndex = (state.currentPage - 1).coerceAtLeast(0)
+        val pid = android.os.Process.myPid()
+        val timestamp = System.currentTimeMillis()
+        val completed = cleanExit || readerFinishing || isFinishing
+        val store = sessionSnapshotStore
+        val observation = eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshot(
+            mangaId = mangaId,
+            chapterId = chapterId,
+            pageIndex = pageIndex,
+            viewerMode = viewerMode,
+            postureBucket = posture,
+            cleanExit = completed,
+            timestampUtc = timestamp,
+            processId = pid,
+            readerSessionId = readerSessionId,
+            readerProcessToken = eu.kanade.tachiyomi.crash.recovery.ReaderProcessIdentity.token,
+        )
         snapshotWriteScope.launch {
-            val previous = cachedSessionSnapshot ?: sessionSnapshotStore.load()
-            val nextSnapshot = eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshot(
-                mangaId = mangaId,
-                chapterId = chapterId,
-                pageIndex = pageIndex,
-                viewerMode = viewerMode,
-                postureBucket = posture,
-                cleanExit = cleanExit,
-                consecutiveWebGpuCrashes = if (cleanExit) {
-                    0
-                } else {
-                    previous?.consecutiveWebGpuCrashes ?: 0
-                },
-                timestampUtc = System.currentTimeMillis(),
-                lastCrashInWebGpu = if (cleanExit) false else previous?.lastCrashInWebGpu ?: false,
-                unknownFields = previous?.unknownFields ?: emptyMap(),
-            )
-            cachedSessionSnapshot = nextSnapshot
-            sessionSnapshotStore.save(nextSnapshot)
+            store.saveOrUpdate { previous ->
+                eu.kanade.tachiyomi.crash.recovery.ReaderSnapshotTransition.apply(
+                    previous, observation, cleanRender,
+                )
+            }
         }
+    }
+
+    private fun logReaderLifecycle(event: String) {
+        android.util.Log.i(
+            "InkCurlReader",
+            "$event pid=${android.os.Process.myPid()} activity=${System.identityHashCode(this)} " +
+                "viewer=${viewModel.state.value.viewer?.javaClass?.simpleName} finishing=$isFinishing",
+        )
     }
 
     @Inject private lateinit var readerPreferences: ReaderPreferences
@@ -341,18 +355,11 @@ class ReaderActivity : BaseActivity() {
             .map { Triple(it.currentPage, it.currentChapter?.chapter?.id, it.viewer?.javaClass?.name) }
             .distinctUntilChanged()
             .onEach { (currentPage, _, _) ->
-                persistReaderSnapshot(cleanExit = false)
                 val viewer = viewModel.state.value.viewer
-                if (currentPage >= 1 &&
+                val cleanRender = currentPage >= 1 &&
                     (viewer is WebGpuViewer ||
                         viewer is eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewerContinuous)
-                ) {
-                    snapshotWriteScope.launch {
-                        sessionSnapshotStore.update {
-                            it.copy(consecutiveWebGpuCrashes = 0, lastCrashInWebGpu = false)
-                        }
-                    }
-                }
+                persistReaderSnapshot(cleanExit = false, cleanRender = cleanRender)
             }
             .launchIn(lifecycleScope)
 
@@ -388,6 +395,8 @@ class ReaderActivity : BaseActivity() {
     private fun ReaderActivityBinding.setComposeOverlay(): Unit = composeOverlay.setComposeContent {
         val state by viewModel.state.collectAsState()
         val showPageNumber by readerPreferences.showPageNumber.collectAsState()
+        val ambientAudioEngine = rememberReaderAudio()
+        val ambientAudioState by ambientAudioEngine.state.collectAsState()
         val settingsviewModel = remember {
             ReaderSettingsViewModel(
                 readerState = viewModel.state,
@@ -411,7 +420,7 @@ class ReaderActivity : BaseActivity() {
 
             ContentOverlay(state = state)
 
-            AppBars(state = state)
+            AppBars(state = state, ambientAudioPlaying = ambientAudioState.isPlaying)
 
             // Cover splash while the reader prepares: the opened book's
             // cover over a warm-paper surface, cross-fading out when the
@@ -448,6 +457,12 @@ class ReaderActivity : BaseActivity() {
                     onShowMenus = { setMenuVisibility(true) },
                     onHideMenus = { setMenuVisibility(false) },
                     viewModel = settingsviewModel,
+                )
+            }
+            is ReaderViewModel.Dialog.AmbientAudio -> {
+                ReaderSoundscapeSheet(
+                    engine = ambientAudioEngine,
+                    onDismissRequest = onDismissRequest,
                 )
             }
             is ReaderViewModel.Dialog.FirstReadingMode -> {
@@ -496,9 +511,10 @@ class ReaderActivity : BaseActivity() {
      * Called when the activity is destroyed. Cleans up the viewer, configuration and any view.
      */
     override fun onDestroy() {
-        snapshotWriteScope.cancel()
+        logReaderLifecycle("destroy begin")
         super.onDestroy()
         viewModel.state.value.viewer?.destroy()
+        logReaderLifecycle("viewer destroy returned")
         config = null
         menuToggleToast?.cancel()
         readingModeToast?.cancel()
@@ -506,12 +522,14 @@ class ReaderActivity : BaseActivity() {
 
     override fun onPause() {
         viewModel.saveHistory()
-        // Crash recovery (Anchor 1): snapshot on onPause, session still live.
-        persistReaderSnapshot(cleanExit = false)
+        // A normal finish is followed by onPause; it must not reopen the session.
+        logReaderLifecycle("pause")
+        persistReaderSnapshot(cleanExit = readerFinishing || isFinishing)
         super.onPause()
     }
 
     override fun onStop() {
+        logReaderLifecycle("stop")
         viewModel.flushPendingProgress()
         super.onStop()
     }
@@ -537,6 +555,7 @@ class ReaderActivity : BaseActivity() {
      */
     override fun onResume() {
         super.onResume()
+        logReaderLifecycle("resume")
         viewModel.restartReadTimer()
         setMenuVisibility(viewModel.state.value.menuVisible)
     }
@@ -563,6 +582,7 @@ class ReaderActivity : BaseActivity() {
      */
     override fun finish() {
         // Crash recovery (Anchor 1): leaving the reader deliberately is a clean exit.
+        readerFinishing = true
         persistReaderSnapshot(cleanExit = true)
         viewModel.onActivityFinish()
         super.finish()
@@ -629,7 +649,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     @Composable
-    fun AppBars(state: ReaderViewModel.State) {
+    fun AppBars(state: ReaderViewModel.State, ambientAudioPlaying: Boolean = false) {
         val isHttpSource = state.source is HttpSource
 
         val cropBorderPaged by readerPreferences.cropBorders.collectAsState()
@@ -716,6 +736,8 @@ class ReaderActivity : BaseActivity() {
             onClickGuidedReading = (state.viewer as? WebGpuViewer)?.takeIf { !it.isContinuous }?.let { viewer ->
                 { viewer.toggleGuidedReading() }
             },
+            ambientAudioPlaying = ambientAudioPlaying,
+            onClickAmbientAudio = viewModel::openAmbientAudioDialog,
         )
     }
 
@@ -768,7 +790,9 @@ class ReaderActivity : BaseActivity() {
 
         // Destroy previous viewer if there was one
         if (prevViewer != null) {
+            logReaderLifecycle("replace viewer destroy begin")
             prevViewer.destroy()
+            logReaderLifecycle("replace viewer destroy returned")
             binding.viewerContainer.removeAllViews()
         }
         viewModel.onViewerLoaded(newViewer)

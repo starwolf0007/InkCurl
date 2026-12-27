@@ -33,6 +33,8 @@ fun ReaderBottomBar(
     onClickShiftSpread: (() -> Unit)? = null,
     /** Null where guided reading cannot run - the classic and continuous viewers. */
     onClickGuidedReading: (() -> Unit)? = null,
+    ambientAudioPlaying: Boolean = false,
+    onClickAmbientAudio: (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -75,6 +77,20 @@ fun ReaderBottomBar(
                 Icon(
                     imageVector = MaterialSymbols.Rounded.LocalLibrary,
                     contentDescription = stringResource(MR.strings.guided_reading),
+                )
+            }
+        }
+
+        if (onClickAmbientAudio != null) {
+            IconButton(onClick = onClickAmbientAudio) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_ambient_audio_24dp),
+                    contentDescription = "Ambient sound",
+                    tint = if (ambientAudioPlaying) {
+                        androidx.compose.material3.MaterialTheme.colorScheme.primary
+                    } else {
+                        androidx.compose.material3.LocalContentColor.current
+                    },
                 )
             }
         }
