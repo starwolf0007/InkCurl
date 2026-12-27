@@ -253,6 +253,7 @@ dependencies {
     implementation(libs.androidx.profileInstaller)
 
     implementation(libs.bundles.androidx.lifecycle)
+    implementation(libs.androidx.media3.exoplayer)
 
     // Job scheduling
     implementation(libs.androidx.work)

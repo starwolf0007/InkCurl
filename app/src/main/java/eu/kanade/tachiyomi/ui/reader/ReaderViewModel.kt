@@ -1107,6 +1107,10 @@ class ReaderViewModel(
         mutableState.update { it.copy(dialog = Dialog.Settings) }
     }
 
+    fun openAmbientAudioDialog() {
+        mutableState.update { it.copy(dialog = Dialog.AmbientAudio) }
+    }
+
     fun closeDialog() {
         mutableState.update { it.copy(dialog = null) }
     }
@@ -1305,6 +1309,7 @@ class ReaderViewModel(
     sealed interface Dialog {
         data object Loading : Dialog
         data object Settings : Dialog
+        data object AmbientAudio : Dialog
         data object ReadingModeSelect : Dialog
         data object FirstReadingMode : Dialog
         data object OrientationModeSelect : Dialog
