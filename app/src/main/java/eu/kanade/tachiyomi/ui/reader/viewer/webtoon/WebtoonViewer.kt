@@ -60,6 +60,8 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
      */
     val config = WebtoonConfig(scope, readerPreferences)
 
+    internal val transformCache = eu.kanade.tachiyomi.ui.reader.viewer.ReaderTransformCache()
+
     /**
      * Adapter of the recycler view.
      */
@@ -195,6 +197,7 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
      */
     override fun destroy() {
         super.destroy()
+        transformCache.clear()
         scope.cancel()
     }
 
