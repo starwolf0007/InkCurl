@@ -49,6 +49,20 @@ internal class ReaderTransformCache(
         return Buffer().write(bytes)
     }
 
+    fun invalidatePage(chapterId: Long?, pageIndex: Int) {
+        val prefix = "${chapterId ?: -1L}:$pageIndex:"
+        synchronized(lock) {
+            val iterator = entries.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.key.startsWith(prefix)) {
+                    currentBytes -= entry.value.size
+                    iterator.remove()
+                }
+            }
+        }
+    }
+
     fun clear() {
         synchronized(lock) {
             entries.clear()

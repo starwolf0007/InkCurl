@@ -231,8 +231,10 @@ class WebtoonPageHolder(
                     isInsertPage = false,
                     transformTag = "splitAndMerge:$upperSide",
                 )
-                return viewer.transformCache.get(key)
-                    ?: viewer.transformCache.put(key, ImageUtil.splitAndMerge(imageSource, upperSide))
+                return viewer.transformCache.get(key) ?: run {
+                    val transformed = ImageUtil.splitAndMerge(imageSource, upperSide)
+                    if (transformed !== imageSource) viewer.transformCache.put(key, transformed) else transformed
+                }
             }
         }
 
@@ -249,8 +251,10 @@ class WebtoonPageHolder(
                 isInsertPage = false,
                 transformTag = "rotate:$rotation",
             )
-            viewer.transformCache.get(key)
-                ?: viewer.transformCache.put(key, ImageUtil.rotateImage(imageSource, rotation))
+            viewer.transformCache.get(key) ?: run {
+                val transformed = ImageUtil.rotateImage(imageSource, rotation)
+                if (transformed !== imageSource) viewer.transformCache.put(key, transformed) else transformed
+            }
         } else {
             imageSource
         }
@@ -296,7 +300,10 @@ class WebtoonPageHolder(
             errorLayout = ReaderErrorBinding.inflate(LayoutInflater.from(context), frame, true)
             errorLayout?.root?.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, (parentHeight * 0.8).toInt())
             errorLayout?.actionRetry?.setOnClickListener {
-                page?.let { it.chapter.pageLoader?.retryPage(it) }
+                page?.let {
+                    viewer.transformCache.invalidatePage(it.chapter.chapter.id, it.index)
+                    it.chapter.pageLoader?.retryPage(it)
+                }
             }
         }
 

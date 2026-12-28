@@ -220,8 +220,10 @@ class PagerPageHolder(
                 isInsertPage = page is InsertPage,
                 transformTag = "rotate:$rotation",
             )
-            viewer.transformCache.get(key)
-                ?: viewer.transformCache.put(key, ImageUtil.rotateImage(imageSource, rotation))
+            viewer.transformCache.get(key) ?: run {
+                val transformed = ImageUtil.rotateImage(imageSource, rotation)
+                if (transformed !== imageSource) viewer.transformCache.put(key, transformed) else transformed
+            }
         } else {
             imageSource
         }
@@ -249,8 +251,10 @@ class PagerPageHolder(
             isInsertPage = page is InsertPage,
             transformTag = "splitHalf:$side",
         )
-        return viewer.transformCache.get(key)
-            ?: viewer.transformCache.put(key, ImageUtil.splitInHalf(imageSource, side))
+        return viewer.transformCache.get(key) ?: run {
+            val transformed = ImageUtil.splitInHalf(imageSource, side)
+            if (transformed !== imageSource) viewer.transformCache.put(key, transformed) else transformed
+        }
     }
 
     private fun onPageSplit(page: ReaderPage) {
@@ -292,6 +296,7 @@ class PagerPageHolder(
             errorLayout = ReaderErrorBinding.inflate(LayoutInflater.from(context), this, true)
             errorLayout?.actionRetry?.viewer = viewer
             errorLayout?.actionRetry?.setOnClickListener {
+                viewer.transformCache.invalidatePage(page.chapter.chapter.id, page.index)
                 page.chapter.pageLoader?.retryPage(page)
             }
         }

@@ -105,4 +105,28 @@ class ReaderTransformCacheTest {
         assertNotEquals(k1, k4)
         assertNotEquals(k1, k5)
     }
+
+    @Test
+    fun `invalidatePage removes only entries for matching chapter and pageIndex`() {
+        val cache = ReaderTransformCache(maxBytes = 1024, maxEntryBytes = 512)
+        val kTargetMain = ReaderTransformCache.buildKey(1L, 2, false, "splitHalf:RIGHT")
+        val kTargetInsert = ReaderTransformCache.buildKey(1L, 2, true, "splitHalf:LEFT")
+        val kOtherPage = ReaderTransformCache.buildKey(1L, 20, false, "splitHalf:RIGHT")
+        val kOtherChapter = ReaderTransformCache.buildKey(2L, 2, false, "splitHalf:RIGHT")
+
+        cache.put(kTargetMain, Buffer().write(ByteArray(100) { 1 }))
+        cache.put(kTargetInsert, Buffer().write(ByteArray(100) { 2 }))
+        cache.put(kOtherPage, Buffer().write(ByteArray(100) { 3 }))
+        cache.put(kOtherChapter, Buffer().write(ByteArray(100) { 4 }))
+        assertEquals(400, cache.sizeBytes)
+
+        cache.invalidatePage(1L, 2)
+
+        assertNull(cache.get(kTargetMain))
+        assertNull(cache.get(kTargetInsert))
+        assertNotNull(cache.get(kOtherPage))
+        assertNotNull(cache.get(kOtherChapter))
+        assertEquals(200, cache.sizeBytes)
+        assertEquals(2, cache.entryCount)
+    }
 }
