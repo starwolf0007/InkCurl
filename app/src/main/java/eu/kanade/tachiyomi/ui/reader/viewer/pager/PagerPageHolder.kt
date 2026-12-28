@@ -189,7 +189,7 @@ class PagerPageHolder(
 
     private fun process(page: ReaderPage, imageSource: BufferedSource): BufferedSource {
         if (viewer.config.dualPageRotateToFit) {
-            return rotateDualPage(imageSource)
+            return rotateDualPage(page, imageSource)
         }
 
         if (!viewer.config.dualPageSplit) {
@@ -197,7 +197,7 @@ class PagerPageHolder(
         }
 
         if (page is InsertPage) {
-            return splitInHalf(imageSource)
+            return splitInHalf(page, imageSource)
         }
 
         val isDoublePage = ImageUtil.isWideImage(imageSource)
@@ -207,20 +207,27 @@ class PagerPageHolder(
 
         onPageSplit(page)
 
-        return splitInHalf(imageSource)
+        return splitInHalf(page, imageSource)
     }
 
-    private fun rotateDualPage(imageSource: BufferedSource): BufferedSource {
+    private fun rotateDualPage(page: ReaderPage, imageSource: BufferedSource): BufferedSource {
         val isDoublePage = ImageUtil.isWideImage(imageSource)
         return if (isDoublePage) {
             val rotation = if (viewer.config.dualPageRotateToFitInvert) -90f else 90f
-            ImageUtil.rotateImage(imageSource, rotation)
+            val key = eu.kanade.tachiyomi.ui.reader.viewer.ReaderTransformCache.buildKey(
+                chapterId = page.chapter.chapter.id,
+                pageIndex = page.index,
+                isInsertPage = page is InsertPage,
+                transformTag = "rotate:$rotation",
+            )
+            viewer.transformCache.get(key)
+                ?: viewer.transformCache.put(key, ImageUtil.rotateImage(imageSource, rotation))
         } else {
             imageSource
         }
     }
 
-    private fun splitInHalf(imageSource: BufferedSource): BufferedSource {
+    private fun splitInHalf(page: ReaderPage, imageSource: BufferedSource): BufferedSource {
         var side = when {
             viewer is L2RPagerViewer && page is InsertPage -> ImageUtil.Side.RIGHT
             viewer !is L2RPagerViewer && page is InsertPage -> ImageUtil.Side.LEFT
@@ -236,7 +243,14 @@ class PagerPageHolder(
             }
         }
 
-        return ImageUtil.splitInHalf(imageSource, side)
+        val key = eu.kanade.tachiyomi.ui.reader.viewer.ReaderTransformCache.buildKey(
+            chapterId = page.chapter.chapter.id,
+            pageIndex = page.index,
+            isInsertPage = page is InsertPage,
+            transformTag = "splitHalf:$side",
+        )
+        return viewer.transformCache.get(key)
+            ?: viewer.transformCache.put(key, ImageUtil.splitInHalf(imageSource, side))
     }
 
     private fun onPageSplit(page: ReaderPage) {
