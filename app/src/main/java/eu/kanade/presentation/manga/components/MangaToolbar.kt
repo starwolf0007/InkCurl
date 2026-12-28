@@ -48,6 +48,7 @@ fun MangaToolbar(
     titleAlphaProvider: () -> Float,
     backgroundAlphaProvider: () -> Float,
     modifier: Modifier = Modifier,
+    onClickRecap: (() -> Unit)? = null,
 ) {
     val isActionMode = actionModeCounter > 0
     AppBar(
@@ -138,6 +139,14 @@ fun MangaToolbar(
                             AppBar.OverflowAction(
                                 title = stringResource(MR.strings.action_share),
                                 onClick = onClickShare,
+                            ),
+                        )
+                    }
+                    if (onClickRecap != null) {
+                        add(
+                            AppBar.OverflowAction(
+                                title = stringResource(MR.strings.ai_recap_action),
+                                onClick = onClickRecap,
                             ),
                         )
                     }

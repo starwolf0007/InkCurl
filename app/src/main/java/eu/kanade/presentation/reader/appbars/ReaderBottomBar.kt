@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.CollectionsBookmark
 import mihon.icons.materialsymbols.rounded.LocalLibrary
 import mihon.icons.materialsymbols.rounded.Settings
 import tachiyomi.i18n.*
@@ -35,6 +36,7 @@ fun ReaderBottomBar(
     onClickGuidedReading: (() -> Unit)? = null,
     ambientAudioPlaying: Boolean = false,
     onClickAmbientAudio: (() -> Unit)? = null,
+    onClickRecap: (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -91,6 +93,15 @@ fun ReaderBottomBar(
                     } else {
                         androidx.compose.material3.LocalContentColor.current
                     },
+                )
+            }
+        }
+
+        if (onClickRecap != null) {
+            IconButton(onClick = onClickRecap) {
+                Icon(
+                    imageVector = MaterialSymbols.Rounded.CollectionsBookmark,
+                    contentDescription = stringResource(MR.strings.ai_recap_action),
                 )
             }
         }

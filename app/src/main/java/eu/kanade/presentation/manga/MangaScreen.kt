@@ -135,6 +135,7 @@ fun MangaScreen(
     onAllChapterSelected: (Boolean) -> Unit,
     onInvertSelection: () -> Unit,
     onRedownloadBrokenClicked: (() -> Unit)?,
+    onRecapClicked: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val onCopyTagToClipboard: (tag: String) -> Unit = {
@@ -180,6 +181,7 @@ fun MangaScreen(
             onAllChapterSelected = onAllChapterSelected,
             onInvertSelection = onInvertSelection,
             onRedownloadBrokenClicked = onRedownloadBrokenClicked,
+            onRecapClicked = onRecapClicked,
         )
     } else {
         MangaScreenLargeImpl(
@@ -218,6 +220,7 @@ fun MangaScreen(
             onAllChapterSelected = onAllChapterSelected,
             onInvertSelection = onInvertSelection,
             onRedownloadBrokenClicked = onRedownloadBrokenClicked,
+            onRecapClicked = onRecapClicked,
         )
     }
 }
@@ -272,6 +275,7 @@ private fun MangaScreenSmallImpl(
     onAllChapterSelected: (Boolean) -> Unit,
     onInvertSelection: () -> Unit,
     onRedownloadBrokenClicked: (() -> Unit)?,
+    onRecapClicked: (() -> Unit)? = null,
 ) {
     val chapterListState = rememberLazyListState()
 
@@ -334,6 +338,7 @@ private fun MangaScreenSmallImpl(
                 onInvertSelection = { onInvertSelection() },
                 titleAlphaProvider = { titleAlpha },
                 backgroundAlphaProvider = { backgroundAlpha },
+                onClickRecap = onRecapClicked,
             )
         },
         bottomBar = {
@@ -527,6 +532,7 @@ fun MangaScreenLargeImpl(
     onAllChapterSelected: (Boolean) -> Unit,
     onInvertSelection: () -> Unit,
     onRedownloadBrokenClicked: (() -> Unit)?,
+    onRecapClicked: (() -> Unit)? = null,
 ) {
     val layoutDirection = LocalLayoutDirection.current
     val density = LocalDensity.current
@@ -582,6 +588,7 @@ fun MangaScreenLargeImpl(
                 onInvertSelection = { onInvertSelection() },
                 titleAlphaProvider = { 1f },
                 backgroundAlphaProvider = { 1f },
+                onClickRecap = onRecapClicked,
             )
         },
         bottomBar = {

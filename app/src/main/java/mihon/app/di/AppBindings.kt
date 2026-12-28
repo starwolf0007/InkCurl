@@ -1,13 +1,17 @@
 package mihon.app.di
 
+import android.content.Context
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.tachiyomi.data.ai.AndroidKeystoreAiCredentialVault
 import eu.kanade.tachiyomi.data.sync.DocumentsContractSyncDocumentProvider
 import eu.kanade.tachiyomi.data.sync.SafSyncFileStore
 import eu.kanade.tachiyomi.data.sync.SyncDocumentProvider
 import eu.kanade.tachiyomi.data.sync.SyncFileStore
+import eu.kanade.tachiyomi.ui.reader.ai.FossNoOpTextBoxProvider
+import eu.kanade.tachiyomi.ui.reader.ai.PageTextBoxProvider
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +25,9 @@ import nl.adaptivity.xmlutil.XmlDeclMode
 import nl.adaptivity.xmlutil.core.XmlVersion
 import nl.adaptivity.xmlutil.serialization.XML
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.ai.AiCredentialVault
+import tachiyomi.domain.ai.translation.TranslationDiskCache
+import java.io.File
 
 @BindingContainer
 object AppBindings {
@@ -74,4 +81,17 @@ object AppBindings {
     fun providesSyncDocumentProvider(
         impl: DocumentsContractSyncDocumentProvider,
     ): SyncDocumentProvider = impl
+
+    @Provides
+    @SingleIn(AppScope::class)
+    fun providesAiCredentialVault(impl: AndroidKeystoreAiCredentialVault): AiCredentialVault = impl
+
+    @Provides
+    @SingleIn(AppScope::class)
+    fun providesPageTextBoxProvider(impl: FossNoOpTextBoxProvider): PageTextBoxProvider = impl
+
+    @Provides
+    @SingleIn(AppScope::class)
+    fun providesTranslationDiskCache(context: Context): TranslationDiskCache =
+        TranslationDiskCache(File(context.cacheDir, "ai_translations"))
 }
