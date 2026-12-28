@@ -186,13 +186,14 @@ class WebtoonPageHolder(
         progressIndicator.setProgress(0)
 
         val currentPage = page ?: return
+        val generation = viewer.transformCache.generation
         val streamFn = currentPage.stream ?: return
 
         try {
             val buffer = withContext(Dispatchers.IO) { streamFn().use { Buffer().readFrom(it) } }
             // Splitting and merging decode the image, which is CPU work
             val (source, isAnimated) = withContext(Dispatchers.Default) {
-                val source = process(currentPage, buffer)
+                val source = process(currentPage, buffer, generation)
                 val isAnimated = ImageUtil.isAnimatedAndSupported(source)
                 Pair(source, isAnimated)
             }
@@ -216,9 +217,9 @@ class WebtoonPageHolder(
         }
     }
 
-    private fun process(page: ReaderPage, imageSource: BufferedSource): BufferedSource {
+    private fun process(page: ReaderPage, imageSource: BufferedSource, generation: Long): BufferedSource {
         if (viewer.config.dualPageRotateToFit) {
-            return rotateDualPage(page, imageSource)
+            return rotateDualPage(page, imageSource, generation)
         }
 
         if (viewer.config.dualPageSplit) {
@@ -233,7 +234,11 @@ class WebtoonPageHolder(
                 )
                 return viewer.transformCache.get(key) ?: run {
                     val transformed = ImageUtil.splitAndMerge(imageSource, upperSide)
-                    if (transformed !== imageSource) viewer.transformCache.put(key, transformed) else transformed
+                    if (transformed === imageSource) {
+                        transformed
+                    } else {
+                        viewer.transformCache.put(key, transformed, generation)
+                    }
                 }
             }
         }
@@ -241,7 +246,7 @@ class WebtoonPageHolder(
         return imageSource
     }
 
-    private fun rotateDualPage(page: ReaderPage, imageSource: BufferedSource): BufferedSource {
+    private fun rotateDualPage(page: ReaderPage, imageSource: BufferedSource, generation: Long): BufferedSource {
         val isDoublePage = ImageUtil.isWideImage(imageSource)
         return if (isDoublePage) {
             val rotation = if (viewer.config.dualPageRotateToFitInvert) -90f else 90f
@@ -253,7 +258,11 @@ class WebtoonPageHolder(
             )
             viewer.transformCache.get(key) ?: run {
                 val transformed = ImageUtil.rotateImage(imageSource, rotation)
-                if (transformed !== imageSource) viewer.transformCache.put(key, transformed) else transformed
+                if (transformed === imageSource) {
+                    transformed
+                } else {
+                    viewer.transformCache.put(key, transformed, generation)
+                }
             }
         } else {
             imageSource

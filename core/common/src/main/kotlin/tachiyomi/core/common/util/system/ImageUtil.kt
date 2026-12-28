@@ -152,10 +152,9 @@ object ImageUtil {
             halfBitmap.applyCanvas {
                 drawBitmap(imageBitmap, part, singlePage, null)
             }
-            val output = Buffer()
-            halfBitmap.compress(Bitmap.CompressFormat.JPEG, TRANSFORM_JPEG_QUALITY, output.outputStream())
-
-            output
+            encodeTransformOrOriginal(imageSource) { output ->
+                halfBitmap.compress(Bitmap.CompressFormat.JPEG, TRANSFORM_JPEG_QUALITY, output.outputStream())
+            }
         } finally {
             if (half != null && !half.isRecycled) half.recycle()
             if (!imageBitmap.isRecycled) imageBitmap.recycle()
@@ -169,10 +168,9 @@ object ImageUtil {
             val rotatedBitmap = rotateBitMap(imageBitmap, degrees)
             rotated = rotatedBitmap
 
-            val output = Buffer()
-            rotatedBitmap.compress(Bitmap.CompressFormat.JPEG, TRANSFORM_JPEG_QUALITY, output.outputStream())
-
-            output
+            encodeTransformOrOriginal(imageSource) { output ->
+                rotatedBitmap.compress(Bitmap.CompressFormat.JPEG, TRANSFORM_JPEG_QUALITY, output.outputStream())
+            }
         } finally {
             if (rotated != null && rotated !== imageBitmap && !rotated.isRecycled) rotated.recycle()
             if (!imageBitmap.isRecycled) imageBitmap.recycle()
@@ -214,9 +212,9 @@ object ImageUtil {
                 drawBitmap(imageBitmap, leftPart, bottomPart, null)
             }
 
-            val output = Buffer()
-            merged.compress(Bitmap.CompressFormat.JPEG, TRANSFORM_JPEG_QUALITY, output.outputStream())
-            output
+            encodeTransformOrOriginal(imageSource) { output ->
+                merged.compress(Bitmap.CompressFormat.JPEG, TRANSFORM_JPEG_QUALITY, output.outputStream())
+            }
         } finally {
             if (result != null && !result.isRecycled) result.recycle()
             if (!imageBitmap.isRecycled) imageBitmap.recycle()
@@ -274,8 +272,14 @@ object ImageUtil {
 
                 splitFile.openOutputStream().use { outputStream ->
                     val splitBitmap = bitmapRegionDecoder.decodeRegion(region, options)
-                    splitBitmap.compress(Bitmap.CompressFormat.JPEG, TRANSFORM_JPEG_QUALITY, outputStream)
-                    splitBitmap.recycle()
+                    try {
+                        // These files replace the downloaded original, unlike transient reader transforms.
+                        check(splitBitmap.compress(Bitmap.CompressFormat.JPEG, 100, outputStream)) {
+                            "Failed to encode split image"
+                        }
+                    } finally {
+                        splitBitmap.recycle()
+                    }
                 }
                 logcat {
                     "Success: Split #${splitData.index + 1} with topOffset=${splitData.topOffset} " +
@@ -611,6 +615,14 @@ object ImageUtil {
 
 val getDisplayMaxHeightInPx: Int
     get() = Resources.getSystem().displayMetrics.let { max(it.heightPixels, it.widthPixels) }
+
+internal fun encodeTransformOrOriginal(
+    original: BufferedSource,
+    encode: (Buffer) -> Boolean,
+): BufferedSource {
+    val output = Buffer()
+    return if (encode(output) && output.size > 0L) output else original
+}
 
 internal fun calculateSampleSize(srcWidth: Int, srcHeight: Int, maxDim: Int): Int {
     if (srcWidth <= 0 || srcHeight <= 0 || maxDim <= 0) return 1

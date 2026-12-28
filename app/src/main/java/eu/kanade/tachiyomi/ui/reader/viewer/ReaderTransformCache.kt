@@ -18,6 +18,13 @@ internal class ReaderTransformCache(
     private val entries = LinkedHashMap<String, ByteArray>(16, 0.75f, true)
     private var currentBytes: Int = 0
 
+    // A retry also cancels publication of unrelated in-flight misses, but keeps their
+    // existing entries. One counter avoids retaining a generation map for old chapters.
+    private var epoch = 0L
+
+    val generation: Long
+        get() = synchronized(lock) { epoch }
+
     val sizeBytes: Int
         get() = synchronized(lock) { currentBytes }
 
@@ -29,15 +36,19 @@ internal class ReaderTransformCache(
         return Buffer().write(bytes)
     }
 
-    fun put(key: String, source: BufferedSource): BufferedSource {
+    fun put(key: String, source: BufferedSource, startedAt: Long): BufferedSource {
+        // Only the in-memory JPEG outputs are cacheable. Never drain an oversized stream.
+        if (source !is Buffer || source.size == 0L || source.size > maxEntryBytes || source.size > maxBytes) {
+            return source
+        }
         val bytes = source.readByteArray()
-        if (bytes.isNotEmpty() && bytes.size <= maxEntryBytes && bytes.size <= maxBytes) {
-            synchronized(lock) {
+        synchronized(lock) {
+            if (startedAt == epoch) {
                 entries.remove(key)?.let { previous ->
                     currentBytes -= previous.size
                 }
                 val iterator = entries.entries.iterator()
-                while (iterator.hasNext() && currentBytes + bytes.size > maxBytes) {
+                while (iterator.hasNext() && currentBytes > maxBytes - bytes.size) {
                     val eldest = iterator.next()
                     currentBytes -= eldest.value.size
                     iterator.remove()
@@ -52,6 +63,7 @@ internal class ReaderTransformCache(
     fun invalidatePage(chapterId: Long?, pageIndex: Int) {
         val prefix = "${chapterId ?: -1L}:$pageIndex:"
         synchronized(lock) {
+            epoch++
             val iterator = entries.entries.iterator()
             while (iterator.hasNext()) {
                 val entry = iterator.next()
@@ -65,6 +77,7 @@ internal class ReaderTransformCache(
 
     fun clear() {
         synchronized(lock) {
+            epoch++
             entries.clear()
             currentBytes = 0
         }

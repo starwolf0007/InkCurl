@@ -147,13 +147,14 @@ class PagerPageHolder(
     private suspend fun setImage() {
         progressIndicator?.setProgress(0)
 
+        val generation = viewer.transformCache.generation
         val streamFn = page.stream ?: return
 
         try {
             val buffer = withContext(Dispatchers.IO) { streamFn().use { Buffer().readFrom(it) } }
             // Splitting, merging and sampling the background decode the image, which is CPU work
             val (source, isAnimated, background) = withContext(Dispatchers.Default) {
-                val source = process(item, buffer)
+                val source = process(item, buffer, generation)
                 val isAnimated = ImageUtil.isAnimatedAndSupported(source)
                 val background = if (!isAnimated && viewer.config.automaticBackground) {
                     ImageUtil.chooseBackground(context, source.peek().inputStream())
@@ -187,9 +188,9 @@ class PagerPageHolder(
         }
     }
 
-    private fun process(page: ReaderPage, imageSource: BufferedSource): BufferedSource {
+    private fun process(page: ReaderPage, imageSource: BufferedSource, generation: Long): BufferedSource {
         if (viewer.config.dualPageRotateToFit) {
-            return rotateDualPage(page, imageSource)
+            return rotateDualPage(page, imageSource, generation)
         }
 
         if (!viewer.config.dualPageSplit) {
@@ -197,7 +198,7 @@ class PagerPageHolder(
         }
 
         if (page is InsertPage) {
-            return splitInHalf(page, imageSource)
+            return splitInHalf(page, imageSource, generation)
         }
 
         val isDoublePage = ImageUtil.isWideImage(imageSource)
@@ -207,10 +208,10 @@ class PagerPageHolder(
 
         onPageSplit(page)
 
-        return splitInHalf(page, imageSource)
+        return splitInHalf(page, imageSource, generation)
     }
 
-    private fun rotateDualPage(page: ReaderPage, imageSource: BufferedSource): BufferedSource {
+    private fun rotateDualPage(page: ReaderPage, imageSource: BufferedSource, generation: Long): BufferedSource {
         val isDoublePage = ImageUtil.isWideImage(imageSource)
         return if (isDoublePage) {
             val rotation = if (viewer.config.dualPageRotateToFitInvert) -90f else 90f
@@ -222,14 +223,18 @@ class PagerPageHolder(
             )
             viewer.transformCache.get(key) ?: run {
                 val transformed = ImageUtil.rotateImage(imageSource, rotation)
-                if (transformed !== imageSource) viewer.transformCache.put(key, transformed) else transformed
+                if (transformed === imageSource) {
+                    transformed
+                } else {
+                    viewer.transformCache.put(key, transformed, generation)
+                }
             }
         } else {
             imageSource
         }
     }
 
-    private fun splitInHalf(page: ReaderPage, imageSource: BufferedSource): BufferedSource {
+    private fun splitInHalf(page: ReaderPage, imageSource: BufferedSource, generation: Long): BufferedSource {
         var side = when {
             viewer is L2RPagerViewer && page is InsertPage -> ImageUtil.Side.RIGHT
             viewer !is L2RPagerViewer && page is InsertPage -> ImageUtil.Side.LEFT
@@ -253,7 +258,11 @@ class PagerPageHolder(
         )
         return viewer.transformCache.get(key) ?: run {
             val transformed = ImageUtil.splitInHalf(imageSource, side)
-            if (transformed !== imageSource) viewer.transformCache.put(key, transformed) else transformed
+            if (transformed === imageSource) {
+                transformed
+            } else {
+                viewer.transformCache.put(key, transformed, generation)
+            }
         }
     }
 

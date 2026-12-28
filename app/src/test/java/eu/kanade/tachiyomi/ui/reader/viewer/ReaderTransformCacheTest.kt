@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 
 class ReaderTransformCacheTest {
@@ -16,7 +17,7 @@ class ReaderTransformCacheTest {
         val payload = ByteArray(128) { it.toByte() }
         val key = ReaderTransformCache.buildKey(10L, 3, false, "splitHalf:LEFT")
 
-        val returned = cache.put(key, Buffer().write(payload))
+        val returned = cache.put(key, Buffer().write(payload), cache.generation)
         assertArrayEquals(payload, returned.readByteArray())
 
         val hit1 = cache.get(key)
@@ -36,12 +37,12 @@ class ReaderTransformCacheTest {
         val b = ByteArray(100) { 2 }
         val c = ByteArray(100) { 3 }
 
-        cache.put("a", Buffer().write(a))
-        cache.put("b", Buffer().write(b))
+        cache.put("a", Buffer().write(a), cache.generation)
+        cache.put("b", Buffer().write(b), cache.generation)
         // Touch "a" so "b" becomes least recently used
         assertNotNull(cache.get("a"))
 
-        cache.put("c", Buffer().write(c))
+        cache.put("c", Buffer().write(c), cache.generation)
 
         assertNotNull(cache.get("a"))
         assertNull(cache.get("b"))
@@ -53,11 +54,11 @@ class ReaderTransformCacheTest {
     @Test
     fun `replacing existing key updates byte count accurately`() {
         val cache = ReaderTransformCache(maxBytes = 300, maxEntryBytes = 250)
-        cache.put("k", Buffer().write(ByteArray(100) { 1 }))
+        cache.put("k", Buffer().write(ByteArray(100) { 1 }), cache.generation)
         assertEquals(100, cache.sizeBytes)
 
         val updated = ByteArray(160) { 2 }
-        cache.put("k", Buffer().write(updated))
+        cache.put("k", Buffer().write(updated), cache.generation)
         assertEquals(160, cache.sizeBytes)
         assertEquals(1, cache.entryCount)
         assertArrayEquals(updated, cache.get("k")!!.readByteArray())
@@ -69,8 +70,8 @@ class ReaderTransformCacheTest {
         val small = ByteArray(80) { 7 }
         val oversized = ByteArray(150) { 9 }
 
-        cache.put("small", Buffer().write(small))
-        val returnedOversized = cache.put("oversized", Buffer().write(oversized))
+        cache.put("small", Buffer().write(small), cache.generation)
+        val returnedOversized = cache.put("oversized", Buffer().write(oversized), cache.generation)
 
         assertArrayEquals(oversized, returnedOversized.readByteArray())
         assertNull(cache.get("oversized"))
@@ -81,8 +82,8 @@ class ReaderTransformCacheTest {
     @Test
     fun `clear resets sizeBytes and entryCount`() {
         val cache = ReaderTransformCache(maxBytes = 512, maxEntryBytes = 256)
-        cache.put("k1", Buffer().write(ByteArray(64) { 1 }))
-        cache.put("k2", Buffer().write(ByteArray(64) { 2 }))
+        cache.put("k1", Buffer().write(ByteArray(64) { 1 }), cache.generation)
+        cache.put("k2", Buffer().write(ByteArray(64) { 2 }), cache.generation)
         assertEquals(128, cache.sizeBytes)
         assertEquals(2, cache.entryCount)
 
@@ -114,10 +115,10 @@ class ReaderTransformCacheTest {
         val kOtherPage = ReaderTransformCache.buildKey(1L, 20, false, "splitHalf:RIGHT")
         val kOtherChapter = ReaderTransformCache.buildKey(2L, 2, false, "splitHalf:RIGHT")
 
-        cache.put(kTargetMain, Buffer().write(ByteArray(100) { 1 }))
-        cache.put(kTargetInsert, Buffer().write(ByteArray(100) { 2 }))
-        cache.put(kOtherPage, Buffer().write(ByteArray(100) { 3 }))
-        cache.put(kOtherChapter, Buffer().write(ByteArray(100) { 4 }))
+        cache.put(kTargetMain, Buffer().write(ByteArray(100) { 1 }), cache.generation)
+        cache.put(kTargetInsert, Buffer().write(ByteArray(100) { 2 }), cache.generation)
+        cache.put(kOtherPage, Buffer().write(ByteArray(100) { 3 }), cache.generation)
+        cache.put(kOtherChapter, Buffer().write(ByteArray(100) { 4 }), cache.generation)
         assertEquals(400, cache.sizeBytes)
 
         cache.invalidatePage(1L, 2)
@@ -128,5 +129,32 @@ class ReaderTransformCacheTest {
         assertNotNull(cache.get(kOtherChapter))
         assertEquals(200, cache.sizeBytes)
         assertEquals(2, cache.entryCount)
+    }
+
+    @Test
+    fun `late completion cannot overwrite a retry or repopulate a cleared cache`() {
+        val cache = ReaderTransformCache()
+        val key = ReaderTransformCache.buildKey(7L, 5, false, "rotate:90")
+        val old = cache.generation
+        cache.invalidatePage(7L, 5)
+        val retry = cache.generation
+        cache.put(key, Buffer().writeUtf8("fresh"), retry)
+        cache.put(key, Buffer().writeUtf8("old"), old)
+        assertEquals("fresh", cache.get(key)!!.readUtf8())
+        assertEquals(5, cache.sizeBytes)
+
+        cache.clear()
+        cache.put(key, Buffer().writeUtf8("late"), retry)
+        assertNull(cache.get(key))
+        assertEquals(0, cache.sizeBytes)
+    }
+
+    @Test
+    fun `oversized transform passes through without being copied or consumed`() {
+        val cache = ReaderTransformCache(maxBytes = 8, maxEntryBytes = 4)
+        val output = Buffer().writeUtf8("large")
+        assertSame(output, cache.put("large", output, cache.generation))
+        assertEquals("large", output.readUtf8())
+        assertEquals(0, cache.entryCount)
     }
 }
