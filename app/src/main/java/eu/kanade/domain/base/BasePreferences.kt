@@ -68,4 +68,9 @@ class BasePreferences(
     )
 
     val highQualityRenderer: Preference<Boolean> = preferenceStore.getBoolean("pref_high_quality_renderer_key", true)
+
+    val crashReportingEnabled: Preference<Boolean> = preferenceStore.getBoolean(
+        Preference.appStateKey("pref_crash_reporting_enabled"),
+        false,
+    )
 }

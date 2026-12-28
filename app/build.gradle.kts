@@ -21,6 +21,12 @@ plugins {
     alias(libs.plugins.apollo)
 }
 
+val hasGoogleServices = file("google-services.json").exists()
+if (hasGoogleServices) {
+    pluginManager.apply(libs.plugins.google.services.get().pluginId)
+    pluginManager.apply(libs.plugins.firebase.crashlytics.get().pluginId)
+}
+
 val keystorePropertiesFile = layout.settingsDirectory.file("keystore.properties").asFile
 
 android {
@@ -33,6 +39,7 @@ android {
         versionName = "1.8.47"
 
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
+        buildConfigField("boolean", "CRASHLYTICS_AVAILABLE", "$hasGoogleServices")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -331,6 +338,12 @@ dependencies {
 
     // For detecting memory leaks; see https://square.github.io/leakcanary/
     implementation(libs.leakCanary.plumber)
+
+    // Opt-in Crashlytics only linked when app/google-services.json is supplied at build time
+    if (hasGoogleServices) {
+        implementation(platform(libs.firebase.bom))
+        implementation(libs.firebase.crashlytics)
+    }
 
     testImplementation(libs.kotlinx.coroutines.test)
 }

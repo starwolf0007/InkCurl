@@ -91,6 +91,20 @@ object SettingsAdvancedScreen : SearchableSettings {
                 },
             ),
             Preference.PreferenceItem.SwitchPreference(
+                preference = basePreferences.crashReportingEnabled,
+                title = "Crash reporting",
+                subtitle = if (eu.kanade.tachiyomi.BuildConfig.CRASHLYTICS_AVAILABLE) {
+                    "Send anonymous crash reports to help fix stability issues (opt-in)"
+                } else {
+                    "Not bundled in this build (add app/google-services.json to enable)"
+                },
+                enabled = eu.kanade.tachiyomi.BuildConfig.CRASHLYTICS_AVAILABLE,
+                onValueChanged = { enabled ->
+                    eu.kanade.tachiyomi.crash.CrashReportingBridge.applyPreference(enabled)
+                    true
+                },
+            ),
+            Preference.PreferenceItem.SwitchPreference(
                 preference = networkPreferences.verboseLogging,
                 title = stringResource(MR.strings.pref_verbose_logging),
                 subtitle = stringResource(MR.strings.pref_verbose_logging_summary),

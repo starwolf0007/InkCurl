@@ -122,6 +122,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         Injekt = InjektScope(MetroInjektRegistrar(application = this, graphProvider = this))
         graph.inject(this)
 
+        eu.kanade.tachiyomi.crash.CrashReportingBridge.applyPreference(
+            basePreferences.crashReportingEnabled.get(),
+        )
+
         // Crash recovery (Anchor 1) installs first so GlobalExceptionHandler
         // chains onto it: crash → CrashActivity launch → report flush → platform default.
         eu.kanade.tachiyomi.crash.recovery.InkCurlCrashHandler.install(applicationContext)

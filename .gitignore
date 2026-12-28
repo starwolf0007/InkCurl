@@ -10,6 +10,7 @@ build
 /captures
 
 # Configuration files
+google-services.json
 keystore.properties
 local.properties
 

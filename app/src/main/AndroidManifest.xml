@@ -49,6 +49,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Tachiyomi">
 
+        <!-- Strict opt-in: Crashlytics stays disabled until the user enables it in Settings -> Advanced -->
+        <meta-data
+            android:name="firebase_crashlytics_collection_enabled"
+            android:value="false" />
+
         <activity
             android:name=".ui.main.MainActivity"
             android:exported="true"
