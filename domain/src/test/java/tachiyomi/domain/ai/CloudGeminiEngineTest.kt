@@ -26,14 +26,18 @@ class CloudGeminiEngineTest {
 
     private val requests = mutableListOf<Request>()
 
-    private fun preferences(enabled: Boolean, key: String, model: String = "gemini-3.6-flash"): AiPreferences {
+    private fun preferences(enabled: Boolean, model: String = "gemini-3.6-flash"): AiPreferences {
         fun <T> pref(value: T): Preference<T> = mockk { every { get() } returns value }
         return mockk {
             every { aiEnabled } returns pref(enabled)
-            every { geminiApiKey } returns pref(key)
             every { geminiModel } returns pref(model)
         }
     }
+
+    private fun vault(key: String): AiCredentialVault =
+        InMemoryAiCredentialVault(
+            if (key.isBlank()) emptyMap() else mapOf(AiProviderId.GEMINI to key),
+        )
 
     private fun familyPreferences(familyEnabled: Boolean): FamilyModePreferences {
         val pref = mockk<Preference<Boolean>> { every { get() } returns familyEnabled }
@@ -42,11 +46,12 @@ class CloudGeminiEngineTest {
 
     private fun engine(
         preferences: AiPreferences,
+        key: String,
         transport: OkHttpClient,
         familyMode: Boolean = false,
     ): CloudGeminiEngine {
         val network = mockk<NetworkHelper> { every { client } returns OkHttpClient() }
-        return CloudGeminiEngine(network, preferences, familyPreferences(familyMode)).apply {
+        return CloudGeminiEngine(network, preferences, familyPreferences(familyMode), vault(key)).apply {
             apiFactory = { GeminiApi(transport) }
         }
     }
@@ -63,22 +68,22 @@ class CloudGeminiEngineTest {
 
     @Test
     fun `engine is unavailable while disabled even with a key`() {
-        assertFalse(engine(preferences(enabled = false, key = "fixture-key"), fixtureClient()).isAvailable)
+        assertFalse(engine(preferences(enabled = false), "fixture-key", fixtureClient()).isAvailable)
     }
 
     @Test
     fun `engine is unavailable without a key even when enabled`() {
-        assertFalse(engine(preferences(enabled = true, key = "  "), fixtureClient()).isAvailable)
+        assertFalse(engine(preferences(enabled = true), "  ", fixtureClient()).isAvailable)
     }
 
     @Test
     fun `engine is available when enabled with a key`() {
-        assertTrue(engine(preferences(enabled = true, key = "fixture-key"), fixtureClient()).isAvailable)
+        assertTrue(engine(preferences(enabled = true), "fixture-key", fixtureClient()).isAvailable)
     }
 
     @Test
     fun `engine is hard-off in family mode even when enabled with a key`() {
-        val engine = engine(preferences(enabled = true, key = "fixture-key"), fixtureClient(), familyMode = true)
+        val engine = engine(preferences(enabled = true), "fixture-key", fixtureClient(), familyMode = true)
         assertFalse(engine.isAvailable)
         val result = runBlocking { engine.generateText("hello") }
         assertTrue(result.isFailure)
@@ -99,7 +104,7 @@ class CloudGeminiEngineTest {
                 throw IOException("blocked fixture released")
             }
             .build()
-        val engine = engine(preferences(enabled = true, key = "fixture-key"), transport)
+        val engine = engine(preferences(enabled = true), "fixture-key", transport)
         runBlocking {
             // On Dispatchers.IO: this thread blocks on the latch below, so
             // the request must run elsewhere.

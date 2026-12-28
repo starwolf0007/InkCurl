@@ -28,22 +28,25 @@ class VibeSearchTest {
 
     private val requests = mutableListOf<Request>()
 
-
     private fun familyModeOff(): FamilyModePreferences {
         val pref = mockk<Preference<Boolean>> { every { get() } returns false }
         return mockk { every { enabled } returns pref }
     }
 
-    private fun preferences(enabled: Boolean, key: String): AiPreferences {
+    private fun preferences(enabled: Boolean): AiPreferences {
         fun <T> pref(value: T): Preference<T> = mockk { every { get() } returns value }
         return mockk {
             every { aiEnabled } returns pref(enabled)
-            every { geminiApiKey } returns pref(key)
             every { geminiModel } returns pref("gemini-3.5-flash-lite")
         }
     }
 
-    private fun vibeSearch(preferences: AiPreferences, answerText: String): VibeSearch {
+    private fun vault(key: String): AiCredentialVault =
+        InMemoryAiCredentialVault(
+            if (key.isBlank()) emptyMap() else mapOf(AiProviderId.GEMINI to key),
+        )
+
+    private fun vibeSearch(enabled: Boolean, key: String, answerText: String): VibeSearch {
         val transport = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 requests.add(chain.request())
@@ -61,7 +64,7 @@ class VibeSearchTest {
             }
             .build()
         val network = mockk<NetworkHelper> { every { client } returns OkHttpClient() }
-        val engine = CloudGeminiEngine(network, preferences, familyModeOff()).apply {
+        val engine = CloudGeminiEngine(network, preferences(enabled), familyModeOff(), vault(key)).apply {
             apiFactory = { GeminiApi(transport) }
         }
         return VibeSearch(engine)
@@ -71,7 +74,7 @@ class VibeSearchTest {
 
     @Test
     fun `prompt carries the description as a required, sanitized genre section`() {
-        val vibe = vibeSearch(preferences(enabled = true, key = "key"), "[]")
+        val vibe = vibeSearch(enabled = true, key = "key", answerText = "[]")
         val prompt = vibe.buildPrompt("cozy cooking stories, api_key: hunter2")
 
         assertFalse(prompt.canSend(emptySet()))
@@ -84,7 +87,7 @@ class VibeSearchTest {
 
     @Test
     fun `parseTitles reads a bare JSON array`() {
-        val vibe = vibeSearch(preferences(enabled = true, key = "key"), "[]")
+        val vibe = vibeSearch(enabled = true, key = "key", answerText = "[]")
         assertEquals(
             listOf("Yotsuba&!", "A Bride's Story"),
             vibe.parseTitles("""["Yotsuba&!", "A Bride's Story"]"""),
@@ -93,14 +96,14 @@ class VibeSearchTest {
 
     @Test
     fun `parseTitles tolerates prose and code fences around the array`() {
-        val vibe = vibeSearch(preferences(enabled = true, key = "key"), "[]")
+        val vibe = vibeSearch(enabled = true, key = "key", answerText = "[]")
         val text = "Here are some picks:\n```json\n[\"Berserk\", \"Vinland Saga\"]\n```\nEnjoy!"
         assertEquals(listOf("Berserk", "Vinland Saga"), vibe.parseTitles(text))
     }
 
     @Test
     fun `parseTitles degrades malformed answers to no suggestions`() {
-        val vibe = vibeSearch(preferences(enabled = true, key = "key"), "[]")
+        val vibe = vibeSearch(enabled = true, key = "key", answerText = "[]")
         assertEquals(emptyList<String>(), vibe.parseTitles("I could not find anything."))
         assertEquals(emptyList<String>(), vibe.parseTitles("[1, 2, 3]"))
         assertEquals(emptyList<String>(), vibe.parseTitles(""))
@@ -108,13 +111,13 @@ class VibeSearchTest {
 
     @Test
     fun `parseTitles still finds the array when the model wraps it in an object`() {
-        val vibe = vibeSearch(preferences(enabled = true, key = "key"), "[]")
+        val vibe = vibeSearch(enabled = true, key = "key", answerText = "[]")
         assertEquals(listOf("Berserk"), vibe.parseTitles("""{"titles": ["Berserk"]}"""))
     }
 
     @Test
     fun `parseTitles trims, dedupes and caps the list`() {
-        val vibe = vibeSearch(preferences(enabled = true, key = "key"), "[]")
+        val vibe = vibeSearch(enabled = true, key = "key", answerText = "[]")
         val raw = (listOf(" Berserk ", "Berserk", "") + (1..15).map { "Title $it" })
             .joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
         val parsed = vibe.parseTitles(raw)
@@ -124,7 +127,7 @@ class VibeSearchTest {
 
     @Test
     fun `declining consent throws and makes zero network calls`() = runTest {
-        val vibe = vibeSearch(preferences(enabled = true, key = "key"), "[\"Berserk\"]")
+        val vibe = vibeSearch(enabled = true, key = "key", answerText = "[\"Berserk\"]")
         try {
             vibe.search("dark revenge epics") { _, _ -> null }
             error("Declining should cancel the request")
@@ -136,8 +139,9 @@ class VibeSearchTest {
     @Test
     fun `an approved search returns the parsed titles`() = runTest {
         val vibe = vibeSearch(
-            preferences(enabled = true, key = "key"),
-            "[\"Berserk\", \"Vinland Saga\"]",
+            enabled = true,
+            key = "key",
+            answerText = "[\"Berserk\", \"Vinland Saga\"]",
         )
         val titles = vibe.search("dark revenge epics", approveAll)
         assertEquals(listOf("Berserk", "Vinland Saga"), titles)
@@ -147,13 +151,13 @@ class VibeSearchTest {
 
     @Test
     fun `an unparseable answer becomes no suggestions, not an error`() = runTest {
-        val vibe = vibeSearch(preferences(enabled = true, key = "key"), "no idea, sorry")
+        val vibe = vibeSearch(enabled = true, key = "key", answerText = "no idea, sorry")
         assertEquals(emptyList<String>(), vibe.search("something obscure", approveAll))
     }
 
     @Test
     fun `AI off means no consent prompt and no network calls`() = runTest {
-        val vibe = vibeSearch(preferences(enabled = false, key = ""), "[\"Berserk\"]")
+        val vibe = vibeSearch(enabled = false, key = "", answerText = "[\"Berserk\"]")
         var authorizeCalled = false
         val titles = vibe.search("dark revenge epics") { _, _ ->
             authorizeCalled = true
