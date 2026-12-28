@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
+import tachiyomi.core.common.preference.getAndSet
 
 class FamilyModePreferencesTest {
 
@@ -22,6 +23,8 @@ class FamilyModePreferencesTest {
         assertFalse(prefs.enabled.get())
         assertTrue(prefs.approvedSourceIds.get().isEmpty())
         assertTrue(prefs.approvedLocalTitleIds.get().isEmpty())
+        assertTrue(prefs.approvedTitleIds.get().isEmpty())
+        assertTrue(prefs.gatedProfileIds.get().isEmpty())
         assertTrue(prefs.blockedKeywords.get().isEmpty())
         assertFalse(prefs.hasParentPin())
     }
@@ -39,10 +42,12 @@ class FamilyModePreferencesTest {
         prefs.enabled.set(true)
         prefs.approvedSourceIds.set(setOf(1L))
         prefs.approvedLocalTitleIds.set(setOf(2L))
+        prefs.approvedTitleIds.set(setOf(3L))
+        prefs.gatedProfileIds.set(setOf("profile_patrick"))
         prefs.blockedKeywords.set(setOf("x"))
         prefs.setParentPin("1234")
         val keys = store.getAll().keys
-        assertEquals(5, keys.size)
+        assertEquals(7, keys.size)
         keys.forEach { key ->
             assertTrue(Preference.isAppState(key), "key=$key")
             assertTrue(FamilyModePreferences.isFamilyKey(key), "key=$key")
@@ -54,7 +59,60 @@ class FamilyModePreferencesTest {
     @Test
     fun `source and title id sets round trip as longs`() {
         prefs.approvedSourceIds.set(setOf(10L, -5L, 123456789L))
-        assertEquals(setOf(10L, -5L, 123456789L), FamilyModePreferences(store).approvedSourceIds.get())
+        prefs.approvedTitleIds.set(setOf(42L, 9001L))
+        prefs.gatedProfileIds.set(setOf("profile_patrick"))
+        val reloaded = FamilyModePreferences(store)
+        assertEquals(setOf(10L, -5L, 123456789L), reloaded.approvedSourceIds.get())
+        assertEquals(setOf(42L, 9001L), reloaded.approvedTitleIds.get())
+        assertEquals(setOf("profile_patrick"), reloaded.gatedProfileIds.get())
+    }
+
+    @Test
+    fun `isEffectiveForProfile gates only selected profiles when gatedProfileIds is non-empty`() {
+        assertFalse(prefs.isEffectiveForProfile("default"))
+        assertFalse(prefs.isEffectiveForProfile("profile_patrick"))
+
+        // Enabled with empty gatedProfileIds: fail-closed for all profiles.
+        prefs.enabled.set(true)
+        assertTrue(prefs.isEffectiveForProfile("default"))
+        assertTrue(prefs.isEffectiveForProfile("profile_patrick"))
+
+        // Scoped to Patrick's profile: Bryan's default profile is ungated.
+        prefs.gatedProfileIds.set(setOf("profile_patrick"))
+        assertFalse(prefs.isEffectiveForProfile("default"))
+        assertTrue(prefs.isEffectiveForProfile("profile_patrick"))
+    }
+
+    @Test
+    fun `unresolved profile remains gated even when only a child profile is selected`() {
+        prefs.enabled.set(true)
+        prefs.gatedProfileIds.set(setOf("profile_child"))
+        assertTrue(prefs.isEffectiveForProfile(FamilyModePreferences.UNRESOLVED_PROFILE_ID))
+        assertFalse(prefs.isEffectiveForProfile("default"))
+    }
+
+    @Test
+    fun `leaving gated profile requires its current correct parent PIN`() {
+        prefs.enabled.set(true)
+        prefs.gatedProfileIds.set(setOf("profile_child"))
+        assertFalse(prefs.mayLeaveProfile("profile_child", null))
+        assertFalse(prefs.mayLeaveProfile("profile_child", "1234"))
+        prefs.setParentPin("1234")
+        assertFalse(prefs.mayLeaveProfile("profile_child", "9999"))
+        assertFalse(prefs.mayLeaveProfile("profile_child", null))
+        assertTrue(prefs.mayLeaveProfile("profile_child", "1234"))
+        assertTrue(prefs.mayLeaveProfile("default", null))
+    }
+
+    @Test
+    fun `sequential parent edits preserve earlier approvals and revocations`() {
+        prefs.gatedProfileIds.getAndSet { it + "child-a" }
+        prefs.gatedProfileIds.getAndSet { it + "child-b" }
+        assertEquals(setOf("child-a", "child-b"), prefs.gatedProfileIds.get())
+        prefs.approvedTitleIds.getAndSet { it + 1L }
+        prefs.approvedTitleIds.getAndSet { it + 2L }
+        prefs.approvedTitleIds.getAndSet { it - 1L }
+        assertEquals(setOf(2L), prefs.approvedTitleIds.get())
     }
 
     @Test

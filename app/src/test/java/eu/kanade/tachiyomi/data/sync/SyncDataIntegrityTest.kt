@@ -485,6 +485,8 @@ class SyncDataIntegrityTest {
             prefs.enabled.key(),
             prefs.approvedSourceIds.key(),
             prefs.approvedLocalTitleIds.key(),
+            prefs.approvedTitleIds.key(),
+            prefs.gatedProfileIds.key(),
             prefs.blockedKeywords.key(),
             prefs.parentPinHash.key(),
         )
