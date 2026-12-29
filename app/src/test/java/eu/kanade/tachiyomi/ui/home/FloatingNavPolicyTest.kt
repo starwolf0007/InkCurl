@@ -82,4 +82,31 @@ class FloatingNavPolicyTest {
         assertEquals(listOf(3, 2), FloatingNavPolicy.compactRowSizes(180f, 1f, 5))
         assertEquals(listOf(1, 1, 1, 1, 1), FloatingNavPolicy.compactRowSizes(80f, 1f, 5))
     }
+
+    @Test
+    fun `fully hidden dock releases the extra viewport reservation`() {
+        val hidden = FloatingNavPolicy.isSurfaceOccupyingSpace(false, false, true)
+        assertFalse(hidden)
+        assertFalse(FloatingNavPolicy.reservesBottomSpace(true, false, hidden))
+    }
+
+    @Test
+    fun `shown dock and all enter exit or interrupted transitions reserve space`() {
+        for ((current, target, idle) in listOf(
+            Triple(true, true, true),
+            Triple(true, false, false),
+            Triple(false, true, false),
+            Triple(false, false, false),
+        )) {
+            val occupies = FloatingNavPolicy.isSurfaceOccupyingSpace(current, target, idle)
+            assertTrue(FloatingNavPolicy.reservesBottomSpace(true, false, occupies))
+        }
+    }
+
+    @Test
+    fun `selection and modal overlay still release the extra reservation immediately`() {
+        assertFalse(FloatingNavPolicy.reservesBottomSpace(false, false, true))
+        assertFalse(FloatingNavPolicy.reservesBottomSpace(true, true, true))
+    }
+
 }

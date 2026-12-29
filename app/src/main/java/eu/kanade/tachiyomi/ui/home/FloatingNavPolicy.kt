@@ -53,6 +53,20 @@ object FloatingNavPolicy {
         return List(rowCount) { index -> baseSize + if (index < extra) 1 else 0 }
     }
 
+    /**
+     * Hold the extra dock inset through enter/exit and interrupted animations;
+     * once every surface is fully hidden, the caller leaves only system insets.
+     */
+    fun isSurfaceOccupyingSpace(currentVisible: Boolean, targetVisible: Boolean, idle: Boolean): Boolean =
+        currentVisible || targetVisible || !idle
+
+    /** Selection and modal overlays retain their pre-existing immediate release. */
+    fun reservesBottomSpace(
+        requestedVisible: Boolean,
+        modalOverlayVisible: Boolean,
+        dockVisibleOrTransitioning: Boolean,
+    ): Boolean = requestedVisible && !modalOverlayVisible && dockVisibleOrTransitioning
+
     fun resolve(
         availableWidthDp: Float,
         dockEnd: Boolean,

@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -219,17 +220,6 @@ object HomeScreen : Screen() {
         val windowState = LocalInkCurlWindowState.current
         val useNavigationRail = windowState.widthClass == WindowWidthClass.EXPANDED && windowState.useExpandedLayout
 
-        val floatingBottomClearance = if (useNavigationRail || !requestedVisible || modalOverlayVisible) {
-            0.dp
-        } else {
-            val pillHeight = if (measuredPillHeightPx > 0) {
-                with(density) { measuredPillHeightPx.toDp() }
-            } else {
-                PillFallbackHeight
-            }
-            pillHeight + PillOuterVerticalMargin * 2
-        }
-
         TabNavigator(
             tab = LibraryTab,
             key = TabNavigatorKey,
@@ -238,8 +228,8 @@ object HomeScreen : Screen() {
             CompositionLocalProvider(
                 LocalLibraryChromeScrolled provides reportLibraryScroll,
                 LocalNavigator provides navigator,
-                LocalFloatingBottomPadding provides floatingBottomClearance,
-                LocalFloatingNavHeight provides floatingBottomClearance,
+                LocalFloatingBottomPadding provides 0.dp,
+                LocalFloatingNavHeight provides 0.dp,
                 LocalModalOverlayTracker provides modalOverlayTracker,
             ) {
                 if (useNavigationRail) {
@@ -344,24 +334,62 @@ object HomeScreen : Screen() {
                             deckScrollHidden = false
                         }
 
-                        AnimatedContent(
-                            targetState = tabNavigator.current,
-                            transitionSpec = {
-                                materialFadeThroughIn(
-                                    initialScale = 1f,
-                                    durationMillis = TabFadeDuration,
-                                ) togetherWith materialFadeThroughOut(durationMillis = TabFadeDuration)
-                            },
-                            label = "tabContent",
-                            modifier = Modifier.fillMaxSize(),
+                        // Use each dock surface's actual visibility transition for its
+                        // content reservation. The library tuck hides all three surfaces;
+                        // while an exit is running keep clearance, then release it entirely.
+                        // The Scaffold's own system navigation inset is independent.
+                        val showPill = navState.isVisible && !modalOverlayVisible &&
+                            !deckState.isVisible && !libraryChromeTucked
+                        val showDeck = deckState.isVisible && !deckState.isScrollHidden &&
+                            !modalOverlayVisible && !libraryChromeTucked
+                        val showReveal = deckState.isScrollHidden && !modalOverlayVisible && !libraryChromeTucked
+
+                        val pillVisibility = remember { MutableTransitionState(showPill) }.apply { targetState = showPill }
+                        val deckVisibility = remember { MutableTransitionState(showDeck) }.apply { targetState = showDeck }
+                        val revealVisibility = remember { MutableTransitionState(showReveal) }.apply { targetState = showReveal }
+                        val dockVisibleOrTransitioning = listOf(pillVisibility, deckVisibility, revealVisibility).any {
+                            FloatingNavPolicy.isSurfaceOccupyingSpace(it.currentState, it.targetState, it.isIdle)
+                        }
+                        val floatingBottomClearance = if (
+                            FloatingNavPolicy.reservesBottomSpace(
+                                requestedVisible = requestedVisible,
+                                modalOverlayVisible = modalOverlayVisible,
+                                dockVisibleOrTransitioning = dockVisibleOrTransitioning,
+                            )
                         ) {
-                            tabNavigator.saveableState(key = "currentTab", it) {
-                                it.Content()
+                            val pillHeight = if (measuredPillHeightPx > 0) {
+                                with(density) { measuredPillHeightPx.toDp() }
+                            } else {
+                                PillFallbackHeight
+                            }
+                            pillHeight + PillOuterVerticalMargin * 2
+                        } else {
+                            0.dp
+                        }
+
+                        CompositionLocalProvider(
+                            LocalFloatingBottomPadding provides floatingBottomClearance,
+                            LocalFloatingNavHeight provides floatingBottomClearance,
+                        ) {
+                            AnimatedContent(
+                                targetState = tabNavigator.current,
+                                transitionSpec = {
+                                    materialFadeThroughIn(
+                                        initialScale = 1f,
+                                        durationMillis = TabFadeDuration,
+                                    ) togetherWith materialFadeThroughOut(durationMillis = TabFadeDuration)
+                                },
+                                label = "tabContent",
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                tabNavigator.saveableState(key = "currentTab", it) {
+                                    it.Content()
+                                }
                             }
                         }
 
                         AnimatedVisibility(
-                            visible = navState.isVisible && !modalOverlayVisible && !deckState.isVisible && !libraryChromeTucked,
+                            visibleState = pillVisibility,
                             enter = fadeIn() + slideInVertically { it / 2 },
                             exit = fadeOut() + slideOutVertically { it / 2 },
                             modifier = Modifier
@@ -382,7 +410,7 @@ object HomeScreen : Screen() {
                         }
 
                         AnimatedVisibility(
-                            visible = deckState.isVisible && !deckState.isScrollHidden && !modalOverlayVisible && !libraryChromeTucked,
+                            visibleState = deckVisibility,
                             enter = fadeIn() + slideInVertically { it / 2 },
                             exit = fadeOut() + slideOutVertically { it / 2 },
                             modifier = Modifier
@@ -438,7 +466,7 @@ object HomeScreen : Screen() {
                         }
 
                         AnimatedVisibility(
-                            visible = deckState.isScrollHidden && !modalOverlayVisible && !libraryChromeTucked,
+                            visibleState = revealVisibility,
                             enter = fadeIn() + slideInVertically { it / 2 },
                             exit = fadeOut() + slideOutVertically { it / 2 },
                             modifier = Modifier
