@@ -105,6 +105,18 @@ class FamilyModePreferencesTest {
     }
 
     @Test
+    fun `device authentication permits leaving only when no parent PIN exists`() {
+        prefs.enabled.set(true)
+        prefs.gatedProfileIds.set(setOf("profile_child"))
+        assertFalse(prefs.mayLeaveProfile("profile_child", null))
+        assertTrue(prefs.mayLeaveProfile("profile_child", null, deviceAuthenticated = true))
+        prefs.setParentPin("1234")
+        assertFalse(prefs.mayLeaveProfile("profile_child", null, deviceAuthenticated = true))
+        assertFalse(prefs.mayLeaveProfile("profile_child", "9999", deviceAuthenticated = true))
+        assertTrue(prefs.mayLeaveProfile("profile_child", "1234"))
+    }
+
+    @Test
     fun `sequential parent edits preserve earlier approvals and revocations`() {
         prefs.gatedProfileIds.getAndSet { it + "child-a" }
         prefs.gatedProfileIds.getAndSet { it + "child-b" }

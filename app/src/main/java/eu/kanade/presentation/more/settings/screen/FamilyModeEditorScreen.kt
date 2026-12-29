@@ -133,6 +133,13 @@ object FamilyModeEditorScreen : Screen() {
                 item {
                     SectionHeader(stringResource(MR.strings.family_mode_sources_header))
                 }
+                item {
+                    Text(
+                        text = stringResource(MR.strings.family_mode_sources_summary),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
                 if (sourceRows.isEmpty()) {
                     item {
                         EmptyNote(stringResource(MR.strings.family_mode_sources_empty))
@@ -170,12 +177,17 @@ object FamilyModeEditorScreen : Screen() {
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
-                if (networkTitles.isEmpty()) {
+                // Keep explicit exceptions editable even after a source is approved:
+                // a parent may revoke that separate exception before revoking the source.
+                val exceptionTitles = networkTitles.filter {
+                    it.source !in config.approvedSourceIds || it.id in config.approvedTitleIds
+                }
+                if (exceptionTitles.isEmpty()) {
                     item {
                         EmptyNote(stringResource(MR.strings.family_mode_titles_empty))
                     }
                 }
-                items(networkTitles, key = { "title_${it.id}" }) { manga ->
+                items(exceptionTitles, key = { "title_${it.id}" }) { manga ->
                     val classification = gate.classificationOf(manga.source)
                     val approvable = FamilyContentFilter.isApprovable(classification)
                     ListItem(

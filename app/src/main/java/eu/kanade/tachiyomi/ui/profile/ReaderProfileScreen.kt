@@ -45,7 +45,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,9 +64,11 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.more.settings.screen.ParentPinPromptDialog
+import eu.kanade.presentation.more.settings.screen.rememberParentAuthorizer
 import eu.kanade.presentation.theme.paperBackground
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.profile.CompanionEvolution
+import eu.kanade.tachiyomi.data.profile.ProfileChangeAuthorization
 import eu.kanade.tachiyomi.data.profile.ReaderPersona
 import eu.kanade.tachiyomi.data.profile.ReaderProfile
 import eu.kanade.tachiyomi.data.profile.ReaderProfileDraft
@@ -107,7 +108,7 @@ internal class ReaderProfileScreen : Screen() {
         var avatarImportFailed by rememberSaveable { mutableStateOf(false) }
         var showEvolutionPreview by rememberSaveable { mutableStateOf(false) }
         var showAddFamilyDialog by rememberSaveable { mutableStateOf(false) }
-        var pendingProfileChange by remember { mutableStateOf<((String) -> Unit)?>(null) }
+        val parentAuthorizer = rememberParentAuthorizer(model.familyPreferences)
 
         androidx.compose.runtime.LaunchedEffect(profile?.id) {
             val loaded = profile ?: return@LaunchedEffect
@@ -220,8 +221,11 @@ internal class ReaderProfileScreen : Screen() {
                         activeId = profile.id,
                         onSelect = { targetId ->
                             if (targetId != profile.id) {
-                                if (model.requiresParentPin()) {
-                                    pendingProfileChange = { pin -> model.switchProfile(targetId, pin) }
+                                if (model.requiresParentAuthorization()) {
+                                    parentAuthorizer.authorizeProfileChange(
+                                        profileId = profile.id,
+                                        onRejected = model::rejectProfileChange,
+                                    ) { authorization -> model.switchProfile(targetId, authorization) }
                                 } else {
                                     model.switchProfile(targetId)
                                 }
@@ -229,6 +233,13 @@ internal class ReaderProfileScreen : Screen() {
                         },
                         onAdd = { showAddFamilyDialog = true },
                     )
+                    if (state.profileChangeFailed) {
+                        Text(
+                            text = stringResource(MR.strings.family_mode_profile_change_failed),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     if (!useTwoPane) {
                         Box(
                             modifier = Modifier.fillMaxWidth(),
@@ -372,23 +383,14 @@ internal class ReaderProfileScreen : Screen() {
             )
         }
 
-        pendingProfileChange?.let { change ->
-            ParentPinPromptDialog(
-                preferences = model.familyPreferences,
-                onDismiss = { pendingProfileChange = null },
-                onVerified = { pin ->
-                    pendingProfileChange = null
-                    change(pin)
-                },
-            )
-        }
+        ParentPinPromptDialog(parentAuthorizer, model.familyPreferences)
 
         if (showAddFamilyDialog) {
             AddFamilyProfileDialog(
                 onDismiss = { showAddFamilyDialog = false },
                 onCreate = { name, persona ->
-                    val create: (String?) -> Unit = { pin ->
-                        model.createProfile(name, persona, pin) { created ->
+                    val create: (ProfileChangeAuthorization?) -> Unit = { authorization ->
+                        model.createProfile(name, persona, authorization) { created ->
                             draftProfileId = created.id
                             draftName = created.displayName
                             draftPersonaKey = created.persona.key
@@ -396,9 +398,18 @@ internal class ReaderProfileScreen : Screen() {
                             showAddFamilyDialog = false
                         }
                     }
-                    if (model.requiresParentPin()) {
+                    if (model.requiresParentAuthorization()) {
                         showAddFamilyDialog = false
-                        pendingProfileChange = { pin -> create(pin) }
+                        val activeId = profile?.id
+                        if (activeId == null) {
+                            model.rejectProfileChange()
+                        } else {
+                            parentAuthorizer.authorizeProfileChange(
+                                profileId = activeId,
+                                onRejected = model::rejectProfileChange,
+                                action = create,
+                            )
+                        }
                     } else {
                         create(null)
                     }

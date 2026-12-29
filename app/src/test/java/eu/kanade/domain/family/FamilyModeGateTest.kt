@@ -104,6 +104,24 @@ class FamilyModeGateTest {
     }
 
     @Test
+    fun `approved source without metadata stays visible in Library and History until revoked`(): Unit = runBlocking {
+        val unrated = manga(1L, SAFE_SOURCE_ID).copy(genre = null, description = null)
+        val fixture = Fixture(
+            mangas = mapOf(1L to unrated),
+            approvedSourceIds = setOf(SAFE_SOURCE_ID),
+        )
+        fixture.awaitClassifications()
+        fixture.gate.filterVisible(listOf(unrated)) shouldBe listOf(unrated)
+        fixture.gate.filterHistory(listOf(entry(1L, 11L))).map { it.mangaId } shouldBe listOf(1L)
+        fixture.preferences.approvedSourceIds.set(emptySet())
+        withTimeout(5_000) {
+            while (fixture.gate.current().config.approvedSourceIds.isNotEmpty()) delay(10)
+        }
+        fixture.gate.filterVisible(listOf(unrated)) shouldBe emptyList()
+        fixture.gate.filterHistory(listOf(entry(1L, 11L))) shouldBe emptyList()
+    }
+
+    @Test
     fun `filterHistory resolves every title with one batch query and no per-title lookups`(): Unit = runBlocking {
         val fixture = Fixture(
             mangas = mapOf(1L to manga(1L, SAFE_SOURCE_ID), 2L to manga(2L, SAFE_SOURCE_ID)),

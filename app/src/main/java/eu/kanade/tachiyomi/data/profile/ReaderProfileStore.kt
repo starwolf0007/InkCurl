@@ -84,12 +84,12 @@ class ReaderProfileStore(
         }
     }
 
-    suspend fun switchProfile(profileId: String, parentPin: String? = null): ReaderProfilesSnapshot = withContext(Dispatchers.IO) {
+    suspend fun switchProfile(profileId: String, authorization: ProfileChangeAuthorization? = null): ReaderProfilesSnapshot = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = readSnapshotLocked()
             require(current.profiles.any { it.id == profileId }) { "Unknown profile id: $profileId" }
             if (current.activeProfileId == profileId) return@withLock current
-            require(familyPreferences.mayLeaveProfile(current.activeProfileId, parentPin)) { "Parent PIN required" }
+            require(mayLeaveProfile(current.activeProfileId, authorization)) { "Parent authorization required" }
             val next = current.copy(activeProfileId = profileId)
             writeSnapshotLocked(next)
             _activeProfileIdFlow.value = next.activeProfileId
@@ -100,7 +100,7 @@ class ReaderProfileStore(
     suspend fun createProfile(
         displayName: String,
         persona: ReaderPersona = ReaderPersona.Fox,
-        parentPin: String? = null,
+        authorization: ProfileChangeAuthorization? = null,
     ): ReaderProfile = withContext(Dispatchers.IO) {
         mutex.withLock {
             val normalizedName = ReaderProfile.normalizeName(displayName)
@@ -111,7 +111,7 @@ class ReaderProfileStore(
                 persona = persona,
             )
             val current = readSnapshotLocked()
-            require(familyPreferences.mayLeaveProfile(current.activeProfileId, parentPin)) { "Parent PIN required" }
+            require(mayLeaveProfile(current.activeProfileId, authorization)) { "Parent authorization required" }
             val next = current.copy(
                 activeProfileId = created.id,
                 profiles = current.profiles + created,
@@ -121,6 +121,10 @@ class ReaderProfileStore(
             created
         }
     }
+
+    private fun mayLeaveProfile(profileId: String, authorization: ProfileChangeAuthorization?): Boolean =
+        !familyPreferences.isEffectiveForProfile(profileId) ||
+            authorization?.consume(profileId, familyPreferences) == true
 
     /**
      * Scoped progression update under the store mutex so Stats updates never

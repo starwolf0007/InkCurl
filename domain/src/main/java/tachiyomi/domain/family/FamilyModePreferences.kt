@@ -81,9 +81,19 @@ class FamilyModePreferences(
     fun isEffectiveForProfile(profileId: String): Boolean =
         isEffectiveForProfile(enabled.get(), gatedProfileIds.get(), profileId)
 
-    /** Authorize changing away from the current profile at the store boundary. */
-    fun mayLeaveProfile(profileId: String, parentPin: String?): Boolean =
-        !isEffectiveForProfile(profileId) || (parentPin != null && verifyParentPin(parentPin))
+    /** A configured parent PIN always wins over a previously authenticated device credential. */
+    fun mayLeaveProfile(
+        profileId: String,
+        parentPin: String?,
+        deviceAuthenticated: Boolean = false,
+    ): Boolean {
+        if (!isEffectiveForProfile(profileId)) return true
+        return if (hasParentPin()) {
+            parentPin != null && verifyParentPin(parentPin)
+        } else {
+            deviceAuthenticated
+        }
+    }
 
     fun hasParentPin(): Boolean = parentPinHash.get().isNotEmpty()
 

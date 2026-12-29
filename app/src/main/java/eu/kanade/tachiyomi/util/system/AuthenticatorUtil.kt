@@ -51,9 +51,10 @@ object AuthenticatorUtil {
     suspend fun FragmentActivity.authenticate(
         title: String,
         subtitle: String? = stringResource(MR.strings.confirm_lock_change),
+        allowUnsupported: Boolean = true,
     ): Boolean = suspendCancellableCoroutine { cont ->
         if (!isAuthenticationSupported()) {
-            cont.resume(true)
+            cont.resume(allowUnsupported)
             return@suspendCancellableCoroutine
         }
 

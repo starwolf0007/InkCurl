@@ -140,12 +140,25 @@ class FamilyContentFilterTest {
     }
 
     @Test
-    fun `unknown metadata is hidden fail-closed`() {
-        assertEquals(FamilyBlockReason.UNKNOWN_METADATA, reason(input = title(genres = null, description = null)))
-        assertEquals(FamilyBlockReason.UNKNOWN_METADATA, reason(input = title(genres = emptyList(), description = "  ")))
-        // Any one usable signal clears the unknown gate
-        assertEquals(FamilyVerdict.Visible, FamilyContentFilter.evaluate(config, SourceClassification.SAFE, title(genres = null, description = "Has a synopsis.")))
-        assertEquals(FamilyVerdict.Visible, FamilyContentFilter.evaluate(config, SourceClassification.SAFE, title(genres = listOf("Drama"), description = null)))
+    fun `approved sources remain visible without metadata at every stage`() {
+        for (classification in listOf(SourceClassification.SAFE, SourceClassification.MIXED)) {
+            for (metadataExpected in listOf(true, false)) {
+                assertEquals(
+                    FamilyVerdict.Visible,
+                    FamilyContentFilter.evaluate(
+                        config,
+                        classification,
+                        title(genres = null, description = null, metadataExpected = metadataExpected),
+                    ),
+                )
+            }
+        }
+        val missingMetadata = title(genres = emptyList(), description = "  ")
+        assertEquals(FamilyBlockReason.SOURCE_NOT_APPROVED, reason(input = missingMetadata.copy(sourceId = 77L)))
+        assertEquals(FamilyBlockReason.SOURCE_NOT_APPROVED, reason(classification = SourceClassification.UNKNOWN, input = missingMetadata))
+        assertEquals(FamilyBlockReason.SOURCE_ADULT, reason(classification = SourceClassification.ADULT, input = missingMetadata))
+        assertEquals(FamilyBlockReason.PARENT_BLOCKED, reason(input = missingMetadata.copy(title = "Cursed Tome")))
+        assertEquals(FamilyBlockReason.TRACKER_ADULT, reason(input = missingMetadata.copy(trackerAdult = true)))
     }
 
     @Test

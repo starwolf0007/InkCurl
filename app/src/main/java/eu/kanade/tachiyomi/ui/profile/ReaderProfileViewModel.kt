@@ -11,6 +11,7 @@ import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.domain.family.FamilyModeGate
 import eu.kanade.tachiyomi.data.profile.CompanionEvolution
+import eu.kanade.tachiyomi.data.profile.ProfileChangeAuthorization
 import eu.kanade.tachiyomi.data.profile.ReaderBadge
 import eu.kanade.tachiyomi.data.profile.ReaderPersona
 import eu.kanade.tachiyomi.data.profile.ReaderProfile
@@ -56,6 +57,8 @@ internal class ReaderProfileViewModel(
         val loadFailed: Boolean = false,
         val saving: Boolean = false,
         val saveFailed: Boolean = false,
+        val profileChangeFailed: Boolean = false,
+        val changingProfile: Boolean = false,
     )
 
     private val mutableState = MutableStateFlow(State())
@@ -111,12 +114,22 @@ internal class ReaderProfileViewModel(
 
     val familyPreferences get() = familyModeGate.preferences
 
-    fun requiresParentPin(): Boolean =
+    fun requiresParentAuthorization(): Boolean =
         familyPreferences.isEffectiveForProfile(store.activeProfileIdFlow.value)
 
-    fun switchProfile(profileId: String, parentPin: String? = null) {
+    fun rejectProfileChange() {
+        mutableState.update { it.copy(profileChangeFailed = true, changingProfile = false) }
+    }
+
+    fun switchProfile(profileId: String, authorization: ProfileChangeAuthorization? = null) {
+        if (mutableState.value.changingProfile || mutableState.value.saving) return
+        mutableState.update { it.copy(changingProfile = true, profileChangeFailed = false) }
         viewModelScope.launch {
-            val snapshot = readLocal { store.switchProfile(profileId, parentPin) } ?: return@launch
+            val snapshot = readLocal { store.switchProfile(profileId, authorization) }
+            if (snapshot == null) {
+                rejectProfileChange()
+                return@launch
+            }
             syncManager.onProfileChanged()
             val active = snapshot.activeProfile
             mutableState.update {
@@ -125,6 +138,7 @@ internal class ReaderProfileViewModel(
                     profiles = snapshot.profiles,
                     badges = active.earnedBadges,
                     saveFailed = false,
+                    changingProfile = false,
                 )
             }
             refreshStats(active)
@@ -134,12 +148,17 @@ internal class ReaderProfileViewModel(
     fun createProfile(
         displayName: String,
         persona: ReaderPersona,
-        parentPin: String? = null,
+        authorization: ProfileChangeAuthorization? = null,
         onCreated: (ReaderProfile) -> Unit,
     ) {
-        if (mutableState.value.saving) return
+        if (mutableState.value.saving || mutableState.value.changingProfile) return
+        mutableState.update { it.copy(changingProfile = true, profileChangeFailed = false) }
         viewModelScope.launch {
-            val created = readLocal { store.createProfile(displayName, persona, parentPin) } ?: return@launch
+            val created = readLocal { store.createProfile(displayName, persona, authorization) }
+            if (created == null) {
+                rejectProfileChange()
+                return@launch
+            }
             syncManager.onProfileChanged()
             val snapshot = readLocal { store.readAll() }
             mutableState.update {
@@ -147,6 +166,7 @@ internal class ReaderProfileViewModel(
                     profile = created,
                     profiles = snapshot?.profiles ?: (it.profiles + created),
                     badges = created.earnedBadges,
+                    changingProfile = false,
                 )
             }
             refreshStats(created)
@@ -196,7 +216,7 @@ internal class ReaderProfileViewModel(
     }
 
     fun save(profile: ReaderProfile, onSaved: () -> Unit) {
-        if (mutableState.value.saving || mutableState.value.profile == null) return
+        if (mutableState.value.saving || mutableState.value.changingProfile || mutableState.value.profile == null) return
         val previousAvatarPath = mutableState.value.profile?.customAvatarPath
         mutableState.update { it.copy(saving = true, saveFailed = false) }
         viewModelScope.launch {

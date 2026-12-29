@@ -176,10 +176,9 @@ class FamilyModeGate(
     fun verdict(manga: Manga): FamilyVerdict = verdict(manga, metadataExpected = true)
 
     /**
-     * @param metadataExpected false for network listing-stage results
-     *   (search / browse / storefront), whose titles carry no genres or
-     *   description until a details fetch — the source classification is
-     *   their clearance at that stage.
+     * @param metadataExpected listing-stage hint retained for callers.
+     *   An approved non-adult source now grants clearance consistently in
+     *   lists and detail/reader paths, even without genres or description.
      */
     fun verdict(manga: Manga, metadataExpected: Boolean): FamilyVerdict {
         val snap = current()

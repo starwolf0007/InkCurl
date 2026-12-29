@@ -35,7 +35,7 @@ enum class FamilyBlockReason {
     /** A linked tracker flags the title as adult. A missing tracker record gives no clearance. */
     TRACKER_ADULT,
 
-    /** No usable rating signal: no genres and no description. Fail-closed. */
+    /** Legacy verdict retained for compatibility; approved sources no longer require metadata. */
     UNKNOWN_METADATA,
 }
 
@@ -86,10 +86,8 @@ data class FamilyTitleInput(
     /** True only on a positive tracker adult flag; null means no tracker record (no clearance). */
     val trackerAdult: Boolean?,
     /**
-     * Whether this title is expected to carry metadata yet. Library, history,
-     * and local titles are; network listing-stage results (search / browse /
-     * storefront, before any details fetch) are not — for those, the source
-     * classification is the clearance and only explicit adult signals hide.
+     * Listing-stage metadata hint retained for caller compatibility.
+     * Source approval is authoritative even when details have no metadata.
      */
     val metadataExpected: Boolean = true,
 )
@@ -100,7 +98,7 @@ data class FamilyTitleInput(
  * run synchronously in memory on already-fetched metadata, and the same
  * verdict is used before rendering or opening a title on every surface.
  *
- * Fail-closed throughout: unknown rating = hidden, unknown source = hidden,
+ * Fail-closed for unknown/unapproved sources and hard adult signals;
  * adult content is removed completely — never blurred, never placeholdered.
  */
 object FamilyContentFilter {
@@ -167,27 +165,17 @@ object FamilyContentFilter {
             return FamilyVerdict.Hidden(FamilyBlockReason.SOURCE_NOT_APPROVED)
         }
 
-        // Title-level approval supplements the source allowlist: a parent-approved
-        // network title is visible even if its source is not allowlisted (and skips
-        // the unknown-metadata gate because the parent reviewed the title itself).
-        if (input.mangaId in config.approvedTitleIds) {
-            return FamilyVerdict.Visible
-        }
+        // Source approval is the primary path. A known non-adult approved
+        // source clears missing metadata consistently in listings and the
+        // reader. Explicit adult and keyword blocks were checked above.
+        if (input.sourceId in config.approvedSourceIds) return FamilyVerdict.Visible
 
-        // Layer 1: source allowlist. An unknown classification never clears.
-        if (input.sourceId !in config.approvedSourceIds) {
-            return FamilyVerdict.Hidden(FamilyBlockReason.SOURCE_NOT_APPROVED)
+        // A parent-reviewed title is the exception on an unapproved source.
+        return if (input.mangaId in config.approvedTitleIds) {
+            FamilyVerdict.Visible
+        } else {
+            FamilyVerdict.Hidden(FamilyBlockReason.SOURCE_NOT_APPROVED)
         }
-
-        // Layer 2/3: unresolved rating stays out of visible results — but
-        // only where metadata is expected. A listing-stage network result
-        // carries no genres/description yet; its approved source above is
-        // the clearance at that stage.
-        if (input.metadataExpected && input.genres.isNullOrEmpty() && input.description.isNullOrBlank()) {
-            return FamilyVerdict.Hidden(FamilyBlockReason.UNKNOWN_METADATA)
-        }
-
-        return FamilyVerdict.Visible
     }
 
     fun isVisible(
