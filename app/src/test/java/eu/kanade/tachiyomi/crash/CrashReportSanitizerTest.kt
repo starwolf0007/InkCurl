@@ -1,0 +1,78 @@
+package eu.kanade.tachiyomi.crash
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class CrashReportSanitizerTest {
+
+    @Test
+    fun `sanitizeMessage strips URLs, content URIs, local file paths, emails, and tokens`() {
+        val raw = "Failed opening https://mangadex.org/chapter/12345 " +
+            "from content://com.android.externalstorage.documents/tree/primary%3AInkCurl%2FManga " +
+            "at /storage/emulated/0/InkCurl/local/SecretTitle/ch01.cbz " +
+            "for user starwolf0007@gmail.com with Bearer eyJhbGciOiJIUzI1NiJ9.abc " +
+            "and api_key=sk-123456789"
+
+        val cleaned = CrashReportSanitizer.sanitizeMessage(raw)
+
+        assertFalse(cleaned.contains("mangadex.org"))
+        assertFalse(cleaned.contains("SecretTitle"))
+        assertFalse(cleaned.contains("starwolf0007@gmail.com"))
+        assertFalse(cleaned.contains("eyJhbGciOiJIUzI1NiJ9"))
+        assertFalse(cleaned.contains("sk-123456789"))
+        assertFalse(cleaned.contains("content://"))
+        assertTrue(cleaned.contains("<url>"))
+        assertTrue(cleaned.contains("<uri>"))
+        assertTrue(cleaned.contains("<path>"))
+        assertTrue(cleaned.contains("<email>"))
+        assertTrue(cleaned.contains("<redacted>"))
+    }
+
+    @Test
+    fun `sanitizeAttribute rejects non-allowlisted metadata keys and accepts safe technical keys`() {
+        assertNull(CrashReportSanitizer.sanitizeAttribute("manga_title", "Berserk"))
+        assertNull(CrashReportSanitizer.sanitizeAttribute("chapter_name", "Chapter 1"))
+        assertNull(CrashReportSanitizer.sanitizeAttribute("profile_name", "Patrick"))
+        assertNull(CrashReportSanitizer.sanitizeAttribute("source_url", "https://example.com"))
+
+        val allowed = CrashReportSanitizer.sanitizeAttribute("renderer_mode", "webgpu")
+        assertNotNull(allowed)
+        assertEquals("renderer_mode" to "webgpu", allowed)
+
+        val scrubbedAllowed = CrashReportSanitizer.sanitizeAttribute(
+            "crash_category",
+            "decode_error /storage/emulated/0/PrivateBook/p1.jpg",
+        )
+        assertNotNull(scrubbedAllowed)
+        assertFalse(scrubbedAllowed!!.second.contains("PrivateBook"))
+        assertTrue(scrubbedAllowed.second.contains("<path>"))
+    }
+
+    @Test
+    fun `sanitizeThrowable scrubs sensitive data across cause chain while preserving stack trace`() {
+        val root = IllegalStateException(
+            "Cannot read /data/user/0/app.foldchiyomi.foss.dev/files/MangaTitle/ch2.cbz for alice@example.com",
+        )
+        val wrapper = RuntimeException(
+            "Fetch failed for https://example.org/manga/private?token=abc123",
+            root,
+        )
+
+        val sanitized = CrashReportSanitizer.sanitizeThrowable(wrapper)
+
+        assertEquals("java.lang.RuntimeException", sanitized.originalClassName)
+        assertFalse(sanitized.message.orEmpty().contains("example.org"))
+        assertFalse(sanitized.message.orEmpty().contains("abc123"))
+        assertTrue(sanitized.stackTrace.isNotEmpty())
+
+        val sanitizedCause = sanitized.cause as? SanitizedCrashException
+        assertNotNull(sanitizedCause)
+        assertEquals("java.lang.IllegalStateException", sanitizedCause!!.originalClassName)
+        assertFalse(sanitizedCause.message.orEmpty().contains("MangaTitle"))
+        assertFalse(sanitizedCause.message.orEmpty().contains("alice@example.com"))
+    }
+}

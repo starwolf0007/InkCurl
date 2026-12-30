@@ -63,6 +63,7 @@ class InkCurlCrashHandler(
             snapshot = snapshot,
             ringEntries = WebGpuDiagnosticRingBuffer.shared.snapshot(),
         )
+        eu.kanade.tachiyomi.crash.CrashReportingBridge.onSuppressedCrash()
     }
 
     companion object {

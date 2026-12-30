@@ -49,6 +49,7 @@ import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.isDebugBuildType
 import eu.kanade.tachiyomi.util.system.notify
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import logcat.AndroidLogcatLogger
@@ -64,6 +65,7 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.family.FamilyModePreferences
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.*
 import tachiyomi.i18n.MR
@@ -82,6 +84,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     @Inject private lateinit var preferenceStore: PreferenceStore
 
     @Inject private lateinit var basePreferences: BasePreferences
+
+    @Inject private lateinit var familyModePreferences: FamilyModePreferences
 
     @Inject private lateinit var networkPreferences: NetworkPreferences
 
@@ -122,8 +126,9 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         Injekt = InjektScope(MetroInjektRegistrar(application = this, graphProvider = this))
         graph.inject(this)
 
-        eu.kanade.tachiyomi.crash.CrashReportingBridge.applyPreference(
-            basePreferences.crashReportingEnabled.get(),
+        eu.kanade.tachiyomi.crash.CrashReportingBridge.syncPolicy(
+            basePreferences = basePreferences,
+            familyModeActive = familyModePreferences.enabled.get(),
         )
 
         // Crash recovery (Anchor 1) installs first so GlobalExceptionHandler
@@ -142,6 +147,19 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
 
         val scope = ProcessLifecycleOwner.get().lifecycleScope
+
+        combine(
+            basePreferences.crashReportingEnabled.changes(),
+            familyModePreferences.enabled.changes(),
+        ) { optIn, familyMode -> optIn to familyMode }
+            .onEach { (optIn, familyMode) ->
+                eu.kanade.tachiyomi.crash.CrashReportingBridge.syncPolicy(
+                    basePreferences = basePreferences,
+                    familyModeActive = familyMode,
+                    userOptInOverride = optIn,
+                )
+            }
+            .launchIn(scope)
 
         // Show notification to disable Incognito Mode when it's enabled
         basePreferences.incognitoMode.changes()

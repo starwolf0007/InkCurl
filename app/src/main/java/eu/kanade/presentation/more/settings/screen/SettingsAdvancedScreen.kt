@@ -79,6 +79,7 @@ object SettingsAdvancedScreen : SearchableSettings {
         val networkPreferences = remember { graph.networkPreferences }
         val libraryPreferences = remember { graph.libraryPreferences }
         val crashLogUtil = remember { graph.crashLogUtil }
+        val familyModeEnabled by graph.familyModePreferences.enabled.collectAsState()
 
         return listOf(
             Preference.PreferenceItem.TextPreference(
@@ -93,14 +94,21 @@ object SettingsAdvancedScreen : SearchableSettings {
             Preference.PreferenceItem.SwitchPreference(
                 preference = basePreferences.crashReportingEnabled,
                 title = "Crash reporting",
-                subtitle = if (eu.kanade.tachiyomi.BuildConfig.CRASHLYTICS_AVAILABLE) {
-                    "Send anonymous crash reports to help fix stability issues (opt-in)"
-                } else {
-                    "Not bundled in this build (add app/google-services.json to enable)"
+                subtitle = when {
+                    !eu.kanade.tachiyomi.BuildConfig.CRASHLYTICS_AVAILABLE ->
+                        "Not bundled in this FOSS build (use personal build with app/google-services.json)"
+                    familyModeEnabled ->
+                        "Disabled while Family Mode is active"
+                    else ->
+                        "Send sanitized JVM crash reports to help fix stability issues (opt-in; native/WebGPU crashes stay local)"
                 },
-                enabled = eu.kanade.tachiyomi.BuildConfig.CRASHLYTICS_AVAILABLE,
+                enabled = eu.kanade.tachiyomi.BuildConfig.CRASHLYTICS_AVAILABLE && !familyModeEnabled,
                 onValueChanged = { enabled ->
-                    eu.kanade.tachiyomi.crash.CrashReportingBridge.applyPreference(enabled)
+                    eu.kanade.tachiyomi.crash.CrashReportingBridge.syncPolicy(
+                        basePreferences = basePreferences,
+                        familyModeActive = familyModeEnabled,
+                        userOptInOverride = enabled,
+                    )
                     true
                 },
             ),

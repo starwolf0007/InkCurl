@@ -73,4 +73,9 @@ class BasePreferences(
         Preference.appStateKey("pref_crash_reporting_enabled"),
         false,
     )
+
+    val crashReportingProtectedPurgePending: Preference<Boolean> = preferenceStore.getBoolean(
+        Preference.appStateKey("pref_crash_reporting_protected_purge_pending"),
+        false,
+    )
 }

@@ -22,7 +22,11 @@ plugins {
 }
 
 val hasGoogleServices = file("google-services.json").exists()
-if (hasGoogleServices) {
+val requestedTasks = gradle.startParameter.taskNames
+val isPersonalCloudBuild = hasGoogleServices &&
+    requestedTasks.any { it.contains("personal", ignoreCase = true) } &&
+    requestedTasks.none { it.contains("foss", ignoreCase = true) }
+if (isPersonalCloudBuild) {
     pluginManager.apply(libs.plugins.google.services.get().pluginId)
     pluginManager.apply(libs.plugins.firebase.crashlytics.get().pluginId)
 }
@@ -39,7 +43,7 @@ android {
         versionName = "1.8.47"
 
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
-        buildConfigField("boolean", "CRASHLYTICS_AVAILABLE", "$hasGoogleServices")
+        buildConfigField("boolean", "CRASHLYTICS_AVAILABLE", "false")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -99,6 +103,18 @@ android {
             // which silently removed "Check for updates" from the v1.8.16 local
             // build; pinning it here makes every foss build include it.
             buildConfigField("boolean", "UPDATER_ENABLED", "true")
+            buildConfigField("boolean", "CRASHLYTICS_AVAILABLE", "false")
+
+            matchingFallbacks.addAll(commonMatchingFallbacks)
+        }
+        create("personal") {
+            initWith(release)
+
+            // Shares the shipped personal package ID so updates install cleanly in place on
+            // Bryan's Razr Fold and TCL tablet while keeping `foss` 100% telemetry-free.
+            applicationIdSuffix = ".foss.dev"
+            buildConfigField("boolean", "UPDATER_ENABLED", "true")
+            buildConfigField("boolean", "CRASHLYTICS_AVAILABLE", "$isPersonalCloudBuild")
 
             matchingFallbacks.addAll(commonMatchingFallbacks)
         }
@@ -339,10 +355,11 @@ dependencies {
     // For detecting memory leaks; see https://square.github.io/leakcanary/
     implementation(libs.leakCanary.plumber)
 
-    // Opt-in Crashlytics only linked when app/google-services.json is supplied at build time
-    if (hasGoogleServices) {
-        implementation(platform(libs.firebase.bom))
-        implementation(libs.firebase.crashlytics)
+    // Opt-in Crashlytics only linked in the `personal` build type when app/google-services.json
+    // is supplied at build time; `foss` and all other build types link zero Firebase bytes.
+    if (isPersonalCloudBuild) {
+        "personalImplementation"(platform(libs.firebase.bom))
+        "personalImplementation"(libs.firebase.crashlytics)
     }
 
     testImplementation(libs.kotlinx.coroutines.test)
