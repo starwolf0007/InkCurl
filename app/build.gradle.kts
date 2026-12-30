@@ -29,8 +29,8 @@ android {
     defaultConfig {
         applicationId = "app.foldchiyomi"
 
-        versionCode = 62
-        versionName = "1.8.44"
+        versionCode = 65
+        versionName = "1.8.47"
 
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
 
@@ -253,6 +253,7 @@ dependencies {
     implementation(libs.androidx.profileInstaller)
 
     implementation(libs.bundles.androidx.lifecycle)
+    implementation(libs.androidx.media3.exoplayer)
 
     // Job scheduling
     implementation(libs.androidx.work)

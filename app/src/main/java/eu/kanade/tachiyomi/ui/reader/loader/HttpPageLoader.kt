@@ -8,7 +8,6 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -16,7 +15,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Loader used to load chapters from an online source.
@@ -32,7 +30,7 @@ internal class HttpPageLoader(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val chunkProcessLock = Any()
     private var chunkProcessJob: Job? = null
-    private val downloadJobs = ConcurrentHashMap<Int, Job>()
+    private val downloadJobs = PageDownloadJobs(scope)
 
     /**
      * Opens a page's cached file at read time. The file can vanish after the page was marked Ready (the cache's own
@@ -94,8 +92,7 @@ internal class HttpPageLoader(
         if (page.index !in pages.indices) return@withContext
         pages.loadByRollingChunked(page.index, 3, 5) { chunks ->
             val continueLoading = chunks.take(2).flatten().map { it.index }.toSet()
-            downloadJobs.keys.filter { it !in continueLoading }
-                .forEach { downloadJobs.remove(it)?.cancel() }
+            downloadJobs.cancelOutside(continueLoading)
         }
     }
 
@@ -110,8 +107,7 @@ internal class HttpPageLoader(
         val pageIndex = page.index
         // A user retry starts the page's cache-miss allowance over.
         cachedImages.reset(pageIndex)
-        downloadJobs.remove(pageIndex)?.cancel()
-        scope.launch { internalLoadPage(page, force = true) }.trackAsDownloadJob(pageIndex)
+        downloadJobs.retry(pageIndex) { internalLoadPage(page, force = true) }
     }
 
     override fun recycle() {
@@ -135,37 +131,12 @@ internal class HttpPageLoader(
         }
     }
 
-    /**
-     * Keeps [this] in [downloadJobs] under [pageIndex] until it completes. The entry is only removed if it still
-     * points at this job, so a newer job for the same page isn't evicted by an older one finishing.
-     */
-    private fun Job.trackAsDownloadJob(pageIndex: Int) = also { job ->
-        downloadJobs[pageIndex] = job
-        job.invokeOnCompletion { downloadJobs.remove(pageIndex, job) }
-    }
-
-    /**
-     * Starts loading [page] unless it's already loaded or a load is already in flight for it. Claiming the slot and
-     * starting the job has to be atomic, otherwise two chunk chains can both launch the same page.
-     */
-    private fun launchLoadOnce(page: ReaderPage): Job? {
-        val pageIndex = page.index
-        // A page another chain is already loading still counts towards this chunk, otherwise the chain moves on
-        // and starts the next chunk while it's in flight
-        downloadJobs[pageIndex]?.takeIf { it.isActive }?.let { return it }
-        if (page.status !is Page.State.Queue && page.status !is Page.State.Error) return null
-
-        val job = scope.launch(start = CoroutineStart.LAZY) { internalLoadPage(page) }
-        val running = downloadJobs.putIfAbsent(pageIndex, job)
-        if (running != null) {
-            job.cancel()
-            // Hand back the in flight job so the chunk still waits for this page and the chunk size keeps bounding
-            // how many downloads run at once
-            return running
-        }
-        job.invokeOnCompletion { downloadJobs.remove(pageIndex, job) }
-        job.start()
-        return job
+    /** Join an in-flight page rather than starting a second download. */
+    private fun launchLoadOnce(page: ReaderPage): Job? = downloadJobs.launchOnce(
+        pageIndex = page.index,
+        eligible = { page.status is Page.State.Queue || page.status is Page.State.Error },
+    ) {
+        internalLoadPage(page)
     }
 
     private fun List<ReaderPage>.loadByRollingChunked(

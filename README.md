@@ -113,15 +113,15 @@ Open an [issue](https://github.com/starwolf0007/InkCurl/issues/new/choose), plea
 
 ## Building
 
-Use JDK 21 and the Android SDK, then run:
+Use the checked-in Gradle wrapper, the Android SDK/NDK in the [version catalog](gradle/mihon.versions.toml), and JDK 25 to match current CI (local JDK 21 is not verified for the current wrapper).
 
 ```sh
-./gradlew assembleFoss -Pdist=foss
+bash gradlew assembleFoss -Pdist=foss --no-daemon
 ```
 
-The APKs are written to `app/build/outputs/apk/`.
+The FOSS APKs are written to `app/build/outputs/apk/foss/`. For a test APK from a feature branch, use the manually dispatched [test APK workflow](.github/workflows/build-apk.yml) and download its artifact. Development PRs target `personal-main`. Read [CONTRIBUTING.md](CONTRIBUTING.md) for build, environment setup cautions, signing and upgrade checks; [AGENTS.md](AGENTS.md) and [PROJECT_MEMORY.md](PROJECT_MEMORY.md) describe development rules and compatibility.
 
-Pushing a `v*` tag builds, signs and publishes a release. See [`.github/workflows/release.yml`](.github/workflows/release.yml) for the signing secrets it needs.
+Only Bryan authorizes merges and releases. Pushing a matching `v*` tag triggers [the release workflow](.github/workflows/release.yml); see the owner-only release checklist in CONTRIBUTING. Current release notes and checksums are on [GitHub Releases](https://github.com/starwolf0007/InkCurl/releases).
 
 ## Built on Foldchiyomi — credits
 
