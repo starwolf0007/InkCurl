@@ -47,6 +47,8 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      */
     val config = PagerConfig(this, scope, readerPreferences)
 
+    internal val transformCache = eu.kanade.tachiyomi.ui.reader.viewer.ReaderTransformCache()
+
     /**
      * Adapter of the pager.
      */
@@ -149,6 +151,7 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
 
     override fun destroy() {
         super.destroy()
+        transformCache.clear()
         scope.cancel()
     }
 

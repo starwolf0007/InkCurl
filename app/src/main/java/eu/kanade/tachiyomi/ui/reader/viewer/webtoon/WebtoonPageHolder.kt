@@ -185,13 +185,15 @@ class WebtoonPageHolder(
     private suspend fun setImage() {
         progressIndicator.setProgress(0)
 
-        val streamFn = page?.stream ?: return
+        val currentPage = page ?: return
+        val generation = viewer.transformCache.generation
+        val streamFn = currentPage.stream ?: return
 
         try {
             val buffer = withContext(Dispatchers.IO) { streamFn().use { Buffer().readFrom(it) } }
             // Splitting and merging decode the image, which is CPU work
             val (source, isAnimated) = withContext(Dispatchers.Default) {
-                val source = process(buffer)
+                val source = process(currentPage, buffer, generation)
                 val isAnimated = ImageUtil.isAnimatedAndSupported(source)
                 Pair(source, isAnimated)
             }
@@ -215,27 +217,53 @@ class WebtoonPageHolder(
         }
     }
 
-    private fun process(imageSource: BufferedSource): BufferedSource {
+    private fun process(page: ReaderPage, imageSource: BufferedSource, generation: Long): BufferedSource {
         if (viewer.config.dualPageRotateToFit) {
-            return rotateDualPage(imageSource)
+            return rotateDualPage(page, imageSource, generation)
         }
 
         if (viewer.config.dualPageSplit) {
             val isDoublePage = ImageUtil.isWideImage(imageSource)
             if (isDoublePage) {
                 val upperSide = if (viewer.config.dualPageInvert) ImageUtil.Side.LEFT else ImageUtil.Side.RIGHT
-                return ImageUtil.splitAndMerge(imageSource, upperSide)
+                val key = eu.kanade.tachiyomi.ui.reader.viewer.ReaderTransformCache.buildKey(
+                    chapterId = page.chapter.chapter.id,
+                    pageIndex = page.index,
+                    isInsertPage = false,
+                    transformTag = "splitAndMerge:$upperSide",
+                )
+                return viewer.transformCache.get(key) ?: run {
+                    val transformed = ImageUtil.splitAndMerge(imageSource, upperSide)
+                    if (transformed === imageSource) {
+                        transformed
+                    } else {
+                        viewer.transformCache.put(key, transformed, generation)
+                    }
+                }
             }
         }
 
         return imageSource
     }
 
-    private fun rotateDualPage(imageSource: BufferedSource): BufferedSource {
+    private fun rotateDualPage(page: ReaderPage, imageSource: BufferedSource, generation: Long): BufferedSource {
         val isDoublePage = ImageUtil.isWideImage(imageSource)
         return if (isDoublePage) {
             val rotation = if (viewer.config.dualPageRotateToFitInvert) -90f else 90f
-            ImageUtil.rotateImage(imageSource, rotation)
+            val key = eu.kanade.tachiyomi.ui.reader.viewer.ReaderTransformCache.buildKey(
+                chapterId = page.chapter.chapter.id,
+                pageIndex = page.index,
+                isInsertPage = false,
+                transformTag = "rotate:$rotation",
+            )
+            viewer.transformCache.get(key) ?: run {
+                val transformed = ImageUtil.rotateImage(imageSource, rotation)
+                if (transformed === imageSource) {
+                    transformed
+                } else {
+                    viewer.transformCache.put(key, transformed, generation)
+                }
+            }
         } else {
             imageSource
         }
@@ -281,7 +309,10 @@ class WebtoonPageHolder(
             errorLayout = ReaderErrorBinding.inflate(LayoutInflater.from(context), frame, true)
             errorLayout?.root?.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, (parentHeight * 0.8).toInt())
             errorLayout?.actionRetry?.setOnClickListener {
-                page?.let { it.chapter.pageLoader?.retryPage(it) }
+                page?.let {
+                    viewer.transformCache.invalidatePage(it.chapter.chapter.id, it.index)
+                    it.chapter.pageLoader?.retryPage(it)
+                }
             }
         }
 
