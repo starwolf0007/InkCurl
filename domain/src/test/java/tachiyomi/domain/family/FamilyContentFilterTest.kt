@@ -140,12 +140,25 @@ class FamilyContentFilterTest {
     }
 
     @Test
-    fun `unknown metadata is hidden fail-closed`() {
-        assertEquals(FamilyBlockReason.UNKNOWN_METADATA, reason(input = title(genres = null, description = null)))
-        assertEquals(FamilyBlockReason.UNKNOWN_METADATA, reason(input = title(genres = emptyList(), description = "  ")))
-        // Any one usable signal clears the unknown gate
-        assertEquals(FamilyVerdict.Visible, FamilyContentFilter.evaluate(config, SourceClassification.SAFE, title(genres = null, description = "Has a synopsis.")))
-        assertEquals(FamilyVerdict.Visible, FamilyContentFilter.evaluate(config, SourceClassification.SAFE, title(genres = listOf("Drama"), description = null)))
+    fun `approved sources remain visible without metadata at every stage`() {
+        for (classification in listOf(SourceClassification.SAFE, SourceClassification.MIXED)) {
+            for (metadataExpected in listOf(true, false)) {
+                assertEquals(
+                    FamilyVerdict.Visible,
+                    FamilyContentFilter.evaluate(
+                        config,
+                        classification,
+                        title(genres = null, description = null, metadataExpected = metadataExpected),
+                    ),
+                )
+            }
+        }
+        val missingMetadata = title(genres = emptyList(), description = "  ")
+        assertEquals(FamilyBlockReason.SOURCE_NOT_APPROVED, reason(input = missingMetadata.copy(sourceId = 77L)))
+        assertEquals(FamilyBlockReason.SOURCE_NOT_APPROVED, reason(classification = SourceClassification.UNKNOWN, input = missingMetadata))
+        assertEquals(FamilyBlockReason.SOURCE_ADULT, reason(classification = SourceClassification.ADULT, input = missingMetadata))
+        assertEquals(FamilyBlockReason.PARENT_BLOCKED, reason(input = missingMetadata.copy(title = "Cursed Tome")))
+        assertEquals(FamilyBlockReason.TRACKER_ADULT, reason(input = missingMetadata.copy(trackerAdult = true)))
     }
 
     @Test
@@ -171,6 +184,88 @@ class FamilyContentFilterTest {
             reason(
                 classification = SourceClassification.SAFE,
                 input = title(sourceId = 77L, genres = null, description = null, metadataExpected = false),
+            ),
+        )
+    }
+
+    @Test
+    fun `approved network title is visible even when its source is not allowlisted`() {
+        val withTitle = config.copy(approvedTitleIds = setOf(501L))
+        // Source 77 is NOT in approvedSourceIds, yet mangaId 501 is visible.
+        assertEquals(
+            FamilyVerdict.Visible,
+            FamilyContentFilter.evaluate(
+                withTitle,
+                SourceClassification.SAFE,
+                title(mangaId = 501L, sourceId = 77L),
+            ),
+        )
+        // Approval clears unknown metadata only after the source has a
+        // known non-adult classification. Cold-start UNKNOWN is blocked.
+        assertEquals(
+            FamilyVerdict.Visible,
+            FamilyContentFilter.evaluate(
+                withTitle,
+                SourceClassification.SAFE,
+                title(mangaId = 501L, sourceId = 77L, genres = null, description = null),
+            ),
+        )
+        assertEquals(
+            FamilyBlockReason.SOURCE_NOT_APPROVED,
+            reason(
+                config = withTitle,
+                classification = SourceClassification.UNKNOWN,
+                input = title(mangaId = 501L, sourceId = 77L, genres = null, description = null),
+            ),
+        )
+        // A different title on the same unapproved source stays hidden.
+        assertEquals(
+            FamilyBlockReason.SOURCE_NOT_APPROVED,
+            reason(
+                config = withTitle,
+                classification = SourceClassification.SAFE,
+                input = title(mangaId = 502L, sourceId = 77L),
+            ),
+        )
+    }
+
+    @Test
+    fun `parent keyword blocks and hard adult signals beat approvedTitleIds`() {
+        val withTitle = config.copy(approvedTitleIds = setOf(501L))
+        // Parent keyword block wins over approvedTitleIds.
+        assertEquals(
+            FamilyBlockReason.PARENT_BLOCKED,
+            reason(
+                config = withTitle,
+                classification = SourceClassification.SAFE,
+                input = title(mangaId = 501L, sourceId = 77L, title = "The Cursed Tome Returns"),
+            ),
+        )
+        // Hard adult genre wins over approvedTitleIds.
+        assertEquals(
+            FamilyBlockReason.ADULT_METADATA,
+            reason(
+                config = withTitle,
+                classification = SourceClassification.MIXED,
+                input = title(mangaId = 501L, sourceId = 77L, genres = listOf("Action", "Hentai")),
+            ),
+        )
+        // Tracker adult flag wins over approvedTitleIds.
+        assertEquals(
+            FamilyBlockReason.TRACKER_ADULT,
+            reason(
+                config = withTitle,
+                classification = SourceClassification.SAFE,
+                input = title(mangaId = 501L, sourceId = 77L, trackerAdult = true),
+            ),
+        )
+        // Adult-classified source wins over approvedTitleIds.
+        assertEquals(
+            FamilyBlockReason.SOURCE_ADULT,
+            reason(
+                config = withTitle,
+                classification = SourceClassification.ADULT,
+                input = title(mangaId = 501L, sourceId = 77L),
             ),
         )
     }

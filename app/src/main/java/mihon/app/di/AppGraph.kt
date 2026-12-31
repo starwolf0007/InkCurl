@@ -28,6 +28,7 @@ import eu.kanade.tachiyomi.data.download.DownloadVerificationJob
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.data.library.MetadataUpdateJob
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
+import eu.kanade.tachiyomi.data.profile.ReaderProfileStore
 import eu.kanade.tachiyomi.data.sync.SyncManager
 import eu.kanade.tachiyomi.data.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.track.TrackerManager
@@ -149,6 +150,7 @@ interface AppGraph : ViewModelGraph {
 
     val familyModePreferences: FamilyModePreferences
     val familyModeGate: FamilyModeGate
+    val readerProfileStore: ReaderProfileStore
 
     val getHistory: GetHistory
 

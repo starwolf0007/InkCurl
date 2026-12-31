@@ -63,9 +63,12 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.more.settings.screen.ParentPinPromptDialog
+import eu.kanade.presentation.more.settings.screen.rememberParentAuthorizer
 import eu.kanade.presentation.theme.paperBackground
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.profile.CompanionEvolution
+import eu.kanade.tachiyomi.data.profile.ProfileChangeAuthorization
 import eu.kanade.tachiyomi.data.profile.ReaderPersona
 import eu.kanade.tachiyomi.data.profile.ReaderProfile
 import eu.kanade.tachiyomi.data.profile.ReaderProfileDraft
@@ -105,6 +108,7 @@ internal class ReaderProfileScreen : Screen() {
         var avatarImportFailed by rememberSaveable { mutableStateOf(false) }
         var showEvolutionPreview by rememberSaveable { mutableStateOf(false) }
         var showAddFamilyDialog by rememberSaveable { mutableStateOf(false) }
+        val parentAuthorizer = rememberParentAuthorizer(model.familyPreferences)
 
         androidx.compose.runtime.LaunchedEffect(profile?.id) {
             val loaded = profile ?: return@LaunchedEffect
@@ -215,9 +219,27 @@ internal class ReaderProfileScreen : Screen() {
                     FamilyProfileChips(
                         profiles = state.profiles,
                         activeId = profile.id,
-                        onSelect = { model.switchProfile(it) },
+                        onSelect = { targetId ->
+                            if (targetId != profile.id) {
+                                if (model.requiresParentAuthorization()) {
+                                    parentAuthorizer.authorizeProfileChange(
+                                        profileId = profile.id,
+                                        onRejected = model::rejectProfileChange,
+                                    ) { authorization -> model.switchProfile(targetId, authorization) }
+                                } else {
+                                    model.switchProfile(targetId)
+                                }
+                            }
+                        },
                         onAdd = { showAddFamilyDialog = true },
                     )
+                    if (state.profileChangeFailed) {
+                        Text(
+                            text = stringResource(MR.strings.family_mode_profile_change_failed),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     if (!useTwoPane) {
                         Box(
                             modifier = Modifier.fillMaxWidth(),
@@ -361,16 +383,35 @@ internal class ReaderProfileScreen : Screen() {
             )
         }
 
+        ParentPinPromptDialog(parentAuthorizer, model.familyPreferences)
+
         if (showAddFamilyDialog) {
             AddFamilyProfileDialog(
                 onDismiss = { showAddFamilyDialog = false },
                 onCreate = { name, persona ->
-                    model.createProfile(name, persona) { created ->
-                        draftProfileId = created.id
-                        draftName = created.displayName
-                        draftPersonaKey = created.persona.key
-                        draftCustomAvatarPath = null
+                    val create: (ProfileChangeAuthorization?) -> Unit = { authorization ->
+                        model.createProfile(name, persona, authorization) { created ->
+                            draftProfileId = created.id
+                            draftName = created.displayName
+                            draftPersonaKey = created.persona.key
+                            draftCustomAvatarPath = null
+                            showAddFamilyDialog = false
+                        }
+                    }
+                    if (model.requiresParentAuthorization()) {
                         showAddFamilyDialog = false
+                        val activeId = profile?.id
+                        if (activeId == null) {
+                            model.rejectProfileChange()
+                        } else {
+                            parentAuthorizer.authorizeProfileChange(
+                                profileId = activeId,
+                                onRejected = model::rejectProfileChange,
+                                action = create,
+                            )
+                        }
+                    } else {
+                        create(null)
                     }
                 },
             )

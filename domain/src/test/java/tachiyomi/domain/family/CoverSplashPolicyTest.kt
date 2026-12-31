@@ -103,10 +103,13 @@ class CoverSplashPolicyTest {
     }
 
     @Test
-    fun `title with no metadata gets the neutral splash`() {
-        assertEquals(
-            CoverSplashContent.NEUTRAL,
-            content(input = title(genres = null, description = null)),
-        )
+    fun `no metadata uses parent source clearance while unknown and unapproved sources stay neutral`() {
+        val unrated = title(genres = null, description = null)
+        assertEquals(CoverSplashContent.COVER, content(input = unrated))
+        assertEquals(CoverSplashContent.NEUTRAL, content(input = unrated.copy(sourceId = 42L)))
+        assertEquals(CoverSplashContent.NEUTRAL, content(classification = SourceClassification.UNKNOWN, input = unrated))
+        assertEquals(CoverSplashContent.NEUTRAL, content(classification = SourceClassification.ADULT, input = unrated))
+        assertEquals(CoverSplashContent.NEUTRAL, content(input = unrated.copy(title = "The Cursed Tome")))
+        assertEquals(CoverSplashContent.NEUTRAL, content(input = unrated.copy(trackerAdult = true)))
     }
 }

@@ -1,6 +1,7 @@
 package eu.kanade.presentation.more.settings.screen
 
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -18,7 +19,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.fragment.app.FragmentActivity
+import eu.kanade.tachiyomi.data.profile.ProfileChangeAuthorization
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.authenticate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import tachiyomi.core.common.i18n.stringResource
@@ -43,12 +46,12 @@ class ParentAuthorizer(
     private val scope: CoroutineScope,
 ) {
     /** Non-null while a PIN prompt for this action is on screen. */
-    var pinPromptAction by mutableStateOf<(() -> Unit)?>(null)
+    var pinPromptAction by mutableStateOf<((String) -> Unit)?>(null)
         private set
 
     fun authorize(action: () -> Unit) {
         if (preferences.hasParentPin()) {
-            pinPromptAction = action
+            pinPromptAction = { action() }
         } else {
             scope.launch {
                 val activity = context as? FragmentActivity
@@ -59,14 +62,52 @@ class ParentAuthorizer(
         }
     }
 
+    private var profileAuthPending = false
+
+    /**
+     * Reuse the parent PIN dialog and device-auth route for profile changes.
+     * Unlike generic Settings authorization, profile changes require an actual
+     * credential on devices without a parent PIN.
+     */
+    fun authorizeProfileChange(
+        profileId: String,
+        onRejected: () -> Unit,
+        action: (ProfileChangeAuthorization) -> Unit,
+    ) {
+        if (pinPromptAction != null || profileAuthPending) return
+        if (preferences.hasParentPin()) {
+            pinPromptAction = { pin -> action(ProfileChangeAuthorization.pin(profileId, pin)) }
+        } else {
+            profileAuthPending = true
+            scope.launch {
+                try {
+                    val proof = context.findFragmentActivity()?.let {
+                        ProfileChangeAuthorization.authenticateDevice(
+                            activity = it,
+                            profileId = profileId,
+                            title = context.stringResource(MR.strings.family_mode_auth_title),
+                        )
+                    }
+                    if (proof != null) action(proof) else onRejected()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    onRejected()
+                } finally {
+                    profileAuthPending = false
+                }
+            }
+        }
+    }
+
     fun dismissPinPrompt() {
         pinPromptAction = null
     }
 
-    fun completePinPrompt() {
+    fun completePinPrompt(pin: String) {
         val action = pinPromptAction
         pinPromptAction = null
-        action?.invoke()
+        action?.invoke(pin)
     }
 }
 
@@ -84,12 +125,25 @@ fun ParentPinPromptDialog(
     preferences: FamilyModePreferences,
 ) {
     if (authorizer.pinPromptAction == null) return
+    ParentPinPromptDialog(
+        preferences = preferences,
+        onDismiss = authorizer::dismissPinPrompt,
+        onVerified = authorizer::completePinPrompt,
+    )
+}
 
+/** Parent PIN dialog shared by Settings and profile changes. */
+@Composable
+fun ParentPinPromptDialog(
+    preferences: FamilyModePreferences,
+    onDismiss: () -> Unit,
+    onVerified: (String) -> Unit,
+) {
     var pin by remember { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
 
     AlertDialog(
-        onDismissRequest = authorizer::dismissPinPrompt,
+        onDismissRequest = onDismiss,
         title = { Text(text = composeStringResource(MR.strings.family_mode_pin_enter_title)) },
         text = {
             Column {
@@ -117,7 +171,7 @@ fun ParentPinPromptDialog(
             TextButton(
                 onClick = {
                     if (preferences.verifyParentPin(pin)) {
-                        authorizer.completePinPrompt()
+                        onVerified(pin)
                     } else {
                         showError = true
                     }
@@ -127,7 +181,7 @@ fun ParentPinPromptDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = authorizer::dismissPinPrompt) {
+            TextButton(onClick = onDismiss) {
                 Text(text = composeStringResource(MR.strings.action_cancel))
             }
         },
@@ -203,6 +257,12 @@ fun ParentPinSetDialog(
             }
         },
     )
+}
+
+private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.findFragmentActivity()
+    else -> null
 }
 
 private const val MIN_PIN_LENGTH = 4
