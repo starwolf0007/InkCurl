@@ -1,12 +1,11 @@
 name: CI Relay
 
-# Pilot for issue #154: one deduplicated reviewer notice per PR head, then
-# verify pickup. Uses only the default GITHUB_TOKEN.
+# Trusted notifier for issue #154. This file is loaded from the default
+# branch (personal-main) for workflow_run, schedule, issue_comment, and
+# workflow_dispatch. It checks out that default branch and never runs
+# pull-request-controlled code.
 #
-# workflow_run, schedule, and issue_comment always load this file from the
-# repository default branch (personal-main). Until this workflow is merged
-# there, those three triggers will not run the relay. pull_request on this
-# draft can run the copy from the PR merge commit.
+# pull_request validation lives in ci-relay-check.yml and is read-only.
 
 on:
   workflow_run:
@@ -14,11 +13,6 @@ on:
       - Unit Tests
     types:
       - completed
-  pull_request:
-    types:
-      - opened
-      - synchronize
-      - ready_for_review
   schedule:
     - cron: "17 * * * *"
   issue_comment:
@@ -31,18 +25,19 @@ on:
         type: boolean
         default: true
       pr_number:
-        description: Optional pull request number. Leave blank to sweep open PRs.
+        description: Optional pull request number. Leave blank to sweep opted-in PRs.
         required: false
         type: string
 
 permissions:
   contents: read
   actions: read
+  checks: read
   pull-requests: write
   issues: write
 
 concurrency:
-  group: ci-relay-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.id || github.run_id }}
+  group: ci-relay
   cancel-in-progress: false
 
 jobs:
@@ -54,10 +49,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Check out the relay from the workflow commit
+      - name: Check out the trusted default branch
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
 
       - name: Run CI relay
         env:

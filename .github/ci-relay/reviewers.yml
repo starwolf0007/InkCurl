@@ -1,32 +1,25 @@
 # CI relay reviewer mapping for starwolf0007/InkCurl.
-# One reviewer is chosen per PR, in this order:
-#   1. first requested reviewer on the PR
-#   2. first assignee on the PR
-#   3. longest matching branch_prefix below
-#   4. default
+# Independent reviewer selection, in order:
+#   1. first requested reviewer who is not the PR author
+#   2. independent_reviewer, unless that login is the PR author
+#   3. fallback_reviewer, unless that login is the PR author
 #
-# Values are GitHub logins or documented wake handles, without a leading @.
-# @codex is the documented wake for Codex. Do not put email aliases here;
-# email does not wake Gemini or Antigravity.
+# Assignees are ignored: they are often the author or implementer.
+# Email aliases are not used.
 #
-# ack_aliases: GitHub logins that may post `ack <sha>` for a mapped reviewer
-# that is not itself a GitHub user. Pickup still requires a matching SHA.
+# wake_handle is a documented mention only. Pickup is verified only when
+# the authenticated GitHub login below comments `ack <sha>` after the notice.
+# @codex is not treated as proof that Codex woke or acknowledged.
 
-default: codex
-
+pilot_label: ci-relay
+base_branch: personal-main
 grace_minutes: 45
 ack_window_hours: 12
 
-branch_prefixes:
-  cursor/: codex
-  codex/: codex
-  feat/lemmy-: codex
-  antigravity/: codex
-  remy/: codex
-  gemini/: codex
-
-ack_aliases:
-  codex:
-    - chatgpt-codex-connector[bot]
-    - codex[bot]
-    - codex
+# Authenticated GitHub login that may ack a Codex review request.
+independent_reviewer: chatgpt-codex-connector[bot]
+wake_handle: codex
+# Used only when the independent reviewer is the PR author.
+fallback_reviewer: starwolf0007
+# Coordinator is named in MISSING/UNKNOWN notices. No GitHub wake is claimed.
+coordinator: Remy

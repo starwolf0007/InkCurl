@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """CI relay pilot for issue #154.
 
-Posts one reviewer notice per pull request + head SHA + stage, then verifies
-pickup from an `ack <short-sha>` comment. Stdlib only.
+Trusted default-branch notifier. Posts one reviewer notice per opted-in
+pull request + head SHA, then verifies an authenticated ack. Stdlib only.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import json
 import os
 import re
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,8 +21,11 @@ from typing import Any, Callable, Iterable
 
 API = "https://api.github.com"
 UNIT_TESTS_WORKFLOW = "unit-tests.yml"
+UNIT_TESTS_CHECK_NAMES = {"unit-tests", "Unit Tests"}
+RELAY_BOT_LOGIN = "github-actions[bot]"
 MARKER_RE = re.compile(
-    r"<!--\s*ci-relay\s+pr=(?P<pr>\d+)\s+sha=(?P<sha>[0-9a-f]{40})\s+stage=(?P<stage>[a-z]+)\s*-->"
+    r"<!--\s*ci-relay\s+pr=(?P<pr>\d+)\s+sha=(?P<sha>[0-9a-f]{40})\s+"
+    r"stage=(?P<stage>[a-z]+)(?:\s+reviewer=(?P<reviewer>[^\s]+))?\s*-->"
 )
 ACK_RE = re.compile(r"^\s*ack\s+([0-9a-f]{7,40})\s*$", re.IGNORECASE)
 FAILED_CONCLUSIONS = {
@@ -45,11 +47,14 @@ class LookupError_(Exception):
 
 @dataclass
 class Mapping:
-    default: str = "codex"
+    independent_reviewer: str = "chatgpt-codex-connector[bot]"
+    fallback_reviewer: str = "starwolf0007"
+    wake_handle: str = "codex"
+    coordinator: str = "Remy"
+    pilot_label: str = "ci-relay"
+    base_branch: str = "personal-main"
     grace_minutes: int = 45
     ack_window_hours: int = 12
-    branch_prefixes: dict[str, str] = field(default_factory=dict)
-    ack_aliases: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -60,12 +65,20 @@ class RunLookup:
 
 
 @dataclass
+class CheckLookup:
+    ok: bool
+    checks: list[dict[str, Any]]
+    error: str | None = None
+
+
+@dataclass
 class Notice:
     pr_number: int
     head_sha: str
     stage: str
     status: str
     reviewer: str
+    recipient: str
     body: str
     skip_reason: str | None = None
 
@@ -86,45 +99,33 @@ def normalize_login(value: str) -> str:
 
 def mention(login: str) -> str:
     login = normalize_login(login)
-    return f"@{login}" if login else "@codex"
+    return f"@{login}" if login else login
 
 
 def parse_mapping(text: str) -> Mapping:
-    """Parse the limited reviewers.yml schema without requiring PyYAML."""
     mapping = Mapping()
-    section: str | None = None
-    current_alias: str | None = None
     for raw in text.splitlines():
         line = raw.split("#", 1)[0].rstrip()
-        if not line.strip():
+        if not line.strip() or line.startswith(" ") or ":" not in line:
             continue
-        if not line.startswith(" ") and line.endswith(":"):
-            section = line[:-1].strip()
-            current_alias = None
+        key, value = line.split(":", 1)
+        key = key.strip()
+        value = value.strip()
+        if not value:
             continue
-        if not line.startswith(" ") and ":" in line:
-            key, value = line.split(":", 1)
-            key = key.strip()
-            value = value.strip()
-            section = None
-            current_alias = None
-            if key == "default" and value:
-                mapping.default = normalize_login(value)
-            elif key == "grace_minutes" and value:
-                mapping.grace_minutes = int(value)
-            elif key == "ack_window_hours" and value:
-                mapping.ack_window_hours = int(value)
-            continue
-        stripped = line.strip()
-        if section == "branch_prefixes" and ":" in stripped:
-            prefix, reviewer = stripped.split(":", 1)
-            mapping.branch_prefixes[prefix.strip()] = normalize_login(reviewer)
-        elif section == "ack_aliases":
-            if stripped.endswith(":"):
-                current_alias = normalize_login(stripped[:-1])
-                mapping.ack_aliases.setdefault(current_alias, [])
-            elif stripped.startswith("- ") and current_alias:
-                mapping.ack_aliases[current_alias].append(normalize_login(stripped[2:]))
+        if key in {
+            "independent_reviewer",
+            "fallback_reviewer",
+            "wake_handle",
+            "coordinator",
+            "pilot_label",
+            "base_branch",
+        }:
+            setattr(mapping, key, value if key in {"coordinator", "pilot_label", "base_branch"} else normalize_login(value))
+        elif key == "grace_minutes":
+            mapping.grace_minutes = int(value)
+        elif key == "ack_window_hours":
+            mapping.ack_window_hours = int(value)
     return mapping
 
 
@@ -133,37 +134,61 @@ def load_mapping(path: str) -> Mapping:
         return parse_mapping(handle.read())
 
 
-def resolve_reviewer(pr: dict[str, Any], mapping: Mapping) -> str:
-    requested = pr.get("requested_reviewers") or []
-    if requested:
-        login = requested[0].get("login") if isinstance(requested[0], dict) else requested[0]
-        if login:
+def pr_author(pr: dict[str, Any]) -> str:
+    return normalize_login(((pr.get("user") or {}).get("login")) or "")
+
+
+def resolve_independent_reviewer(pr: dict[str, Any], mapping: Mapping) -> str | None:
+    author = pr_author(pr).lower()
+    for item in pr.get("requested_reviewers") or []:
+        login = item.get("login") if isinstance(item, dict) else item
+        if login and normalize_login(str(login)).lower() != author:
             return normalize_login(str(login))
-    assignees = pr.get("assignees") or []
-    if assignees:
-        login = assignees[0].get("login") if isinstance(assignees[0], dict) else assignees[0]
-        if login:
-            return normalize_login(str(login))
-    ref = ((pr.get("head") or {}).get("ref")) or ""
-    matches = [
-        (prefix, reviewer)
-        for prefix, reviewer in mapping.branch_prefixes.items()
-        if ref.startswith(prefix)
-    ]
-    if matches:
-        matches.sort(key=lambda item: len(item[0]), reverse=True)
-        return matches[0][1]
-    return mapping.default
+    for candidate in (mapping.independent_reviewer, mapping.fallback_reviewer):
+        if candidate and candidate.lower() != author:
+            return candidate
+    return None
 
 
-def marker(pr_number: int, sha: str, stage: str = STAGE_CI) -> str:
-    return f"<!-- ci-relay pr={pr_number} sha={sha} stage={stage} -->"
+def recipient_for(status: str, pr: dict[str, Any], mapping: Mapping) -> str:
+    if status == "FAILED":
+        return pr_author(pr) or mapping.coordinator
+    if status in {"MISSING", "UNKNOWN"}:
+        return mapping.coordinator
+    return resolve_independent_reviewer(pr, mapping) or mapping.coordinator
 
 
-def find_marker_comment(
+def in_pilot_scope(pr: dict[str, Any], mapping: Mapping) -> bool:
+    base = ((pr.get("base") or {}).get("ref")) or ""
+    if base != mapping.base_branch:
+        return False
+    labels = pr.get("labels") or []
+    names = {
+        (label.get("name") if isinstance(label, dict) else str(label))
+        for label in labels
+    }
+    return mapping.pilot_label in names
+
+
+def marker(pr_number: int, sha: str, reviewer: str, stage: str = STAGE_CI) -> str:
+    return (
+        f"<!-- ci-relay pr={pr_number} sha={sha} stage={stage} "
+        f"reviewer={normalize_login(reviewer)} -->"
+    )
+
+
+def is_relay_owned(comment: dict[str, Any]) -> bool:
+    login = ((comment.get("user") or {}).get("login")) or ""
+    return login == RELAY_BOT_LOGIN
+
+
+def find_marker_comments(
     comments: Iterable[dict[str, Any]], pr_number: int, sha: str, stage: str = STAGE_CI
-) -> dict[str, Any] | None:
+) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
     for comment in comments:
+        if not is_relay_owned(comment):
+            continue
         match = MARKER_RE.search(comment.get("body") or "")
         if (
             match
@@ -171,22 +196,34 @@ def find_marker_comment(
             and match.group("sha") == sha
             and match.group("stage") == stage
         ):
-            return comment
-    return None
+            found.append(comment)
+    found.sort(key=lambda item: item.get("created_at") or "")
+    return found
+
+
+def find_marker_comment(
+    comments: Iterable[dict[str, Any]], pr_number: int, sha: str, stage: str = STAGE_CI
+) -> dict[str, Any] | None:
+    found = find_marker_comments(comments, pr_number, sha, stage)
+    return found[0] if found else None
+
+
+def marker_reviewer(comment: dict[str, Any] | None) -> str | None:
+    if not comment:
+        return None
+    match = MARKER_RE.search(comment.get("body") or "")
+    return match.group("reviewer") if match else None
 
 
 def classify_status(
     lookup: RunLookup,
+    checks: CheckLookup,
     *,
     head_time: datetime | None,
     now: datetime,
     grace_minutes: int,
+    expected_head: str,
 ) -> tuple[str | None, list[dict[str, Any]], str]:
-    """Return (status or None to skip, matching runs, reason).
-
-    None means do not post yet: a run is still going, or the head is inside
-    the grace window with no completed run.
-    """
     if not lookup.ok:
         return "UNKNOWN", [], lookup.error or "run lookup failed"
     runs = lookup.runs
@@ -199,35 +236,55 @@ def classify_status(
             key=lambda run: parse_time(run.get("updated_at") or run.get("created_at"))
             or datetime.min.replace(tzinfo=timezone.utc),
         )
+        tested = latest.get("head_sha")
+        if tested and tested != expected_head:
+            return "UNKNOWN", completed, f"run head_sha {tested} does not match PR head {expected_head}"
         conclusion = latest.get("conclusion")
+        event = latest.get("event") or "unknown"
         if conclusion == "success":
-            return "PASSED", completed, "latest completed run succeeded"
+            return (
+                "PASSED",
+                completed,
+                f"latest completed run succeeded (event={event}; PR head {expected_head})",
+            )
         if conclusion in FAILED_CONCLUSIONS:
             return "FAILED", completed, f"latest completed run concluded {conclusion}"
         return "UNKNOWN", completed, f"latest completed run concluded {conclusion!r}"
     if runs:
         return "UNKNOWN", runs, "runs were returned but none were completed"
-    # Successful lookup, zero runs for this exact SHA.
+
+    # Successful empty run lookup can be incomplete. Reconcile with check-runs.
+    if not checks.ok:
+        return "UNKNOWN", [], checks.error or "empty run lookup and check-run reconcile failed"
+    unit_checks = [
+        check
+        for check in checks.checks
+        if (check.get("name") in UNIT_TESTS_CHECK_NAMES)
+        or ((check.get("app") or {}).get("slug") == "github-actions" and "unit" in (check.get("name") or "").lower())
+    ]
+    if any((check.get("status") in IN_PROGRESS_STATUSES) for check in unit_checks):
+        return None, [], "unit tests check still running"
+    if unit_checks:
+        return "UNKNOWN", [], "check-runs exist but the workflow run lookup was empty"
     if head_time is None:
-        return "UNKNOWN", [], "no runs and head timestamp missing"
-    age = now - head_time
-    if age < timedelta(minutes=grace_minutes):
+        return "UNKNOWN", [], "no runs, no checks, and head timestamp missing"
+    if now - head_time < timedelta(minutes=grace_minutes):
         return None, [], "inside grace window with no run yet"
-    return "MISSING", [], "no Unit Tests run for this head after the grace period"
+    return "MISSING", [], "no Unit Tests run or check for this head after the grace period"
 
 
-def next_gate(status: str, pickup: str) -> str:
-    if pickup == "acked":
-        return "Reviewer picked up this head. Independent review can proceed."
-    if pickup == "unacked":
-        return "No matching ack within the pickup window. Bryan needs to chase or reassign."
-    if status == "PASSED":
-        return "Assigned reviewer should comment `ack <short-sha>` for this head, then review."
+def next_gate(status: str, pickup: str, recipient: str, coordinator: str) -> str:
     if status == "FAILED":
-        return "Do not treat this head as verified. Fix the failure, push a new head, wait for CI."
+        return f"Do not treat this head as verified. Implementer {mention(recipient) if recipient else recipient} should fix and push a new head."
     if status == "MISSING":
-        return "This head has no Unit Tests run. Missing check is not a pass. Dispatch or wait for a run."
-    return "Run lookup was empty or failed. Status is UNKNOWN, not passed. Re-check CI before review."
+        return f"This head has no Unit Tests run. Missing check is not a pass. Coordinator {coordinator} should reconcile; do not rerun blindly."
+    if status == "UNKNOWN":
+        return f"Evidence is incomplete. Status is UNKNOWN, not passed. Coordinator {coordinator} should reconcile from the run URL or event."
+    if pickup == "acked":
+        return "Authenticated reviewer pickup matched this head and assignment. Independent review can proceed."
+    if pickup == "unacked":
+        return f"No authenticated ack within the pickup window. Coordinator {coordinator} should chase or reassign."
+    return f"Independent reviewer should comment `ack <short-sha>` for this head, then review."
 
 
 def render_notice(
@@ -236,41 +293,55 @@ def render_notice(
     status: str,
     runs: list[dict[str, Any]],
     reviewer: str,
+    recipient: str,
     pickup: str,
     reason: str,
-    ack_window_hours: int,
+    mapping: Mapping,
 ) -> str:
     sha = pr["head"]["sha"]
+    base_sha = ((pr.get("base") or {}).get("sha")) or "unknown"
     pr_number = pr["number"]
     run_lines = []
     for run in runs:
         url = run.get("html_url") or run.get("url") or ""
         conclusion = run.get("conclusion") or run.get("status") or "unknown"
-        run_lines.append(f"- {url} ({conclusion})")
+        event = run.get("event") or "unknown"
+        run_head = run.get("head_sha") or "unknown"
+        run_lines.append(f"- {url} ({conclusion}; event={event}; run head_sha={run_head})")
     if not run_lines:
-        run_lines.append("- none found for this exact head SHA")
+        run_lines.append("- none reconciled for this exact head SHA")
     pickup_line = {
-        "pending": f"Waiting for `{mention(reviewer)}` to comment `ack {sha[:7]}`.",
-        "acked": "Pickup verified against the current head SHA.",
-        "unacked": f"No matching ack within {ack_window_hours}h.",
+        "pending": f"Waiting for authenticated `{reviewer}` to comment `ack {sha[:7]}` after this notice.",
+        "acked": "Pickup verified: authenticated reviewer, current head, current assignment, after the notice.",
+        "unacked": f"No authenticated ack within {mapping.ack_window_hours}h.",
+        "n/a": "Pickup is not requested until Unit Tests pass on this head.",
     }[pickup]
-    return "\n".join(
-        [
-            marker(pr_number, sha, STAGE_CI),
-            f"**CI relay** for {pr.get('html_url')}",
-            "",
-            f"- Head SHA: `{sha}`",
-            f"- Status: **{status}**",
-            f"- Reviewer: {mention(reviewer)}",
-            f"- Pickup: {pickup_line}",
-            f"- Next gate: {next_gate(status, pickup)}",
-            f"- Detail: {reason}",
-            "- Unit Tests runs:",
-            *run_lines,
-            "",
-            f"Ack with a PR comment exactly like `ack {sha[:7]}`. A stale SHA is ignored.",
-        ]
-    )
+    wake = ""
+    if mapping.wake_handle and reviewer == mapping.independent_reviewer:
+        wake = (
+            f"- Wake mention: {mention(mapping.wake_handle)} "
+            "(mention is not proof of receipt; ack must come from the authenticated login above)"
+        )
+    lines = [
+        marker(pr_number, sha, reviewer, STAGE_CI),
+        f"**CI relay** for {pr.get('html_url')}",
+        "",
+        f"- PR head SHA: `{sha}`",
+        f"- Base SHA: `{base_sha}`",
+        f"- Status: **{status}**",
+        f"- Route: {recipient}",
+        f"- Independent reviewer login: `{reviewer}`",
+        f"- Pickup: {pickup_line}",
+        f"- Next gate: {next_gate(status, pickup, recipient, mapping.coordinator)}",
+        f"- Detail: {reason}",
+        "- Unit Tests runs:",
+        *run_lines,
+        "",
+        f"Ack with a PR comment exactly like `ack {sha[:7]}`. A stale SHA, earlier ack, or different login is ignored.",
+    ]
+    if wake:
+        lines.insert(8, wake)
+    return "\n".join(lines)
 
 
 def parse_ack(body: str) -> str | None:
@@ -284,13 +355,8 @@ def sha_matches(ack_sha: str, head_sha: str) -> bool:
     return len(ack_sha) >= 7 and head_sha.startswith(ack_sha)
 
 
-def commenter_may_ack(commenter: str, reviewer: str, mapping: Mapping) -> bool:
-    commenter = normalize_login(commenter).lower()
-    reviewer = normalize_login(reviewer).lower()
-    if commenter == reviewer:
-        return True
-    aliases = [normalize_login(alias).lower() for alias in mapping.ack_aliases.get(reviewer, [])]
-    return commenter in aliases
+def commenter_may_ack(commenter: str, reviewer: str) -> bool:
+    return normalize_login(commenter).lower() == normalize_login(reviewer).lower()
 
 
 def notice_created_at(comment: dict[str, Any] | None) -> datetime | None:
@@ -344,6 +410,13 @@ class GitHub:
             q["per_page"] = "100"
             q["page"] = str(page)
             chunk = self.request("GET", path, query=q)
+            if isinstance(chunk, dict) and "check_runs" in chunk:
+                runs = chunk.get("check_runs") or []
+                items.extend(runs)
+                if len(runs) < 100:
+                    return items
+                page += 1
+                continue
             if not isinstance(chunk, list):
                 raise LookupError_(f"GET {path} returned a non-list payload")
             items.extend(chunk)
@@ -375,17 +448,22 @@ class GitHub:
         if not isinstance(payload, dict) or "workflow_runs" not in payload:
             return RunLookup(ok=False, runs=[], error="run lookup payload missing workflow_runs")
         runs = payload.get("workflow_runs")
-        if runs is None:
-            return RunLookup(ok=False, runs=[], error="workflow_runs was null")
         if not isinstance(runs, list):
             return RunLookup(ok=False, runs=[], error="workflow_runs was not a list")
-        # An empty list after a well-formed response is a confirmed zero-run
-        # lookup, not UNKNOWN. UNKNOWN is reserved for failed/ambiguous lookups.
         exact = [run for run in runs if run.get("head_sha") == sha]
         return RunLookup(ok=True, runs=exact)
 
+    def lookup_checks(self, sha: str) -> CheckLookup:
+        try:
+            checks = self.paginate(f"/repos/{self.repo}/commits/{sha}/check-runs")
+        except LookupError_ as exc:
+            return CheckLookup(ok=False, checks=[], error=str(exc))
+        return CheckLookup(ok=True, checks=checks)
+
     def upsert_comment(self, number: int, body: str, existing: dict[str, Any] | None) -> dict[str, Any]:
         if existing:
+            if not is_relay_owned(existing):
+                raise LookupError_("refusing to update a comment the relay does not own")
             if (existing.get("body") or "") == body:
                 return existing
             return self.request(
@@ -398,6 +476,11 @@ class GitHub:
             f"/repos/{self.repo}/issues/{number}/comments",
             {"body": body},
         )
+
+    def delete_comment(self, comment: dict[str, Any]) -> None:
+        if not is_relay_owned(comment):
+            return
+        self.request("DELETE", f"/repos/{self.repo}/issues/comments/{comment['id']}")
 
     def ensure_label(self, name: str, color: str, description: str) -> None:
         try:
@@ -447,19 +530,30 @@ def current_pickup(
     *,
     head_sha: str,
     reviewer: str,
-    mapping: Mapping,
     notice_comment: dict[str, Any] | None,
     now: datetime,
+    ack_window_hours: int,
+    status: str,
 ) -> str:
+    if status != "PASSED":
+        return "n/a"
+    notice_time = notice_created_at(notice_comment)
+    assigned = marker_reviewer(notice_comment) or reviewer
+    if assigned.lower() != reviewer.lower():
+        return "pending"
+    if notice_time is None:
+        return "pending"
     for comment in comments:
         ack = parse_ack(comment.get("body") or "")
         if not ack or not sha_matches(ack, head_sha):
             continue
+        created = parse_time(comment.get("created_at"))
+        if created is None or created <= notice_time:
+            continue
         login = ((comment.get("user") or {}).get("login")) or ""
-        if commenter_may_ack(login, reviewer, mapping):
+        if commenter_may_ack(login, reviewer):
             return "acked"
-    created = notice_created_at(notice_comment)
-    if created and now - created >= timedelta(hours=mapping.ack_window_hours):
+    if now - notice_time >= timedelta(hours=ack_window_hours):
         return "unacked"
     return "pending"
 
@@ -472,14 +566,18 @@ def build_notice_for_pr(
 ) -> Notice:
     now = now or utcnow()
     sha = pr["head"]["sha"]
-    reviewer = resolve_reviewer(pr, mapping)
+    reviewer = resolve_independent_reviewer(pr, mapping) or mapping.coordinator
     lookup = gh.lookup_runs(sha)
+    checks = gh.lookup_checks(sha) if lookup.ok and not lookup.runs else CheckLookup(ok=True, checks=[])
     status, runs, reason = classify_status(
         lookup,
+        checks,
         head_time=head_timestamp(gh, pr),
         now=now,
         grace_minutes=mapping.grace_minutes,
+        expected_head=sha,
     )
+    recipient = recipient_for(status or "UNKNOWN", pr, mapping)
     if status is None:
         return Notice(
             pr_number=pr["number"],
@@ -487,6 +585,7 @@ def build_notice_for_pr(
             stage=STAGE_CI,
             status="PENDING",
             reviewer=reviewer,
+            recipient=recipient,
             body="",
             skip_reason=reason,
         )
@@ -496,18 +595,20 @@ def build_notice_for_pr(
         comments,
         head_sha=sha,
         reviewer=reviewer,
-        mapping=mapping,
         notice_comment=existing,
         now=now,
+        ack_window_hours=mapping.ack_window_hours,
+        status=status,
     )
     body = render_notice(
         pr=pr,
         status=status,
         runs=runs,
         reviewer=reviewer,
+        recipient=recipient,
         pickup=pickup,
         reason=reason,
-        ack_window_hours=mapping.ack_window_hours,
+        mapping=mapping,
     )
     return Notice(
         pr_number=pr["number"],
@@ -515,41 +616,87 @@ def build_notice_for_pr(
         stage=STAGE_CI,
         status=status,
         reviewer=reviewer,
+        recipient=recipient,
         body=body,
     )
+
+
+def reconcile_duplicates(gh: GitHub, pr_number: int, sha: str, dry_run: bool) -> dict[str, Any] | None:
+    comments = gh.list_comments(pr_number)
+    owned = find_marker_comments(comments, pr_number, sha, STAGE_CI)
+    if not owned:
+        return None
+    keeper = owned[0]
+    for extra in owned[1:]:
+        if not dry_run:
+            gh.delete_comment(extra)
+    return keeper
+
+
+def clear_stale_labels(gh: GitHub, pr: dict[str, Any], sha: str, dry_run: bool) -> None:
+    if dry_run:
+        return
+    comments = gh.list_comments(pr["number"])
+    current = find_marker_comment(comments, pr["number"], sha, STAGE_CI)
+    if current:
+        return
+    gh.remove_label(pr["number"], LABEL_ACKED)
+    gh.remove_label(pr["number"], LABEL_UNACKED)
 
 
 def apply_notice(gh: GitHub, pr: dict[str, Any], notice: Notice, mapping: Mapping, dry_run: bool) -> str:
     if notice.skip_reason:
         return f"PR #{notice.pr_number} {notice.head_sha}: skip ({notice.skip_reason})"
-    comments = [] if dry_run else gh.list_comments(pr["number"])
-    existing = None if dry_run else find_marker_comment(comments, pr["number"], notice.head_sha, STAGE_CI)
+    fresh = pr if dry_run else gh.get_pr(pr["number"])
+    fresh_sha = fresh["head"]["sha"]
+    if fresh_sha != notice.head_sha:
+        return f"PR #{notice.pr_number}: head changed from {notice.head_sha} to {fresh_sha}; skip publish"
+    if not dry_run:
+        clear_stale_labels(gh, fresh, fresh_sha, dry_run=False)
+        existing = reconcile_duplicates(gh, fresh["number"], fresh_sha, dry_run=False)
+    else:
+        existing = None
     pickup = "pending"
     if "Pickup verified" in notice.body:
         pickup = "acked"
-    elif "No matching ack" in notice.body:
+    elif "No authenticated ack" in notice.body:
         pickup = "unacked"
+    elif "Pickup is not requested" in notice.body:
+        pickup = "n/a"
     action = "update" if existing else "create"
     summary = (
         f"PR #{notice.pr_number} {notice.head_sha} status={notice.status} "
-        f"reviewer={mention(notice.reviewer)} pickup={pickup} action={action}"
+        f"reviewer={notice.reviewer} pickup={pickup} action={action}"
     )
     if dry_run:
         print(notice.body)
         print("---")
         return "DRY-RUN " + summary
-    gh.upsert_comment(pr["number"], notice.body, existing)
+    gh.upsert_comment(fresh["number"], notice.body, existing)
     if pickup == "acked":
         gh.ensure_label(LABEL_ACKED, "0e8a16", "CI relay reviewer pickup verified")
-        gh.add_label(pr["number"], LABEL_ACKED)
-        gh.remove_label(pr["number"], LABEL_UNACKED)
+        gh.add_label(fresh["number"], LABEL_ACKED)
+        gh.remove_label(fresh["number"], LABEL_UNACKED)
     elif pickup == "unacked":
         gh.ensure_label(LABEL_UNACKED, "d93f0b", "CI relay reviewer did not ack in time")
-        gh.add_label(pr["number"], LABEL_UNACKED)
+        gh.add_label(fresh["number"], LABEL_UNACKED)
+        gh.remove_label(fresh["number"], LABEL_ACKED)
+    else:
+        gh.remove_label(fresh["number"], LABEL_ACKED)
+        gh.remove_label(fresh["number"], LABEL_UNACKED)
     return summary
 
 
-def prs_for_sha(gh: GitHub, sha: str, hinted: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+def scoped_prs(gh: GitHub, mapping: Mapping) -> list[dict[str, Any]]:
+    scoped = []
+    for pr in gh.list_open_prs():
+        full = gh.get_pr(int(pr["number"]))
+        if in_pilot_scope(full, mapping):
+            scoped.append(full)
+    return scoped
+
+
+def prs_for_sha(gh: GitHub, sha: str, mapping: Mapping, hinted: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     found: dict[int, dict[str, Any]] = {}
     for item in hinted or []:
         number = item.get("number")
@@ -558,53 +705,55 @@ def prs_for_sha(gh: GitHub, sha: str, hinted: list[dict[str, Any]] | None = None
     if not found:
         for pr in gh.list_open_prs():
             if ((pr.get("head") or {}).get("sha")) == sha:
-                found[int(pr["number"])] = pr
-    return [pr for pr in found.values() if pr.get("state") == "open"]
+                found[int(pr["number"])] = gh.get_pr(int(pr["number"]))
+    return [
+        pr
+        for pr in found.values()
+        if pr.get("state") == "open" and in_pilot_scope(pr, mapping) and pr["head"]["sha"] == sha
+    ]
 
 
-def process_pr_number(
-    gh: GitHub,
-    number: int,
-    mapping: Mapping,
-    dry_run: bool,
-    wait_seconds: int = 0,
-) -> str:
+def process_pr_number(gh: GitHub, number: int, mapping: Mapping, dry_run: bool) -> str:
     pr = gh.get_pr(number)
     if pr.get("state") != "open":
         return f"PR #{number}: skip (not open)"
-    deadline = utcnow().timestamp() + max(wait_seconds, 0)
-    while True:
-        notice = build_notice_for_pr(gh, pr, mapping)
-        if not notice.skip_reason or utcnow().timestamp() >= deadline:
-            return apply_notice(gh, pr, notice, mapping, dry_run)
-        time.sleep(20)
-        pr = gh.get_pr(number)
+    if not in_pilot_scope(pr, mapping):
+        return f"PR #{number}: skip (not opted in, or base is not {mapping.base_branch})"
+    notice = build_notice_for_pr(gh, pr, mapping)
+    return apply_notice(gh, pr, notice, mapping, dry_run)
 
 
-def handle_ack_comment(
-    gh: GitHub,
-    event: dict[str, Any],
-    mapping: Mapping,
-    dry_run: bool,
-) -> str:
+def handle_ack_comment(gh: GitHub, event: dict[str, Any], mapping: Mapping, dry_run: bool) -> str:
     issue = event.get("issue") or {}
-    if not issue.get("pull_request"):
+    if "pull_request" not in issue:
         return "skip (comment is not on a pull request)"
     comment = event.get("comment") or {}
     ack = parse_ack(comment.get("body") or "")
     if not ack:
         return "skip (comment is not an ack)"
     pr = gh.get_pr(int(issue["number"]))
+    if not in_pilot_scope(pr, mapping):
+        return f"PR #{pr['number']}: skip (not in pilot scope)"
     head_sha = pr["head"]["sha"]
     if not sha_matches(ack, head_sha):
         return f"PR #{pr['number']}: ack {ack} does not match current head {head_sha}"
-    reviewer = resolve_reviewer(pr, mapping)
+    reviewer = resolve_independent_reviewer(pr, mapping)
     login = ((comment.get("user") or {}).get("login")) or ""
-    if not commenter_may_ack(login, reviewer, mapping):
+    if not reviewer or not commenter_may_ack(login, reviewer):
         return (
-            f"PR #{pr['number']}: ack from {login or 'unknown'} is not the assigned "
-            f"reviewer {mention(reviewer)}"
+            f"PR #{pr['number']}: ack from {login or 'unknown'} is not the authenticated "
+            f"independent reviewer {reviewer or 'unassigned'}"
         )
+    comments = gh.list_comments(pr["number"])
+    notice_comment = find_marker_comment(comments, pr["number"], head_sha, STAGE_CI)
+    if not notice_comment:
+        return f"PR #{pr['number']}: ack ignored because no relay notice exists yet"
+    notice_time = notice_created_at(notice_comment)
+    ack_time = parse_time(comment.get("created_at"))
+    if notice_time and ack_time and ack_time <= notice_time:
+        return f"PR #{pr['number']}: ack ignored because it predates the notice"
+    if (marker_reviewer(notice_comment) or "").lower() != reviewer.lower():
+        return f"PR #{pr['number']}: ack ignored because reviewer assignment changed"
     notice = build_notice_for_pr(gh, pr, mapping)
     return apply_notice(gh, pr, notice, mapping, dry_run)
 
@@ -647,10 +796,15 @@ def main(argv: list[str] | None = None) -> int:
     results: list[str] = []
     try:
         if args.all_open or args.pr or (dry_run and event_name in {"", "workflow_dispatch"} and not event):
-            targets = [gh.get_pr(pr_number)] if pr_number else gh.list_open_prs()
+            if pr_number:
+                targets = [gh.get_pr(pr_number)]
+            elif args.all_open:
+                targets = [gh.get_pr(int(pr["number"])) for pr in gh.list_open_prs()]
+            else:
+                targets = scoped_prs(gh, mapping)
             for pr in targets:
                 notice = build_notice_for_pr(gh, pr, mapping)
-                results.append(apply_notice(gh, pr, notice, mapping, dry_run=True if dry_run or args.all_open else dry_run))
+                results.append(apply_notice(gh, pr, notice, mapping, dry_run=True))
         elif event_name == "issue_comment":
             results.append(handle_ack_comment(gh, event, mapping, dry_run))
         elif event_name == "workflow_run":
@@ -659,23 +813,21 @@ def main(argv: list[str] | None = None) -> int:
             if not sha:
                 results.append("UNKNOWN: workflow_run payload had no head_sha")
             else:
-                hinted = run.get("pull_requests") or []
-                prs = prs_for_sha(gh, sha, hinted)
+                prs = prs_for_sha(gh, sha, mapping, run.get("pull_requests") or [])
                 if not prs:
-                    results.append(f"no open PR for head {sha}")
+                    results.append(f"no opted-in open PR for head {sha}")
                 for pr in prs:
                     notice = build_notice_for_pr(gh, pr, mapping)
                     results.append(apply_notice(gh, pr, notice, mapping, dry_run))
-        elif event_name == "pull_request":
-            number = int((event.get("pull_request") or {}).get("number") or pr_number)
-            results.append(process_pr_number(gh, number, mapping, dry_run, wait_seconds=480))
         elif event_name in {"schedule", "workflow_dispatch"} or pr_number:
             if pr_number:
                 results.append(process_pr_number(gh, pr_number, mapping, dry_run))
             else:
-                for pr in gh.list_open_prs():
+                for pr in scoped_prs(gh, mapping):
                     notice = build_notice_for_pr(gh, pr, mapping)
                     results.append(apply_notice(gh, pr, notice, mapping, dry_run))
+        elif event_name == "pull_request":
+            results.append("skip (pull_request is read-only validation; trusted relay does not run here)")
         else:
             parser.error("no event or --pr/--all-open target")
     except LookupError_ as exc:

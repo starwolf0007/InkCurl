@@ -8,29 +8,21 @@ name: Unit Tests
 # Dec 3 fix: the android-actions/setup-android step failed on the first run
 # (run 47204075123, zero tests executed). Replaced with the runner's
 # preinstalled SDK + explicit sdkmanager installs.
-# Dec 31, 2026: pull_request added so every PR head runs, including cursor/**
-# branches that were never on the push allowlist. Push filters and the test
-# command are unchanged. See issue #154.
+# Dec 31, 2026: pull_request added so every PR targeting personal-main runs,
+# including cursor/**. Feature-branch push filters were removed so an
+# allowlisted head is not built twice. The Gradle suite is unchanged.
+# pull_request checks out the PR head SHA, not the synthetic merge commit.
 
 on:
   workflow_dispatch:
   pull_request:
+    branches:
+      - personal-main
   push:
     branches:
       - personal-main
-      - verify/**
-      - remy/**
-      - antigravity/**
-      - codex/**
-      - gemini/**
-      - feat/**
-      - chore/**
-      - renovate/**
 
 # Least privilege: this workflow only reads the branch and runs tests.
-# Especially important now that renovate/** pushes trigger it — a
-# dependency bump's build code runs here, so no write token should be
-# sitting in the workspace while Gradle executes.
 permissions:
   contents: read
 
@@ -38,10 +30,28 @@ jobs:
   unit-tests:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the branch
+      - name: Check out the candidate head
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Record tested revision
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          tested="$(git rev-parse HEAD)"
+          echo "event=${GITHUB_EVENT_NAME}"
+          echo "tested_sha=${tested}"
+          echo "github_sha=${GITHUB_SHA}"
+          echo "pr_head=${PR_HEAD_SHA}"
+          echo "pr_base=${PR_BASE_SHA}"
+          printf '%s\n' "$tested" | tee tested-revision.txt
+          if [ -n "${PR_HEAD_SHA}" ] && [ "$tested" != "${PR_HEAD_SHA}" ]; then
+            echo "::error::Checked out $tested, expected PR head ${PR_HEAD_SHA}"
+            exit 1
+          fi
 
       - name: Set up JDK 25
         uses: actions/setup-java@v6
@@ -69,7 +79,9 @@ jobs:
 
       - name: Compute artifact name suffix
         if: always()
-        run: echo "ARTIFACT_SUFFIX=$(echo "$GITHUB_REF_NAME" | tr '/' '-')" >> "$GITHUB_ENV"
+        env:
+          REF_NAME: ${{ github.event.pull_request.head.ref || github.ref_name }}
+        run: echo "ARTIFACT_SUFFIX=$(echo "$REF_NAME" | tr '/' '-')" >> "$GITHUB_ENV"
 
       - name: Upload test reports
         if: always()
@@ -77,6 +89,7 @@ jobs:
         with:
           name: unit-test-reports-${{ env.ARTIFACT_SUFFIX }}
           path: |
+            tested-revision.txt
             **/build/reports/tests/**
             **/build/test-results/**
           if-no-files-found: ignore
