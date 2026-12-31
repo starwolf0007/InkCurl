@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
@@ -26,6 +28,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
@@ -64,6 +68,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
@@ -215,17 +220,6 @@ object HomeScreen : Screen() {
         val windowState = LocalInkCurlWindowState.current
         val useNavigationRail = windowState.widthClass == WindowWidthClass.EXPANDED && windowState.useExpandedLayout
 
-        val floatingBottomClearance = if (useNavigationRail || !requestedVisible || modalOverlayVisible) {
-            0.dp
-        } else {
-            val pillHeight = if (measuredPillHeightPx > 0) {
-                with(density) { measuredPillHeightPx.toDp() }
-            } else {
-                PillFallbackHeight
-            }
-            pillHeight + PillOuterVerticalMargin * 2
-        }
-
         TabNavigator(
             tab = LibraryTab,
             key = TabNavigatorKey,
@@ -234,8 +228,8 @@ object HomeScreen : Screen() {
             CompositionLocalProvider(
                 LocalLibraryChromeScrolled provides reportLibraryScroll,
                 LocalNavigator provides navigator,
-                LocalFloatingBottomPadding provides floatingBottomClearance,
-                LocalFloatingNavHeight provides floatingBottomClearance,
+                LocalFloatingBottomPadding provides 0.dp,
+                LocalFloatingNavHeight provides 0.dp,
                 LocalModalOverlayTracker provides modalOverlayTracker,
             ) {
                 if (useNavigationRail) {
@@ -340,24 +334,62 @@ object HomeScreen : Screen() {
                             deckScrollHidden = false
                         }
 
-                        AnimatedContent(
-                            targetState = tabNavigator.current,
-                            transitionSpec = {
-                                materialFadeThroughIn(
-                                    initialScale = 1f,
-                                    durationMillis = TabFadeDuration,
-                                ) togetherWith materialFadeThroughOut(durationMillis = TabFadeDuration)
-                            },
-                            label = "tabContent",
-                            modifier = Modifier.fillMaxSize(),
+                        // Use each dock surface's actual visibility transition for its
+                        // content reservation. The library tuck hides all three surfaces;
+                        // while an exit is running keep clearance, then release it entirely.
+                        // The Scaffold's own system navigation inset is independent.
+                        val showPill = navState.isVisible && !modalOverlayVisible &&
+                            !deckState.isVisible && !libraryChromeTucked
+                        val showDeck = deckState.isVisible && !deckState.isScrollHidden &&
+                            !modalOverlayVisible && !libraryChromeTucked
+                        val showReveal = deckState.isScrollHidden && !modalOverlayVisible && !libraryChromeTucked
+
+                        val pillVisibility = remember { MutableTransitionState(showPill) }.apply { targetState = showPill }
+                        val deckVisibility = remember { MutableTransitionState(showDeck) }.apply { targetState = showDeck }
+                        val revealVisibility = remember { MutableTransitionState(showReveal) }.apply { targetState = showReveal }
+                        val dockVisibleOrTransitioning = listOf(pillVisibility, deckVisibility, revealVisibility).any {
+                            FloatingNavPolicy.isSurfaceOccupyingSpace(it.currentState, it.targetState, it.isIdle)
+                        }
+                        val floatingBottomClearance = if (
+                            FloatingNavPolicy.reservesBottomSpace(
+                                requestedVisible = requestedVisible,
+                                modalOverlayVisible = modalOverlayVisible,
+                                dockVisibleOrTransitioning = dockVisibleOrTransitioning,
+                            )
                         ) {
-                            tabNavigator.saveableState(key = "currentTab", it) {
-                                it.Content()
+                            val pillHeight = if (measuredPillHeightPx > 0) {
+                                with(density) { measuredPillHeightPx.toDp() }
+                            } else {
+                                PillFallbackHeight
+                            }
+                            pillHeight + PillOuterVerticalMargin * 2
+                        } else {
+                            0.dp
+                        }
+
+                        CompositionLocalProvider(
+                            LocalFloatingBottomPadding provides floatingBottomClearance,
+                            LocalFloatingNavHeight provides floatingBottomClearance,
+                        ) {
+                            AnimatedContent(
+                                targetState = tabNavigator.current,
+                                transitionSpec = {
+                                    materialFadeThroughIn(
+                                        initialScale = 1f,
+                                        durationMillis = TabFadeDuration,
+                                    ) togetherWith materialFadeThroughOut(durationMillis = TabFadeDuration)
+                                },
+                                label = "tabContent",
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                tabNavigator.saveableState(key = "currentTab", it) {
+                                    it.Content()
+                                }
                             }
                         }
 
                         AnimatedVisibility(
-                            visible = navState.isVisible && !modalOverlayVisible && !deckState.isVisible && !libraryChromeTucked,
+                            visibleState = pillVisibility,
                             enter = fadeIn() + slideInVertically { it / 2 },
                             exit = fadeOut() + slideOutVertically { it / 2 },
                             modifier = Modifier
@@ -378,7 +410,7 @@ object HomeScreen : Screen() {
                         }
 
                         AnimatedVisibility(
-                            visible = deckState.isVisible && !deckState.isScrollHidden && !modalOverlayVisible && !libraryChromeTucked,
+                            visibleState = deckVisibility,
                             enter = fadeIn() + slideInVertically { it / 2 },
                             exit = fadeOut() + slideOutVertically { it / 2 },
                             modifier = Modifier
@@ -434,7 +466,7 @@ object HomeScreen : Screen() {
                         }
 
                         AnimatedVisibility(
-                            visible = deckState.isScrollHidden && !modalOverlayVisible && !libraryChromeTucked,
+                            visibleState = revealVisibility,
                             enter = fadeIn() + slideInVertically { it / 2 },
                             exit = fadeOut() + slideOutVertically { it / 2 },
                             modifier = Modifier
@@ -503,11 +535,17 @@ object HomeScreen : Screen() {
         val tabNavigator = LocalTabNavigator.current
         val currentTab = tabNavigator.current
 
+        if (!navState.isWideDockable) {
+            CompactGlassNavPill(modifier)
+            return
+        }
+
         Row(
             modifier = modifier
                 .wrapContentWidth()
                 .glassChrome(RoundedCornerShape(32.dp))
                 .animateContentSize()
+                .selectableGroup()
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -578,6 +616,36 @@ object HomeScreen : Screen() {
                         onFlipDock = onFlipDock,
                         onCollapse = onToggleCollapsed,
                     )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun CompactGlassNavPill(modifier: Modifier) {
+        BoxWithConstraints(
+            modifier = modifier
+                .fillMaxWidth()
+                .glassChrome(RoundedCornerShape(32.dp))
+                .animateContentSize()
+                .selectableGroup()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+        ) {
+            val rowSizes = FloatingNavPolicy.compactRowSizes(maxWidth.value, LocalDensity.current.fontScale, TABS.size)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                var offset = 0
+                rowSizes.forEach { rowSize ->
+                    val tabs = TABS.subList(offset, offset + rowSize)
+                    offset += rowSize
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        tabs.forEach { tab ->
+                            FloatingNavItem(tab = tab, modifier = Modifier.weight(1f), compact = true)
+                        }
+                    }
                 }
             }
         }
@@ -672,7 +740,11 @@ object HomeScreen : Screen() {
     }
 
     @Composable
-    private fun FloatingNavItem(tab: eu.kanade.presentation.util.Tab) {
+    private fun FloatingNavItem(
+        tab: eu.kanade.presentation.util.Tab,
+        modifier: Modifier = Modifier,
+        compact: Boolean = false,
+    ) {
         val tabNavigator = LocalTabNavigator.current
         val navigator = LocalNavigator.currentOrThrow
         val scope = rememberCoroutineScope()
@@ -696,10 +768,11 @@ object HomeScreen : Screen() {
         }
 
         Column(
-            modifier = Modifier
+            modifier = modifier
                 .clip(RoundedCornerShape(24.dp))
                 .background(containerColor)
-                .clickable(
+                .selectable(
+                    selected = selected,
                     role = Role.Tab,
                     onClick = {
                         if (!selected) {
@@ -710,7 +783,7 @@ object HomeScreen : Screen() {
                     },
                 )
                 .heightIn(min = 48.dp)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = if (compact) 4.dp else 10.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -719,7 +792,7 @@ object HomeScreen : Screen() {
             ) {
                 Icon(
                     painter = tab.options.icon!!,
-                    contentDescription = label,
+                    contentDescription = null,
                     tint = contentColor,
                     modifier = Modifier.size(22.dp),
                 )
@@ -730,8 +803,9 @@ object HomeScreen : Screen() {
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                maxLines = if (compact) Int.MAX_VALUE else 1,
+                overflow = if (compact) TextOverflow.Clip else TextOverflow.Ellipsis,
             )
         }
     }
