@@ -39,12 +39,9 @@ One recipient per notice:
 | `MISSING`, `UNKNOWN`, or `BLOCKED` | Coordinator (`Remy` in the mapping file) |
 | `PASSED` | Independent reviewer |
 
-Independent reviewer selection:
+Independent reviewer selection uses only the explicitly configured verified login in [`.github/ci-relay/reviewers.yml`](../.github/ci-relay/reviewers.yml) (`chatgpt-codex-connector[bot]`). A requested reviewer is used only when that login is the configured verified route.
 
-1. First requested reviewer who is not the PR author
-2. Else `independent_reviewer` in [`.github/ci-relay/reviewers.yml`](../.github/ci-relay/reviewers.yml) (`chatgpt-codex-connector[bot]`)
-
-There is no fallback to the owner account. If the independent reviewer is the PR author, the notice status is `BLOCKED` and pickup is `UNVERIFIABLE`.
+There is no fallback to the owner account. If the independent reviewer is the PR author, or the mapped reviewer has no verified authenticated login, the notice status is `BLOCKED` and pickup is `UNVERIFIABLE`. The notice does not automatically mention an unverified user.
 
 Assignees are ignored. Email aliases are not used.
 
@@ -54,13 +51,12 @@ On this repository, Codex's GitHub review integration posts as its own bot login
 
 Pickup for the default reviewer is verified only when that bot login, after the current generation start:
 
-- comments `ack <short-sha>`, or
-- comments a body that contains the full current head SHA, or
+- comments `ack <short-sha> <generation-nonce>`, or
 - submits a pull-request review or review comment on that exact head SHA
 
-`@codex` is a wake hint only. A mention is not proof that Codex woke or received the notice. A comment posted as the shared owner account `starwolf0007` is not Codex pickup, even if the Codex app performed the action.
+A bot comment that only mentions the full head SHA is not pickup. `@codex` is not an authenticated route. Live GitHub-native wake of Codex or Remy is **BLOCKED** until a recipient actually receives a notice and proves pickup. A mention is not proof that Codex woke or received the notice. A comment posted as the shared owner account `starwolf0007` is not Codex pickup, even if the Codex app performed the action.
 
-Live wake and receipt on an opted-in PR have **not** been observed. This draft does not claim that the notice itself woke Codex.
+Live wake and receipt on an opted-in PR have **not** been observed. This draft does not claim that the notice itself woke Codex. No Crosswalk or email relay is wired in this pilot.
 
 ### If a reviewer has no authenticated route
 
@@ -70,7 +66,7 @@ Owner setup, if a future reviewer has no bot login:
 
 1. Create a dedicated machine account that the reviewer controls. Do not reuse `starwolf0007`.
 2. Put that account's GitHub login in `authenticated_ack_login`.
-3. Have that account comment `ack <short-sha>` or submit a review on the exact head after the notice.
+3. Have that account comment `ack <short-sha> <generation-nonce>` or submit a review on the exact head after the notice.
 
 This pilot does not create accounts and does not add paid services.
 
@@ -81,12 +77,12 @@ To change the mapping, edit `reviewers.yml` and open a PR. Keep reviewer values 
 The notice is a PR comment owned by `github-actions[bot]` with a hidden marker:
 
 ```text
-<!-- ci-relay pr=152 sha=<40-char-sha> stage=ci reviewer=<login> status=PASSED gen=<reviewer|status|policy> nonce=<nonce> started=<utc> -->
+<!-- ci-relay pr=152 sha=<40-char-sha> stage=ci reviewer=<login> status=PASSED gen=<reviewer|status|policy|evidence> nonce=<nonce> started=<utc> -->
 ```
 
 The same PR + head SHA + stage updates that comment instead of posting another. Comments from other users that copy the marker are ignored. Duplicate bot markers for the same key are reconciled to the oldest comment. All relay jobs share one concurrency group. Before any write, the relay re-fetches the PR and checks that it is still open, still opted in, still targeting `personal-main`, still on the same head, and still assigned to the same reviewer.
 
-Pickup uses the generation in the marker, not the original comment `created_at` and not the edited `updated_at`. A routine refresh keeps the same nonce and start time. A new head, reviewer, status, or policy version mints a new nonce and start time. An ack from an earlier generation never satisfies the new one. That includes B acknowledging before being assigned, an ack on a FAILED notice that later becomes PASSED, and A→B→A.
+Pickup uses the generation in the marker, not the original comment `created_at` and not the edited `updated_at`. A routine refresh keeps the same nonce and start time. A new head, reviewer, status, policy version, or tested-pass evidence mints a new nonce and start time. The first write of a fresh generation is always pickup pending. An ack from an earlier generation never satisfies the new one. That includes B acknowledging before being assigned, an ack on a FAILED notice that later becomes PASSED, A→B→A, a policy-only change, and a later Unit Tests run on the same head.
 
 The body includes the PR link, full head SHA, base SHA, Unit Tests run URL(s) with each run's `head_sha`, `tested_revision`, and event, status (`PASSED` / `FAILED` / `MISSING` / `UNKNOWN` / `BLOCKED`), next gate, and the routed recipient.
 
@@ -111,10 +107,10 @@ A successful empty lookup is never treated as a pass. The relay does not rerun U
 The independent reviewer comments on the PR:
 
 ```text
-ack fc594ad
+ack fc594ad abcd1234
 ```
 
-The short SHA must match the **current** head. The comment must come from the authenticated reviewer login after the current generation start. A stale SHA, an earlier generation, the author, an assignee, `@codex`, or the shared owner account is ignored. On a match, the same notice is updated to picked up and the PR is labeled `ci-relay:acked`.
+The short SHA must match the **current** head, and the nonce must match the **current** generation. The comment must come from the authenticated reviewer login after the current generation start. A stale SHA, an earlier generation, the author, an assignee, `@codex`, or the shared owner account is ignored. On a match, the same notice is updated to picked up and the PR is labeled `ci-relay:acked`.
 
 If no matching pickup arrives within `ack_window_hours` (default 12) of the generation start, the hourly sweep updates the notice once and labels `ci-relay:unacked`. Later sweeps do not spam. The next gate names the coordinator, not Bryan.
 

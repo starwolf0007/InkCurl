@@ -1,24 +1,24 @@
 # CI relay reviewer mapping for starwolf0007/InkCurl.
-# Independent reviewer selection, in order:
-#   1. first requested reviewer who is not the PR author
-#   2. independent_reviewer, unless that login is the PR author
+# Independent reviewer is the configured verified agent login only.
+# Requested reviewers are used only when they match that verified login.
 #
-# There is no owner-account fallback. If no independent reviewer remains,
-# the notice status is BLOCKED and pickup is UNVERIFIABLE.
+# There is no owner-account fallback. If no verified authenticated route
+# remains, the notice status is BLOCKED and pickup is UNVERIFIABLE.
 #
 # authenticated_ack_login is the GitHub identity that can prove pickup.
 # On this repo, Codex review comments post as chatgpt-codex-connector[bot]
 # (see PR #148 discussion_r5093461294). A shared owner login cannot prove
 # agent independence.
 #
-# wake_handle is a documented mention only. @codex is not proof of receipt.
+# wake_handle is documented only. A mention is not proof of receipt.
+# Live GitHub-native wake of Codex/Remy is BLOCKED until observed.
 # Assignees and email aliases are not used.
 
 pilot_label: ci-relay
 base_branch: personal-main
 grace_minutes: 45
 ack_window_hours: 12
-policy_version: v3
+policy_version: v4
 
 independent_reviewer: chatgpt-codex-connector[bot]
 authenticated_ack_login: chatgpt-codex-connector[bot]

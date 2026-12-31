@@ -20,7 +20,7 @@ pilot_label: ci-relay
 base_branch: personal-main
 grace_minutes: 45
 ack_window_hours: 12
-policy_version: v3
+policy_version: v4
 independent_reviewer: chatgpt-codex-connector[bot]
 authenticated_ack_login: chatgpt-codex-connector[bot]
 wake_handle: codex
@@ -84,9 +84,16 @@ def generation(
     status: str = "PASSED",
     nonce: str = "abcd1234",
     started: str = "2026-12-31T19:20:00Z",
+    policy: str = "v4",
+    evidence: str | None = None,
 ) -> relay.Generation:
     return relay.Generation(
-        key=relay.generation_key(reviewer, status, "v3"),
+        key=relay.generation_key(
+            reviewer,
+            status,
+            policy,
+            evidence if evidence is not None else relay.evidence_token([run()], status),
+        ),
         nonce=nonce,
         started=started,
         reviewer=reviewer,
@@ -102,9 +109,18 @@ def bot_notice(
     created: str = "2026-12-31T19:20:00Z",
     started: str | None = None,
     nonce: str = "abcd1234",
+    policy: str = "v4",
+    evidence: str | None = None,
     body_extra: str = "",
 ) -> dict:
-    gen = generation(reviewer=reviewer, status=status, nonce=nonce, started=started or created)
+    gen = generation(
+        reviewer=reviewer,
+        status=status,
+        nonce=nonce,
+        started=started or created,
+        policy=policy,
+        evidence=evidence,
+    )
     return {
         "id": 1,
         "user": {"login": "github-actions[bot]"},
@@ -126,11 +142,23 @@ class MappingTests(unittest.TestCase):
 
 
 class ReviewerTests(unittest.TestCase):
-    def test_requested_reviewer_wins_if_not_author(self) -> None:
+    def test_unverified_requested_reviewer_is_ignored(self) -> None:
         self.assertEqual(
             relay.resolve_independent_reviewer(pr(reviewers=["octocat"]), MAPPING),
-            "octocat",
+            "chatgpt-codex-connector[bot]",
         )
+        self.assertIsNone(relay.authenticated_login_for("octocat", MAPPING))
+
+    def test_owner_login_is_not_an_authenticated_route(self) -> None:
+        self.assertIsNone(relay.authenticated_login_for("starwolf0007", MAPPING))
+        owner_mapping = relay.parse_mapping(
+            """
+independent_reviewer: starwolf0007
+authenticated_ack_login: starwolf0007
+"""
+        )
+        self.assertIsNone(relay.authenticated_login_for("starwolf0007", owner_mapping))
+        self.assertEqual(relay.recipient_for("PASSED", pr(), owner_mapping), "BLOCKED")
 
     def test_assignee_is_ignored(self) -> None:
         self.assertEqual(
@@ -328,7 +356,7 @@ class MarkerAndAckTests(unittest.TestCase):
             {
                 "user": {"login": "chatgpt-codex-connector[bot]"},
                 "created_at": "2026-12-31T19:10:00Z",
-                "body": "ack 519aa58",
+                "body": "ack 519aa58 abcd1234",
             },
         ]
         self.assertEqual(self.pickup(comments, notice=notice), "pending")
@@ -340,7 +368,7 @@ class MarkerAndAckTests(unittest.TestCase):
             {
                 "user": {"login": "chatgpt-codex-connector[bot]"},
                 "created_at": "2026-12-31T19:30:00Z",
-                "body": "ack 519aa58",
+                "body": "ack 519aa58 abcd1234",
             },
         ]
         self.assertEqual(self.pickup(comments, notice=notice), "acked")
@@ -372,7 +400,7 @@ class MarkerAndAckTests(unittest.TestCase):
         early_b_ack = {
             "user": {"login": "chatgpt-codex-connector[bot]"},
             "created_at": "2026-12-31T19:10:00Z",
-            "body": "ack 519aa58",
+            "body": "ack 519aa58 abcd1234",
         }
         reassigned = bot_notice(
             reviewer="chatgpt-codex-connector[bot]",
@@ -392,7 +420,7 @@ class MarkerAndAckTests(unittest.TestCase):
         early_ack = {
             "user": {"login": "chatgpt-codex-connector[bot]"},
             "created_at": "2026-12-31T19:10:00Z",
-            "body": "ack 519aa58",
+            "body": "ack 519aa58 abcd1234",
         }
         passed = bot_notice(
             status="PASSED",
@@ -408,7 +436,7 @@ class MarkerAndAckTests(unittest.TestCase):
         a_ack = {
             "user": {"login": "octocat"},
             "created_at": "2026-12-31T19:05:00Z",
-            "body": "ack 519aa58",
+            "body": "ack 519aa58 abcd1234",
         }
         back_to_a = bot_notice(
             reviewer="octocat",
@@ -444,7 +472,8 @@ authenticated_ack_login: octocat
             existing,
             reviewer="chatgpt-codex-connector[bot]",
             status="PASSED",
-            policy="v3",
+            policy="v4",
+            evidence=relay.evidence_token([run()], "PASSED"),
             now=NOW,
         )
         self.assertEqual(kept.nonce, "keepme01")
@@ -456,7 +485,8 @@ authenticated_ack_login: octocat
             existing,
             reviewer="chatgpt-codex-connector[bot]",
             status="PASSED",
-            policy="v3",
+            policy="v4",
+            evidence=relay.evidence_token([run()], "PASSED"),
             now=NOW,
         )
         self.assertNotEqual(fresh.nonce, "oldnonce")
@@ -469,7 +499,7 @@ authenticated_ack_login: octocat
             {
                 "user": {"login": "octocat"},
                 "created_at": "2026-12-31T19:30:00Z",
-                "body": "ack 519aa58",
+                "body": "ack 519aa58 abcd1234",
             },
         ]
         self.assertEqual(
@@ -484,7 +514,7 @@ authenticated_ack_login: octocat
             {
                 "user": {"login": "chatgpt-codex-connector[bot]"},
                 "created_at": "2026-12-31T19:30:00Z",
-                "body": "ack 519aa58",
+                "body": "ack 519aa58 abcd1234",
             },
         ]
         self.assertEqual(self.pickup(comments, notice=notice, status="FAILED"), "n/a")
@@ -500,6 +530,50 @@ authenticated_ack_login: octocat
     def test_missing_authenticated_route_is_unverifiable(self) -> None:
         notice = bot_notice(reviewer="codex")
         self.assertEqual(self.pickup([notice], reviewer="codex", notice=notice), "unverifiable")
+
+    def test_bot_sha_mention_without_ack_is_rejected(self) -> None:
+        notice = bot_notice(started="2026-12-31T19:20:00Z")
+        comments = [
+            notice,
+            {
+                "user": {"login": "chatgpt-codex-connector[bot]"},
+                "created_at": "2026-12-31T19:30:00Z",
+                "body": f"Looking at {SHA} now",
+            },
+        ]
+        self.assertEqual(self.pickup(comments, notice=notice), "pending")
+        self.assertFalse(
+            relay.comment_picks_up(
+                comments[1],
+                SHA,
+                "chatgpt-codex-connector[bot]",
+                "abcd1234",
+            )
+        )
+
+    def test_owner_and_unrelated_acks_are_rejected(self) -> None:
+        notice = bot_notice(started="2026-12-31T19:20:00Z")
+        owner = {
+            "user": {"login": "starwolf0007"},
+            "created_at": "2026-12-31T19:30:00Z",
+            "body": "ack 519aa58 abcd1234",
+        }
+        unrelated = {
+            "user": {"login": "octocat"},
+            "created_at": "2026-12-31T19:31:00Z",
+            "body": "ack 519aa58 abcd1234",
+        }
+        self.assertEqual(self.pickup([notice, owner], notice=notice), "pending")
+        self.assertEqual(self.pickup([notice, unrelated], notice=notice), "pending")
+
+    def test_late_ack_with_old_nonce_is_rejected(self) -> None:
+        notice = bot_notice(started="2026-12-31T19:40:00Z", nonce="newnonce")
+        late = {
+            "user": {"login": "chatgpt-codex-connector[bot]"},
+            "created_at": "2026-12-31T19:50:00Z",
+            "body": "ack 519aa58 oldnonce",
+        }
+        self.assertEqual(self.pickup([notice, late], notice=notice), "pending")
 
 
 class NoticeTests(unittest.TestCase):
@@ -519,8 +593,10 @@ class NoticeTests(unittest.TestCase):
         self.assertIn("a6f424fcb3f308dbab81e05683a448be6e21c4a0", body)
         self.assertIn("tested_revision=" + SHA, body)
         self.assertIn("@chatgpt-codex-connector[bot]", body)
+        self.assertIn("Wake: BLOCKED", body)
         self.assertIn("mention is not proof of receipt", body)
         self.assertIn("nonce=`abcd1234`", body)
+        self.assertIn("ack 519aa58 abcd1234", body)
 
     def test_missing_notice_is_not_a_pass(self) -> None:
         body = relay.render_notice(
@@ -556,6 +632,7 @@ class NoticeTests(unittest.TestCase):
 
 class FakeGitHub:
     def __init__(self) -> None:
+        self.repo = "starwolf0007/InkCurl"
         self.pr = pr()
         self.comments: list[dict] = []
         self.reviews: list[dict] = []
@@ -692,7 +769,7 @@ class PublishTests(unittest.TestCase):
         event = {
             "issue": {"number": 155, "pull_request": {"url": "https://api.github.com/repos/starwolf0007/InkCurl/pulls/155"}},
             "comment": {
-                "body": "ack 519aa58",
+                "body": "ack 519aa58 abcd1234",
                 "created_at": "2026-12-31T19:30:00Z",
                 "user": {"login": "chatgpt-codex-connector[bot]"},
             },
@@ -700,6 +777,70 @@ class PublishTests(unittest.TestCase):
         result = relay.handle_ack_comment(gh, event, MAPPING, dry_run=False)
         self.assertIn("no relay notice", result)
         self.assertEqual(gh.upserts, 0)
+
+    def test_policy_only_change_starts_pending(self) -> None:
+        gh = FakeGitHub()
+        evidence = relay.evidence_token([run()], "PASSED")
+        notice = bot_notice(
+            started="2026-12-31T19:20:00Z",
+            nonce="v3nonce1",
+            policy="v3",
+            evidence=evidence,
+        )
+        gh.comments = [
+            notice,
+            {
+                "user": {"login": "chatgpt-codex-connector[bot]"},
+                "created_at": "2026-12-31T19:30:00Z",
+                "body": "ack 519aa58 v3nonce1",
+            },
+        ]
+        built = relay.build_notice_for_pr(gh, pr(), MAPPING, now=NOW)
+        self.assertEqual(built.status, "PASSED")
+        self.assertIn("Pickup: Waiting", built.body)
+        self.assertNotIn("Pickup verified", built.body)
+        self.assertNotEqual(built.generation.nonce, "v3nonce1")
+        self.assertIn("|v4|", built.generation.key)
+
+    def test_same_head_new_evidence_starts_pending(self) -> None:
+        gh = FakeGitHub()
+        old_run = run()
+        notice = bot_notice(
+            started="2026-12-31T19:20:00Z",
+            nonce="run1nonce",
+            evidence=relay.evidence_token([old_run], "PASSED"),
+        )
+        gh.comments = [
+            notice,
+            {
+                "user": {"login": "chatgpt-codex-connector[bot]"},
+                "created_at": "2026-12-31T19:30:00Z",
+                "body": "ack 519aa58 run1nonce",
+            },
+        ]
+        newer = run(updated="2026-12-31T19:50:00Z")
+        newer["id"] = 2
+        gh.runs = relay.RunLookup(ok=True, runs=[newer])
+        built = relay.build_notice_for_pr(gh, pr(), MAPPING, now=NOW)
+        self.assertEqual(built.status, "PASSED")
+        self.assertIn("Pickup: Waiting", built.body)
+        self.assertNotEqual(built.generation.nonce, "run1nonce")
+        self.assertIn("2:", built.generation.key)
+
+    def test_unverified_route_blocks_passed_status(self) -> None:
+        gh = FakeGitHub()
+        mapping = relay.parse_mapping(
+            """
+independent_reviewer: starwolf0007
+authenticated_ack_login: starwolf0007
+policy_version: v4
+"""
+        )
+        built = relay.build_notice_for_pr(gh, pr(), mapping, now=NOW)
+        self.assertEqual(built.status, "BLOCKED")
+        self.assertIn("UNVERIFIABLE", built.body)
+        self.assertNotIn("@starwolf0007", built.body)
+        self.assertNotIn("@octocat", built.body)
 
 
 class FileTests(unittest.TestCase):
@@ -709,6 +850,7 @@ class FileTests(unittest.TestCase):
         self.assertEqual(mapping.independent_reviewer, "chatgpt-codex-connector[bot]")
         self.assertEqual(mapping.authenticated_ack_login, "chatgpt-codex-connector[bot]")
         self.assertEqual(mapping.pilot_label, "ci-relay")
+        self.assertEqual(mapping.policy_version, "v4")
         text = path.read_text(encoding="utf-8")
         self.assertNotIn("fallback_reviewer", text)
         self.assertNotRegex(text, r"(?m)^fallback_reviewer:")
