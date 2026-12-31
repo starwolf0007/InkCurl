@@ -13,5 +13,8 @@ build
 keystore.properties
 local.properties
 
+# Generated synthetic reader-perf fixtures (not committed)
+tools/reader-perf/fixtures/
+
 # macOS specific files
 .DS_Store
