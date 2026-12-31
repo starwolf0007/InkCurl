@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Unit tests for the CI relay mapping, status, identity, and ack rules."""
+"""Unit tests for the CI relay mapping, status, identity, generation, and ack rules."""
 
 from __future__ import annotations
 
+import io
 import unittest
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -18,9 +20,10 @@ pilot_label: ci-relay
 base_branch: personal-main
 grace_minutes: 45
 ack_window_hours: 12
+policy_version: v3
 independent_reviewer: chatgpt-codex-connector[bot]
+authenticated_ack_login: chatgpt-codex-connector[bot]
 wake_handle: codex
-fallback_reviewer: starwolf0007
 coordinator: Remy
 """
 )
@@ -35,11 +38,12 @@ def pr(
     assignees: list[str] | None = None,
     labels: list[str] | None = None,
     base: str = "personal-main",
+    state: str = "open",
 ) -> dict:
     return {
         "number": number,
         "html_url": f"https://github.com/starwolf0007/InkCurl/pull/{number}",
-        "state": "open",
+        "state": state,
         "user": {"login": author},
         "head": {"sha": sha, "ref": "cursor/ci-relay-pilot-82af"},
         "base": {"ref": base, "sha": "a6f424fcb3f308dbab81e05683a448be6e21c4a0"},
@@ -55,10 +59,12 @@ def run(
     status: str = "completed",
     conclusion: str | None = "success",
     sha: str = SHA,
+    tested_sha: str | None = SHA,
     event: str = "pull_request",
     updated: str = "2026-12-31T19:10:00Z",
 ) -> dict:
-    return {
+    payload = {
+        "id": 1,
         "status": status,
         "conclusion": conclusion,
         "head_sha": sha,
@@ -67,30 +73,56 @@ def run(
         "updated_at": updated,
         "created_at": updated,
     }
+    if tested_sha is not None:
+        payload["tested_sha"] = tested_sha
+    return payload
+
+
+def generation(
+    *,
+    reviewer: str = "chatgpt-codex-connector[bot]",
+    status: str = "PASSED",
+    nonce: str = "abcd1234",
+    started: str = "2026-12-31T19:20:00Z",
+) -> relay.Generation:
+    return relay.Generation(
+        key=relay.generation_key(reviewer, status, "v3"),
+        nonce=nonce,
+        started=started,
+        reviewer=reviewer,
+        status=status,
+    )
 
 
 def bot_notice(
     *,
     sha: str = SHA,
     reviewer: str = "chatgpt-codex-connector[bot]",
+    status: str = "PASSED",
     created: str = "2026-12-31T19:20:00Z",
+    started: str | None = None,
+    nonce: str = "abcd1234",
     body_extra: str = "",
 ) -> dict:
+    gen = generation(reviewer=reviewer, status=status, nonce=nonce, started=started or created)
     return {
         "id": 1,
         "user": {"login": "github-actions[bot]"},
         "created_at": created,
-        "body": relay.marker(155, sha, reviewer) + "\n" + body_extra,
+        "updated_at": created,
+        "body": relay.marker(155, sha, reviewer, status=status, generation=gen) + "\n" + body_extra,
     }
 
 
 class MappingTests(unittest.TestCase):
     def test_parse_mapping_reads_pilot_fields(self) -> None:
         self.assertEqual(MAPPING.independent_reviewer, "chatgpt-codex-connector[bot]")
+        self.assertEqual(MAPPING.authenticated_ack_login, "chatgpt-codex-connector[bot]")
         self.assertEqual(MAPPING.wake_handle, "codex")
         self.assertEqual(MAPPING.grace_minutes, 45)
         self.assertEqual(MAPPING.ack_window_hours, 12)
         self.assertEqual(MAPPING.pilot_label, "ci-relay")
+        self.assertFalse(hasattr(MAPPING, "fallback_reviewer") and getattr(MAPPING, "fallback_reviewer", None))
 
 
 class ReviewerTests(unittest.TestCase):
@@ -107,9 +139,17 @@ class ReviewerTests(unittest.TestCase):
         )
 
     def test_author_cannot_be_the_independent_reviewer(self) -> None:
-        self.assertEqual(
+        self.assertIsNone(
             relay.resolve_independent_reviewer(
                 pr(author="chatgpt-codex-connector[bot]", reviewers=["chatgpt-codex-connector[bot]"]),
+                MAPPING,
+            )
+        )
+
+    def test_no_owner_account_fallback(self) -> None:
+        self.assertNotEqual(
+            relay.resolve_independent_reviewer(
+                pr(author="chatgpt-codex-connector[bot]"),
                 MAPPING,
             ),
             "starwolf0007",
@@ -125,6 +165,13 @@ class ReviewerTests(unittest.TestCase):
     def test_passed_routes_to_independent_reviewer(self) -> None:
         self.assertEqual(
             relay.recipient_for("PASSED", pr(), MAPPING),
+            "chatgpt-codex-connector[bot]",
+        )
+
+    def test_wake_handle_is_not_an_authenticated_login(self) -> None:
+        self.assertIsNone(relay.authenticated_login_for("codex", MAPPING))
+        self.assertEqual(
+            relay.authenticated_login_for("chatgpt-codex-connector[bot]", MAPPING),
             "chatgpt-codex-connector[bot]",
         )
 
@@ -147,12 +194,26 @@ class StatusTests(unittest.TestCase):
             expected_head=SHA,
         )
 
-    def test_success_is_passed(self) -> None:
+    def test_success_with_tested_revision_is_passed(self) -> None:
         status, _runs, reason = self.classify(relay.RunLookup(ok=True, runs=[run()]))
         self.assertEqual(status, "PASSED")
         self.assertIn(SHA, reason)
 
-    def test_failure_is_failed(self) -> None:
+    def test_legacy_success_without_tested_revision_is_unknown(self) -> None:
+        status, _runs, reason = self.classify(
+            relay.RunLookup(ok=True, runs=[run(tested_sha=None)])
+        )
+        self.assertEqual(status, "UNKNOWN")
+        self.assertIn("no tested-revision proof", reason)
+
+    def test_tested_revision_mismatch_is_unknown(self) -> None:
+        status, _runs, reason = self.classify(
+            relay.RunLookup(ok=True, runs=[run(tested_sha=OTHER)])
+        )
+        self.assertEqual(status, "UNKNOWN")
+        self.assertIn("does not match", reason)
+
+    def test_failure_with_tested_revision_is_failed(self) -> None:
         status, _runs, _reason = self.classify(
             relay.RunLookup(ok=True, runs=[run(conclusion="failure")])
         )
@@ -195,15 +256,34 @@ class StatusTests(unittest.TestCase):
         )
         self.assertIsNone(status)
 
-    def test_run_for_other_sha_is_unknown(self) -> None:
-        status, _runs, reason = self.classify(
-            relay.RunLookup(ok=True, runs=[run(sha=OTHER)])
-        )
-        self.assertEqual(status, "UNKNOWN")
-        self.assertIn("does not match", reason)
+    def test_parse_tested_revision_accepts_only_sha(self) -> None:
+        self.assertEqual(relay.parse_tested_revision(SHA.encode() + b"\n"), SHA)
+        self.assertIsNone(relay.parse_tested_revision(b"not-a-sha\n"))
+        self.assertIsNone(relay.parse_tested_revision(b"#!/bin/sh\necho pwned\n"))
+
+    def test_zip_extract_reads_only_revision_file(self) -> None:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("tested-revision.txt", SHA + "\n")
+            archive.writestr("evil.sh", "#!/bin/sh\necho pwned\n")
+        self.assertEqual(relay.extract_tested_revision_from_zip(buffer.getvalue()), SHA)
 
 
 class MarkerAndAckTests(unittest.TestCase):
+    def pickup(self, comments, *, reviewer="chatgpt-codex-connector[bot]", notice=None, status="PASSED", reviews=None, review_comments=None):
+        return relay.current_pickup(
+            comments,
+            head_sha=SHA,
+            reviewer=reviewer,
+            notice_comment=notice if notice is not None else comments[0],
+            now=NOW,
+            ack_window_hours=12,
+            status=status,
+            mapping=MAPPING,
+            reviews=reviews,
+            review_comments=review_comments,
+        )
+
     def test_legacy_bot_marker_without_reviewer_is_still_owned(self) -> None:
         legacy = {
             "id": 3,
@@ -228,7 +308,7 @@ class MarkerAndAckTests(unittest.TestCase):
     def test_author_ack_is_rejected(self) -> None:
         self.assertFalse(relay.commenter_may_ack("cursor[bot]", "chatgpt-codex-connector[bot]"))
 
-    def test_assignee_ack_is_rejected(self) -> None:
+    def test_shared_owner_account_ack_is_rejected(self) -> None:
         self.assertFalse(relay.commenter_may_ack("starwolf0007", "chatgpt-codex-connector[bot]"))
 
     def test_wake_handle_is_not_an_ack_identity(self) -> None:
@@ -241,106 +321,189 @@ class MarkerAndAckTests(unittest.TestCase):
             )
         )
 
-    def test_ack_before_notice_is_ignored(self) -> None:
+    def test_ack_before_generation_is_ignored(self) -> None:
+        notice = bot_notice(created="2026-12-31T19:00:00Z", started="2026-12-31T19:20:00Z")
         comments = [
+            notice,
             {
                 "user": {"login": "chatgpt-codex-connector[bot]"},
-                "created_at": "2026-12-31T19:00:00Z",
+                "created_at": "2026-12-31T19:10:00Z",
                 "body": "ack 519aa58",
             },
-            bot_notice(created="2026-12-31T19:20:00Z"),
         ]
-        pickup = relay.current_pickup(
-            comments,
-            head_sha=SHA,
-            reviewer="chatgpt-codex-connector[bot]",
-            notice_comment=comments[1],
-            now=NOW,
-            ack_window_hours=12,
-            status="PASSED",
-        )
-        self.assertEqual(pickup, "pending")
+        self.assertEqual(self.pickup(comments, notice=notice), "pending")
 
-    def test_ack_after_notice_is_verified(self) -> None:
+    def test_ack_after_generation_is_verified(self) -> None:
+        notice = bot_notice(started="2026-12-31T19:20:00Z")
         comments = [
-            bot_notice(created="2026-12-31T19:20:00Z"),
+            notice,
             {
                 "user": {"login": "chatgpt-codex-connector[bot]"},
                 "created_at": "2026-12-31T19:30:00Z",
                 "body": "ack 519aa58",
             },
         ]
-        pickup = relay.current_pickup(
-            comments,
-            head_sha=SHA,
+        self.assertEqual(self.pickup(comments, notice=notice), "acked")
+
+    def test_review_from_bot_on_exact_head_is_pickup(self) -> None:
+        notice = bot_notice(started="2026-12-31T19:20:00Z")
+        reviews = [
+            {
+                "user": {"login": "chatgpt-codex-connector[bot]"},
+                "submitted_at": "2026-12-31T19:40:00Z",
+                "commit_id": SHA,
+            }
+        ]
+        self.assertEqual(self.pickup([notice], notice=notice, reviews=reviews), "acked")
+
+    def test_review_on_other_commit_is_not_pickup(self) -> None:
+        notice = bot_notice(started="2026-12-31T19:20:00Z")
+        reviews = [
+            {
+                "user": {"login": "chatgpt-codex-connector[bot]"},
+                "submitted_at": "2026-12-31T19:40:00Z",
+                "commit_id": OTHER,
+            }
+        ]
+        self.assertEqual(self.pickup([notice], notice=notice, reviews=reviews), "pending")
+
+    def test_b_ack_before_assignment_does_not_survive_reassignment(self) -> None:
+        first = bot_notice(reviewer="octocat", started="2026-12-31T19:00:00Z", nonce="aaaa1111")
+        early_b_ack = {
+            "user": {"login": "chatgpt-codex-connector[bot]"},
+            "created_at": "2026-12-31T19:10:00Z",
+            "body": "ack 519aa58",
+        }
+        reassigned = bot_notice(
             reviewer="chatgpt-codex-connector[bot]",
-            notice_comment=comments[0],
+            created="2026-12-31T19:00:00Z",
+            started="2026-12-31T19:20:00Z",
+            nonce="bbbb2222",
+        )
+        comments = [reassigned, early_b_ack]
+        self.assertEqual(self.pickup(comments, notice=reassigned), "pending")
+        self.assertNotEqual(
+            relay.marker_generation(first).nonce,
+            relay.marker_generation(reassigned).nonce,
+        )
+
+    def test_pre_pass_ack_does_not_count_after_later_pass(self) -> None:
+        failed = bot_notice(status="FAILED", started="2026-12-31T19:00:00Z", nonce="ffff0000")
+        early_ack = {
+            "user": {"login": "chatgpt-codex-connector[bot]"},
+            "created_at": "2026-12-31T19:10:00Z",
+            "body": "ack 519aa58",
+        }
+        passed = bot_notice(
+            status="PASSED",
+            created="2026-12-31T19:00:00Z",
+            started="2026-12-31T19:25:00Z",
+            nonce="pppp1111",
+        )
+        self.assertEqual(self.pickup([failed, early_ack], notice=failed, status="FAILED"), "n/a")
+        self.assertEqual(self.pickup([passed, early_ack], notice=passed), "pending")
+
+    def test_a_to_b_to_a_invalidates_first_a_ack(self) -> None:
+        first_a = bot_notice(reviewer="octocat", started="2026-12-31T19:00:00Z", nonce="a1")
+        a_ack = {
+            "user": {"login": "octocat"},
+            "created_at": "2026-12-31T19:05:00Z",
+            "body": "ack 519aa58",
+        }
+        back_to_a = bot_notice(
+            reviewer="octocat",
+            created="2026-12-31T19:00:00Z",
+            started="2026-12-31T19:30:00Z",
+            nonce="a2",
+        )
+        mapping = relay.parse_mapping(
+            """
+independent_reviewer: octocat
+authenticated_ack_login: octocat
+"""
+        )
+        pickup = relay.current_pickup(
+            [back_to_a, a_ack],
+            head_sha=SHA,
+            reviewer="octocat",
+            notice_comment=back_to_a,
             now=NOW,
             ack_window_hours=12,
             status="PASSED",
+            mapping=mapping,
         )
-        self.assertEqual(pickup, "acked")
+        self.assertEqual(pickup, "pending")
+        self.assertNotEqual(
+            relay.marker_generation(first_a).nonce,
+            relay.marker_generation(back_to_a).nonce,
+        )
+
+    def test_routine_refresh_keeps_generation(self) -> None:
+        existing = bot_notice(started="2026-12-31T19:20:00Z", nonce="keepme01")
+        kept = relay.resolve_generation(
+            existing,
+            reviewer="chatgpt-codex-connector[bot]",
+            status="PASSED",
+            policy="v3",
+            now=NOW,
+        )
+        self.assertEqual(kept.nonce, "keepme01")
+        self.assertEqual(kept.started, "2026-12-31T19:20:00Z")
+
+    def test_status_change_mints_new_generation(self) -> None:
+        existing = bot_notice(status="FAILED", started="2026-12-31T19:20:00Z", nonce="oldnonce")
+        fresh = relay.resolve_generation(
+            existing,
+            reviewer="chatgpt-codex-connector[bot]",
+            status="PASSED",
+            policy="v3",
+            now=NOW,
+        )
+        self.assertNotEqual(fresh.nonce, "oldnonce")
+        self.assertEqual(fresh.started, "2026-12-31T20:00:00Z")
 
     def test_changed_reviewer_invalidates_old_ack(self) -> None:
+        notice = bot_notice(reviewer="octocat", started="2026-12-31T19:20:00Z")
         comments = [
-            bot_notice(reviewer="octocat", created="2026-12-31T19:20:00Z"),
+            notice,
             {
                 "user": {"login": "octocat"},
                 "created_at": "2026-12-31T19:30:00Z",
                 "body": "ack 519aa58",
             },
         ]
-        pickup = relay.current_pickup(
-            comments,
-            head_sha=SHA,
-            reviewer="chatgpt-codex-connector[bot]",
-            notice_comment=comments[0],
-            now=NOW,
-            ack_window_hours=12,
-            status="PASSED",
+        self.assertEqual(
+            self.pickup(comments, reviewer="chatgpt-codex-connector[bot]", notice=notice),
+            "pending",
         )
-        self.assertEqual(pickup, "pending")
 
     def test_failed_status_does_not_request_or_honor_pickup(self) -> None:
+        notice = bot_notice(status="FAILED")
         comments = [
-            bot_notice(),
+            notice,
             {
                 "user": {"login": "chatgpt-codex-connector[bot]"},
                 "created_at": "2026-12-31T19:30:00Z",
                 "body": "ack 519aa58",
             },
         ]
-        pickup = relay.current_pickup(
-            comments,
-            head_sha=SHA,
-            reviewer="chatgpt-codex-connector[bot]",
-            notice_comment=comments[0],
-            now=NOW,
-            ack_window_hours=12,
-            status="FAILED",
-        )
-        self.assertEqual(pickup, "n/a")
+        self.assertEqual(self.pickup(comments, notice=notice, status="FAILED"), "n/a")
         gate = relay.next_gate("FAILED", "acked", "cursor[bot]", "Remy")
         self.assertIn("verified", gate.lower())
         self.assertIn("fix and push", gate.lower())
         self.assertNotIn("review can proceed", gate.lower())
 
-    def test_unacked_after_window(self) -> None:
-        comments = [bot_notice(created="2026-12-31T07:00:00Z")]
-        pickup = relay.current_pickup(
-            comments,
-            head_sha=SHA,
-            reviewer="chatgpt-codex-connector[bot]",
-            notice_comment=comments[0],
-            now=NOW,
-            ack_window_hours=12,
-            status="PASSED",
-        )
-        self.assertEqual(pickup, "unacked")
+    def test_unacked_after_window_uses_generation_start(self) -> None:
+        notice = bot_notice(created="2026-12-31T06:00:00Z", started="2026-12-31T07:00:00Z")
+        self.assertEqual(self.pickup([notice], notice=notice), "unacked")
+
+    def test_missing_authenticated_route_is_unverifiable(self) -> None:
+        notice = bot_notice(reviewer="codex")
+        self.assertEqual(self.pickup([notice], reviewer="codex", notice=notice), "unverifiable")
 
 
 class NoticeTests(unittest.TestCase):
-    def test_notice_records_head_base_and_run_sha(self) -> None:
+    def test_notice_records_head_base_tested_revision_and_generation(self) -> None:
         body = relay.render_notice(
             pr=pr(),
             status="PASSED",
@@ -350,13 +513,14 @@ class NoticeTests(unittest.TestCase):
             pickup="pending",
             reason="latest completed run succeeded",
             mapping=MAPPING,
+            generation=generation(),
         )
         self.assertIn(SHA, body)
         self.assertIn("a6f424fcb3f308dbab81e05683a448be6e21c4a0", body)
-        self.assertIn("run head_sha=" + SHA, body)
-        self.assertIn("@codex", body)
+        self.assertIn("tested_revision=" + SHA, body)
+        self.assertIn("@chatgpt-codex-connector[bot]", body)
         self.assertIn("mention is not proof of receipt", body)
-        self.assertIn("<!-- ci-relay pr=155 sha=" + SHA, body)
+        self.assertIn("nonce=`abcd1234`", body)
 
     def test_missing_notice_is_not_a_pass(self) -> None:
         body = relay.render_notice(
@@ -368,16 +532,34 @@ class NoticeTests(unittest.TestCase):
             pickup="n/a",
             reason="no Unit Tests run",
             mapping=MAPPING,
+            generation=generation(status="MISSING"),
         )
         self.assertIn("**MISSING**", body)
         self.assertIn("not a pass", body.lower())
         self.assertIn("Remy", body)
+
+    def test_blocked_notice_says_unverifiable(self) -> None:
+        body = relay.render_notice(
+            pr=pr(author="chatgpt-codex-connector[bot]"),
+            status="BLOCKED",
+            runs=[run()],
+            reviewer="",
+            recipient="Remy",
+            pickup="unverifiable",
+            reason="no independent reviewer",
+            mapping=MAPPING,
+            generation=generation(reviewer="none", status="BLOCKED"),
+        )
+        self.assertIn("**BLOCKED**", body)
+        self.assertIn("UNVERIFIABLE", body)
 
 
 class FakeGitHub:
     def __init__(self) -> None:
         self.pr = pr()
         self.comments: list[dict] = []
+        self.reviews: list[dict] = []
+        self.review_comments: list[dict] = []
         self.deleted: list[int] = []
         self.labels: set[str] = set()
         self.runs = relay.RunLookup(ok=True, runs=[run()])
@@ -396,7 +578,13 @@ class FakeGitHub:
     def list_comments(self, number: int) -> list[dict]:
         return list(self.comments)
 
-    def request(self, method: str, path: str, payload=None, query=None):
+    def list_reviews(self, number: int) -> list[dict]:
+        return list(self.reviews)
+
+    def list_review_comments(self, number: int) -> list[dict]:
+        return list(self.review_comments)
+
+    def request(self, method: str, path: str, payload=None, query=None, raw=False):
         if path.endswith("/commits/" + SHA):
             return {"commit": {"committer": {"date": "2026-12-31T19:00:00Z"}}}
         raise relay.LookupError_(path)
@@ -457,12 +645,47 @@ class PublishTests(unittest.TestCase):
         self.assertIn("head changed", result)
         self.assertEqual(gh.upserts, 0)
 
+    def test_opt_in_removed_skips_publish(self) -> None:
+        gh = FakeGitHub()
+        notice = relay.Notice(
+            pr_number=155,
+            head_sha=SHA,
+            stage="ci",
+            status="PASSED",
+            reviewer="chatgpt-codex-connector[bot]",
+            recipient="chatgpt-codex-connector[bot]",
+            body="notice",
+        )
+        gh.pr = pr(labels=[])
+        result = relay.apply_notice(gh, pr(), notice, MAPPING, dry_run=False)
+        self.assertIn("opted in", result)
+        self.assertEqual(gh.upserts, 0)
+
     def test_new_head_clears_stale_labels(self) -> None:
         gh = FakeGitHub()
         gh.labels = {"ci-relay:acked"}
         gh.comments = [bot_notice(sha=OTHER)]
-        relay.clear_stale_labels(gh, pr(), SHA, dry_run=False)
+        relay.clear_stale_labels(gh, pr(), SHA, MAPPING, dry_run=False)
         self.assertNotIn("ci-relay:acked", gh.labels)
+
+    def test_pending_new_head_clears_stale_labels(self) -> None:
+        gh = FakeGitHub()
+        gh.labels = {"ci-relay:acked", "ci-relay:unacked"}
+        gh.comments = [bot_notice(sha=OTHER)]
+        notice = relay.Notice(
+            pr_number=155,
+            head_sha=SHA,
+            stage="ci",
+            status="PENDING",
+            reviewer="chatgpt-codex-connector[bot]",
+            recipient="chatgpt-codex-connector[bot]",
+            body="",
+            skip_reason="unit tests still running",
+        )
+        result = relay.apply_notice(gh, pr(), notice, MAPPING, dry_run=False)
+        self.assertIn("skip", result)
+        self.assertNotIn("ci-relay:acked", gh.labels)
+        self.assertNotIn("ci-relay:unacked", gh.labels)
 
     def test_ack_without_notice_is_ignored(self) -> None:
         gh = FakeGitHub()
@@ -484,7 +707,12 @@ class FileTests(unittest.TestCase):
         path = Path(__file__).with_name("reviewers.yml")
         mapping = relay.load_mapping(str(path))
         self.assertEqual(mapping.independent_reviewer, "chatgpt-codex-connector[bot]")
+        self.assertEqual(mapping.authenticated_ack_login, "chatgpt-codex-connector[bot]")
         self.assertEqual(mapping.pilot_label, "ci-relay")
+        text = path.read_text(encoding="utf-8")
+        self.assertNotIn("fallback_reviewer", text)
+        self.assertNotRegex(text, r"(?m)^fallback_reviewer:")
+        self.assertNotRegex(text, r"(?m)^independent_reviewer:\s*starwolf0007\s*$")
 
 
 if __name__ == "__main__":

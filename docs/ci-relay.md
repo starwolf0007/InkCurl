@@ -2,7 +2,7 @@
 
 Issue: [#154](https://github.com/starwolf0007/InkCurl/issues/154)
 
-When Unit Tests finish on an opted-in pull-request head, this pilot posts **one** reviewer notice for that PR + head SHA and then checks whether the independent reviewer picked it up. Passes, failures, and missing checks all produce a notice. A missing check is **not** a pass. A failed or empty lookup is **UNKNOWN**, never passed.
+When Unit Tests finish on an opted-in pull-request head, this pilot posts **one** reviewer notice for that PR + head SHA and then checks whether the independent reviewer picked it up. Passes, failures, and missing checks all produce a notice. A missing check is **not** a pass. A failed or empty lookup is **UNKNOWN**, never passed. A completed run without tested-revision proof is also **UNKNOWN**.
 
 ## What runs
 
@@ -10,13 +10,15 @@ When Unit Tests finish on an opted-in pull-request head, this pilot posts **one*
 | --- | --- | --- |
 | [CI Relay](../.github/workflows/ci-relay.yml) | `Unit Tests` `workflow_run` completed | Yes, from the default branch |
 | CI Relay | Hourly schedule (`17 * * * *`) | Yes, opted-in open PRs only |
-| CI Relay | `issue_comment` created | Yes, only to verify `ack <short-sha>` |
+| CI Relay | `issue_comment` created | Yes, to verify authenticated pickup |
 | CI Relay | `workflow_dispatch` | Dry-run by default |
 | [CI Relay Check](../.github/workflows/ci-relay-check.yml) | `pull_request` when relay files change | No. Read-only unit tests |
 
 `workflow_run`, `schedule`, `issue_comment`, and `workflow_dispatch` always use the workflow file on the **default branch**. This repository's default branch is `personal-main`. Until this pilot is merged there, those triggers will not execute the trusted relay. The write workflow checks out `personal-main` and never runs pull-request-controlled code.
 
-Unit Tests now run on `pull_request` for any head targeting `personal-main`, including `cursor/**`. The job checks out the PR head SHA and records `git rev-parse HEAD`. Feature-branch `push` filters were removed so an allowlisted head is not built twice; `personal-main` pushes and `workflow_dispatch` remain. The Gradle suite itself is unchanged. `release.yml` and `build-apk.yml` are unchanged.
+`pull_request_review` is not a write trigger. That event would load a PR-controlled workflow. A Codex review on the exact head is detected on the next trusted sweep.
+
+Unit Tests now run on `pull_request` for any head targeting `personal-main`, including `cursor/**`. The job checks out the PR head SHA and writes `tested-revision.txt` from `git rev-parse HEAD`. Feature-branch `push` filters were removed so an allowlisted head is not built twice; `personal-main` pushes and `workflow_dispatch` remain. The Gradle suite itself is unchanged. `release.yml` and `build-apk.yml` are unchanged.
 
 ## Pilot scope
 
@@ -34,42 +36,73 @@ One recipient per notice:
 | Status | Route |
 | --- | --- |
 | `FAILED` | PR author / implementer |
-| `MISSING` or `UNKNOWN` | Coordinator (`Remy` in the mapping file) |
+| `MISSING`, `UNKNOWN`, or `BLOCKED` | Coordinator (`Remy` in the mapping file) |
 | `PASSED` | Independent reviewer |
 
 Independent reviewer selection:
 
 1. First requested reviewer who is not the PR author
 2. Else `independent_reviewer` in [`.github/ci-relay/reviewers.yml`](../.github/ci-relay/reviewers.yml) (`chatgpt-codex-connector[bot]`)
-3. Else `fallback_reviewer`, if that login is not the author
 
-Assignees are ignored. Email aliases are not used. `@codex` is a documented wake mention only. Pickup is verified only when the authenticated GitHub login comments `ack <sha>` after the notice. A mention is not proof that Codex woke or received the notice.
+There is no fallback to the owner account. If the independent reviewer is the PR author, the notice status is `BLOCKED` and pickup is `UNVERIFIABLE`.
+
+Assignees are ignored. Email aliases are not used.
+
+### Authenticated Codex route
+
+On this repository, Codex's GitHub review integration posts as its own bot login `chatgpt-codex-connector[bot]`. That login is visible on [PR #148 review comment discussion_r5093461294](https://github.com/starwolf0007/InkCurl/pull/148#discussion_r5093461294) and on Codex review summaries.
+
+Pickup for the default reviewer is verified only when that bot login, after the current generation start:
+
+- comments `ack <short-sha>`, or
+- comments a body that contains the full current head SHA, or
+- submits a pull-request review or review comment on that exact head SHA
+
+`@codex` is a wake hint only. A mention is not proof that Codex woke or received the notice. A comment posted as the shared owner account `starwolf0007` is not Codex pickup, even if the Codex app performed the action.
+
+Live wake and receipt on an opted-in PR have **not** been observed. This draft does not claim that the notice itself woke Codex.
+
+### If a reviewer has no authenticated route
+
+If the mapped reviewer is only a wake handle, a coordinator name, or another identity that cannot post as itself, the notice says pickup is `UNVERIFIABLE`. The relay does not synthesize an ack.
+
+Owner setup, if a future reviewer has no bot login:
+
+1. Create a dedicated machine account that the reviewer controls. Do not reuse `starwolf0007`.
+2. Put that account's GitHub login in `authenticated_ack_login`.
+3. Have that account comment `ack <short-sha>` or submit a review on the exact head after the notice.
+
+This pilot does not create accounts and does not add paid services.
 
 To change the mapping, edit `reviewers.yml` and open a PR. Keep reviewer values as GitHub logins, without `@`.
 
-## Notice and dedup
+## Notice, generation, and dedup
 
 The notice is a PR comment owned by `github-actions[bot]` with a hidden marker:
 
 ```text
-<!-- ci-relay pr=152 sha=<40-char-sha> stage=ci reviewer=<login> -->
+<!-- ci-relay pr=152 sha=<40-char-sha> stage=ci reviewer=<login> status=PASSED gen=<reviewer|status|policy> nonce=<nonce> started=<utc> -->
 ```
 
-The same PR + head SHA + stage updates that comment instead of posting another. Comments from other users that copy the marker are ignored. Duplicate bot markers for the same key are reconciled to the oldest comment. All relay jobs share one concurrency group. The head SHA is re-fetched before publish.
+The same PR + head SHA + stage updates that comment instead of posting another. Comments from other users that copy the marker are ignored. Duplicate bot markers for the same key are reconciled to the oldest comment. All relay jobs share one concurrency group. Before any write, the relay re-fetches the PR and checks that it is still open, still opted in, still targeting `personal-main`, still on the same head, and still assigned to the same reviewer.
 
-The body includes the PR link, full head SHA, base SHA, Unit Tests run URL(s) with each run's `head_sha` and event, status (`PASSED` / `FAILED` / `MISSING` / `UNKNOWN`), next gate, and the routed recipient.
+Pickup uses the generation in the marker, not the original comment `created_at` and not the edited `updated_at`. A routine refresh keeps the same nonce and start time. A new head, reviewer, status, or policy version mints a new nonce and start time. An ack from an earlier generation never satisfies the new one. That includes B acknowledging before being assigned, an ack on a FAILED notice that later becomes PASSED, and A→B→A.
 
-## Missing checks
+The body includes the PR link, full head SHA, base SHA, Unit Tests run URL(s) with each run's `head_sha`, `tested_revision`, and event, status (`PASSED` / `FAILED` / `MISSING` / `UNKNOWN` / `BLOCKED`), next gate, and the routed recipient.
 
-The relay looks up Unit Tests runs for the **exact** head SHA.
+## Missing checks and tested revision
+
+The relay looks up Unit Tests runs for the **exact** head SHA, then reads `tested-revision.txt` from that run's `unit-test-reports-*` artifact. It parses the first line as a 40-character SHA and does not execute artifact content.
 
 - Lookup HTTP/parse failure, or a payload without `workflow_runs`: **UNKNOWN**
 - Successful empty run lookup: reconcile commit check-runs. If that reconcile fails, or check-runs exist while the run lookup is empty: **UNKNOWN**
 - Well-formed empty lookup, no Unit Tests check-runs, still inside `grace_minutes` (default 45): no notice yet
 - Well-formed empty lookup, no Unit Tests check-runs, after the grace period: **MISSING**
-- Latest completed run succeeded and its `head_sha` matches the PR head: **PASSED**
-- Latest completed run failed, timed out, or was cancelled: **FAILED**
-- Latest completed run `head_sha` does not match the PR head: **UNKNOWN**
+- Latest completed run has no `tested-revision.txt`, or the file is not a matching SHA: **UNKNOWN**. API `head_sha` is not treated as the tested checkout.
+- Latest completed run succeeded and `tested-revision.txt` matches the PR head: **PASSED**
+- Latest completed run failed, timed out, or was cancelled, and the tested revision matches: **FAILED**
+
+Historic runs that predate the head-SHA checkout step, including [Unit Tests 53032697987](https://github.com/starwolf0007/InkCurl/actions/runs/53032697987), have no `tested-revision.txt`. Those results stay **UNKNOWN**.
 
 A successful empty lookup is never treated as a pass. The relay does not rerun Unit Tests on its own.
 
@@ -81,11 +114,11 @@ The independent reviewer comments on the PR:
 ack fc594ad
 ```
 
-The short SHA must match the **current** head. The comment must come from the authenticated reviewer login, after the relay notice, and the notice marker must still name that same reviewer. A stale SHA, an earlier ack, the author, an assignee, or `@codex` is ignored. On a match, the same notice is updated to picked up and the PR is labeled `ci-relay:acked`.
+The short SHA must match the **current** head. The comment must come from the authenticated reviewer login after the current generation start. A stale SHA, an earlier generation, the author, an assignee, `@codex`, or the shared owner account is ignored. On a match, the same notice is updated to picked up and the PR is labeled `ci-relay:acked`.
 
-If no matching ack arrives within `ack_window_hours` (default 12), the hourly sweep updates the notice once and labels `ci-relay:unacked`. Later sweeps do not spam. The next gate names the coordinator, not Bryan.
+If no matching pickup arrives within `ack_window_hours` (default 12) of the generation start, the hourly sweep updates the notice once and labels `ci-relay:unacked`. Later sweeps do not spam. The next gate names the coordinator, not Bryan.
 
-A new head clears stale `ci-relay:acked` / `ci-relay:unacked` labels. An ack never overrides a `FAILED`, `MISSING`, or `UNKNOWN` next gate.
+A new head, even while Unit Tests are still pending, clears stale `ci-relay:acked` / `ci-relay:unacked` labels. An ack never overrides a `FAILED`, `MISSING`, `UNKNOWN`, or `BLOCKED` next gate.
 
 The 12-hour watch window has not been observed live on this repository.
 

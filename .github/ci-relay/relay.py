@@ -2,20 +2,23 @@
 """CI relay pilot for issue #154.
 
 Trusted default-branch notifier. Posts one reviewer notice per opted-in
-pull request + head SHA, then verifies an authenticated ack. Stdlib only.
+pull request + head SHA, then verifies an authenticated pickup. Stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
+import secrets
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+import zipfile
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 
@@ -23,9 +26,17 @@ API = "https://api.github.com"
 UNIT_TESTS_WORKFLOW = "unit-tests.yml"
 UNIT_TESTS_CHECK_NAMES = {"unit-tests", "Unit Tests"}
 RELAY_BOT_LOGIN = "github-actions[bot]"
+TESTED_REVISION_NAME = "tested-revision.txt"
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MARKER_RE = re.compile(
     r"<!--\s*ci-relay\s+pr=(?P<pr>\d+)\s+sha=(?P<sha>[0-9a-f]{40})\s+"
-    r"stage=(?P<stage>[a-z]+)(?:\s+reviewer=(?P<reviewer>[^\s]+))?\s*-->"
+    r"stage=(?P<stage>[a-z]+)"
+    r"(?:\s+reviewer=(?P<reviewer>[^\s]+))?"
+    r"(?:\s+status=(?P<status>[A-Z]+))?"
+    r"(?:\s+gen=(?P<gen>[^\s]+))?"
+    r"(?:\s+nonce=(?P<nonce>[0-9A-Za-z]+))?"
+    r"(?:\s+started=(?P<started>[^\s]+))?"
+    r"\s*-->"
 )
 ACK_RE = re.compile(r"^\s*ack\s+([0-9a-f]{7,40})\s*$", re.IGNORECASE)
 FAILED_CONCLUSIONS = {
@@ -39,6 +50,9 @@ IN_PROGRESS_STATUSES = {"queued", "in_progress", "waiting", "requested", "pendin
 LABEL_ACKED = "ci-relay:acked"
 LABEL_UNACKED = "ci-relay:unacked"
 STAGE_CI = "ci"
+POLICY_VERSION = "v3"
+MAX_REVISION_BYTES = 128
+MAX_ARTIFACT_BYTES = 20 * 1024 * 1024
 
 
 class LookupError_(Exception):
@@ -48,13 +62,14 @@ class LookupError_(Exception):
 @dataclass
 class Mapping:
     independent_reviewer: str = "chatgpt-codex-connector[bot]"
-    fallback_reviewer: str = "starwolf0007"
+    authenticated_ack_login: str = "chatgpt-codex-connector[bot]"
     wake_handle: str = "codex"
     coordinator: str = "Remy"
     pilot_label: str = "ci-relay"
     base_branch: str = "personal-main"
     grace_minutes: int = 45
     ack_window_hours: int = 12
+    policy_version: str = POLICY_VERSION
 
 
 @dataclass
@@ -72,6 +87,15 @@ class CheckLookup:
 
 
 @dataclass
+class Generation:
+    key: str
+    nonce: str
+    started: str
+    reviewer: str
+    status: str
+
+
+@dataclass
 class Notice:
     pr_number: int
     head_sha: str
@@ -81,6 +105,7 @@ class Notice:
     recipient: str
     body: str
     skip_reason: str | None = None
+    generation: Generation | None = None
 
 
 def utcnow() -> datetime:
@@ -93,13 +118,19 @@ def parse_time(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def isoformat(value: datetime) -> str:
+    return value.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
 def normalize_login(value: str) -> str:
     return value.strip().lstrip("@")
 
 
 def mention(login: str) -> str:
     login = normalize_login(login)
-    return f"@{login}" if login else login
+    if not login or login in {"Remy", "UNVERIFIABLE", "BLOCKED"}:
+        return login
+    return f"@{login}"
 
 
 def parse_mapping(text: str) -> Mapping:
@@ -115,13 +146,20 @@ def parse_mapping(text: str) -> Mapping:
             continue
         if key in {
             "independent_reviewer",
-            "fallback_reviewer",
+            "authenticated_ack_login",
             "wake_handle",
             "coordinator",
             "pilot_label",
             "base_branch",
+            "policy_version",
         }:
-            setattr(mapping, key, value if key in {"coordinator", "pilot_label", "base_branch"} else normalize_login(value))
+            setattr(
+                mapping,
+                key,
+                value
+                if key in {"coordinator", "pilot_label", "base_branch", "policy_version"}
+                else normalize_login(value),
+            )
         elif key == "grace_minutes":
             mapping.grace_minutes = int(value)
         elif key == "ack_window_hours":
@@ -144,21 +182,34 @@ def resolve_independent_reviewer(pr: dict[str, Any], mapping: Mapping) -> str | 
         login = item.get("login") if isinstance(item, dict) else item
         if login and normalize_login(str(login)).lower() != author:
             return normalize_login(str(login))
-    for candidate in (mapping.independent_reviewer, mapping.fallback_reviewer):
-        if candidate and candidate.lower() != author:
-            return candidate
+    candidate = mapping.independent_reviewer
+    if candidate and candidate.lower() != author:
+        return candidate
     return None
+
+
+def authenticated_login_for(reviewer: str | None, mapping: Mapping) -> str | None:
+    if not reviewer:
+        return None
+    reviewer = normalize_login(reviewer)
+    if reviewer.lower() == mapping.independent_reviewer.lower():
+        return mapping.authenticated_ack_login or None
+    if reviewer.lower() in {mapping.wake_handle.lower(), "codex", mapping.coordinator.lower()}:
+        return None
+    return reviewer
 
 
 def recipient_for(status: str, pr: dict[str, Any], mapping: Mapping) -> str:
     if status == "FAILED":
         return pr_author(pr) or mapping.coordinator
-    if status in {"MISSING", "UNKNOWN"}:
+    if status in {"MISSING", "UNKNOWN", "BLOCKED"}:
         return mapping.coordinator
-    return resolve_independent_reviewer(pr, mapping) or mapping.coordinator
+    return resolve_independent_reviewer(pr, mapping) or "BLOCKED"
 
 
 def in_pilot_scope(pr: dict[str, Any], mapping: Mapping) -> bool:
+    if pr.get("state") not in {None, "open"}:
+        return False
     base = ((pr.get("base") or {}).get("ref")) or ""
     if base != mapping.base_branch:
         return False
@@ -170,11 +221,37 @@ def in_pilot_scope(pr: dict[str, Any], mapping: Mapping) -> bool:
     return mapping.pilot_label in names
 
 
-def marker(pr_number: int, sha: str, reviewer: str, stage: str = STAGE_CI) -> str:
-    return (
-        f"<!-- ci-relay pr={pr_number} sha={sha} stage={stage} "
-        f"reviewer={normalize_login(reviewer)} -->"
-    )
+def generation_key(reviewer: str, status: str, policy: str) -> str:
+    return f"{normalize_login(reviewer) or 'none'}|{status}|{policy}"
+
+
+def parse_marker(body: str) -> dict[str, str] | None:
+    match = MARKER_RE.search(body or "")
+    if not match:
+        return None
+    return {key: value for key, value in match.groupdict().items() if value}
+
+
+def marker(
+    pr_number: int,
+    sha: str,
+    reviewer: str,
+    stage: str = STAGE_CI,
+    *,
+    status: str = "",
+    generation: Generation | None = None,
+) -> str:
+    parts = [
+        f"ci-relay pr={pr_number} sha={sha} stage={stage}",
+        f"reviewer={normalize_login(reviewer) or 'none'}",
+    ]
+    if status:
+        parts.append(f"status={status}")
+    if generation:
+        parts.append(f"gen={generation.key}")
+        parts.append(f"nonce={generation.nonce}")
+        parts.append(f"started={generation.started}")
+    return "<!-- " + " ".join(parts) + " -->"
 
 
 def is_relay_owned(comment: dict[str, Any]) -> bool:
@@ -189,12 +266,12 @@ def find_marker_comments(
     for comment in comments:
         if not is_relay_owned(comment):
             continue
-        match = MARKER_RE.search(comment.get("body") or "")
+        parsed = parse_marker(comment.get("body") or "")
         if (
-            match
-            and int(match.group("pr")) == pr_number
-            and match.group("sha") == sha
-            and match.group("stage") == stage
+            parsed
+            and int(parsed["pr"]) == pr_number
+            and parsed["sha"] == sha
+            and parsed["stage"] == stage
         ):
             found.append(comment)
     found.sort(key=lambda item: item.get("created_at") or "")
@@ -211,8 +288,76 @@ def find_marker_comment(
 def marker_reviewer(comment: dict[str, Any] | None) -> str | None:
     if not comment:
         return None
-    match = MARKER_RE.search(comment.get("body") or "")
-    return match.group("reviewer") if match else None
+    parsed = parse_marker(comment.get("body") or "")
+    return parsed.get("reviewer") if parsed else None
+
+
+def marker_generation(comment: dict[str, Any] | None) -> Generation | None:
+    if not comment:
+        return None
+    parsed = parse_marker(comment.get("body") or "")
+    if not parsed or not parsed.get("gen") or not parsed.get("nonce") or not parsed.get("started"):
+        return None
+    return Generation(
+        key=parsed["gen"],
+        nonce=parsed["nonce"],
+        started=parsed["started"],
+        reviewer=parsed.get("reviewer") or "",
+        status=parsed.get("status") or "",
+    )
+
+
+def resolve_generation(
+    existing: dict[str, Any] | None,
+    *,
+    reviewer: str,
+    status: str,
+    policy: str,
+    now: datetime,
+) -> Generation:
+    key = generation_key(reviewer, status, policy)
+    current = marker_generation(existing)
+    if current and current.key == key:
+        return current
+    return Generation(
+        key=key,
+        nonce=secrets.token_hex(8),
+        started=isoformat(now),
+        reviewer=normalize_login(reviewer),
+        status=status,
+    )
+
+
+def parse_tested_revision(raw: bytes) -> str | None:
+    if not raw or len(raw) > MAX_REVISION_BYTES:
+        return None
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    line = text.strip().splitlines()[0].strip().lower() if text.strip() else ""
+    return line if SHA_RE.match(line) else None
+
+
+def extract_tested_revision_from_zip(blob: bytes) -> str | None:
+    if not blob or len(blob) > MAX_ARTIFACT_BYTES:
+        return None
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+            names = [
+                name
+                for name in archive.namelist()
+                if name.replace("\\", "/").rstrip("/").endswith(TESTED_REVISION_NAME)
+                and ".." not in name
+            ]
+            if len(names) != 1:
+                return None
+            info = archive.getinfo(names[0])
+            if info.file_size > MAX_REVISION_BYTES:
+                return None
+            return parse_tested_revision(archive.read(names[0]))
+    except (zipfile.BadZipFile, RuntimeError, KeyError):
+        return None
 
 
 def classify_status(
@@ -236,31 +381,43 @@ def classify_status(
             key=lambda run: parse_time(run.get("updated_at") or run.get("created_at"))
             or datetime.min.replace(tzinfo=timezone.utc),
         )
-        tested = latest.get("head_sha")
-        if tested and tested != expected_head:
-            return "UNKNOWN", completed, f"run head_sha {tested} does not match PR head {expected_head}"
-        conclusion = latest.get("conclusion")
+        tested = (latest.get("tested_sha") or "").lower()
         event = latest.get("event") or "unknown"
+        if not tested:
+            return (
+                "UNKNOWN",
+                completed,
+                "completed run has no tested-revision proof; API head_sha is not accepted as the tested checkout",
+            )
+        if tested != expected_head:
+            return (
+                "UNKNOWN",
+                completed,
+                f"tested revision {tested} does not match PR head {expected_head}",
+            )
+        conclusion = latest.get("conclusion")
         if conclusion == "success":
             return (
                 "PASSED",
                 completed,
-                f"latest completed run succeeded (event={event}; PR head {expected_head})",
+                f"latest completed run succeeded on tested revision {tested} (event={event})",
             )
         if conclusion in FAILED_CONCLUSIONS:
-            return "FAILED", completed, f"latest completed run concluded {conclusion}"
+            return "FAILED", completed, f"latest completed run concluded {conclusion} on tested revision {tested}"
         return "UNKNOWN", completed, f"latest completed run concluded {conclusion!r}"
     if runs:
         return "UNKNOWN", runs, "runs were returned but none were completed"
 
-    # Successful empty run lookup can be incomplete. Reconcile with check-runs.
     if not checks.ok:
         return "UNKNOWN", [], checks.error or "empty run lookup and check-run reconcile failed"
     unit_checks = [
         check
         for check in checks.checks
         if (check.get("name") in UNIT_TESTS_CHECK_NAMES)
-        or ((check.get("app") or {}).get("slug") == "github-actions" and "unit" in (check.get("name") or "").lower())
+        or (
+            (check.get("app") or {}).get("slug") == "github-actions"
+            and "unit" in (check.get("name") or "").lower()
+        )
     ]
     if any((check.get("status") in IN_PROGRESS_STATUSES) for check in unit_checks):
         return None, [], "unit tests check still running"
@@ -275,16 +432,31 @@ def classify_status(
 
 def next_gate(status: str, pickup: str, recipient: str, coordinator: str) -> str:
     if status == "FAILED":
-        return f"Do not treat this head as verified. Implementer {mention(recipient) if recipient else recipient} should fix and push a new head."
+        return (
+            f"This head is not verified. Implementer {mention(recipient)} should fix and push a new head."
+        )
     if status == "MISSING":
-        return f"This head has no Unit Tests run. Missing check is not a pass. Coordinator {coordinator} should reconcile; do not rerun blindly."
+        return (
+            f"This head has no Unit Tests run. Missing check is not a pass. "
+            f"Coordinator {coordinator} should reconcile; do not rerun blindly."
+        )
     if status == "UNKNOWN":
-        return f"Evidence is incomplete. Status is UNKNOWN, not passed. Coordinator {coordinator} should reconcile from the run URL or event."
+        return (
+            f"Evidence is incomplete. Status is UNKNOWN, not passed. "
+            f"Coordinator {coordinator} should reconcile from the run artifact or event."
+        )
+    if status == "BLOCKED":
+        return (
+            "No verified independent reviewer is assigned. Pickup is UNVERIFIABLE. "
+            f"Coordinator {coordinator} should assign a reviewer with an authenticated GitHub login."
+        )
     if pickup == "acked":
-        return "Authenticated reviewer pickup matched this head and assignment. Independent review can proceed."
+        return "Authenticated reviewer pickup matched this head, assignment, and generation."
     if pickup == "unacked":
-        return f"No authenticated ack within the pickup window. Coordinator {coordinator} should chase or reassign."
-    return f"Independent reviewer should comment `ack <short-sha>` for this head, then review."
+        return f"No authenticated pickup within the window. Coordinator {coordinator} should chase or reassign."
+    if pickup == "unverifiable":
+        return "Pickup is UNVERIFIABLE for this route. Do not treat a mention or shared-account comment as receipt."
+    return "Independent reviewer should pick up this generation with an authenticated ack or review on this head."
 
 
 def render_notice(
@@ -297,6 +469,7 @@ def render_notice(
     pickup: str,
     reason: str,
     mapping: Mapping,
+    generation: Generation,
 ) -> str:
     sha = pr["head"]["sha"]
     base_sha = ((pr.get("base") or {}).get("sha")) or "unknown"
@@ -307,40 +480,58 @@ def render_notice(
         conclusion = run.get("conclusion") or run.get("status") or "unknown"
         event = run.get("event") or "unknown"
         run_head = run.get("head_sha") or "unknown"
-        run_lines.append(f"- {url} ({conclusion}; event={event}; run head_sha={run_head})")
+        tested = run.get("tested_sha") or "UNKNOWN"
+        run_lines.append(
+            f"- {url} ({conclusion}; event={event}; run head_sha={run_head}; tested_revision={tested})"
+        )
     if not run_lines:
         run_lines.append("- none reconciled for this exact head SHA")
+    auth_login = authenticated_login_for(reviewer, mapping)
     pickup_line = {
-        "pending": f"Waiting for authenticated `{reviewer}` to comment `ack {sha[:7]}` after this notice.",
-        "acked": "Pickup verified: authenticated reviewer, current head, current assignment, after the notice.",
-        "unacked": f"No authenticated ack within {mapping.ack_window_hours}h.",
+        "pending": (
+            f"Waiting for authenticated `{auth_login}` to pick up generation `{generation.nonce}` "
+            f"after {generation.started}."
+            if auth_login
+            else "Pickup is UNVERIFIABLE: no authenticated reviewer login is configured for this route."
+        ),
+        "acked": "Pickup verified: authenticated login, current head, current generation.",
+        "unacked": f"No authenticated pickup within {mapping.ack_window_hours}h of this generation.",
         "n/a": "Pickup is not requested until Unit Tests pass on this head.",
+        "unverifiable": "Pickup is UNVERIFIABLE. A mention or shared-account comment is not receipt.",
     }[pickup]
     wake = ""
     if mapping.wake_handle and reviewer == mapping.independent_reviewer:
         wake = (
-            f"- Wake mention: {mention(mapping.wake_handle)} "
-            "(mention is not proof of receipt; ack must come from the authenticated login above)"
+            f"- Wake hint: {mention(mapping.wake_handle)} "
+            "(mention is not proof of receipt; pickup requires the authenticated login above)"
         )
     lines = [
-        marker(pr_number, sha, reviewer, STAGE_CI),
+        marker(pr_number, sha, reviewer, STAGE_CI, status=status, generation=generation),
         f"**CI relay** for {pr.get('html_url')}",
         "",
         f"- PR head SHA: `{sha}`",
         f"- Base SHA: `{base_sha}`",
         f"- Status: **{status}**",
-        f"- Route: {recipient}",
-        f"- Independent reviewer login: `{reviewer}`",
+        f"- Route: {mention(recipient)}",
+        f"- Independent reviewer login: `{reviewer or 'none'}`",
+        f"- Authenticated pickup login: `{auth_login or 'UNVERIFIABLE'}`",
+        f"- Generation: `{generation.key}` nonce=`{generation.nonce}` started=`{generation.started}`",
         f"- Pickup: {pickup_line}",
         f"- Next gate: {next_gate(status, pickup, recipient, mapping.coordinator)}",
         f"- Detail: {reason}",
         "- Unit Tests runs:",
         *run_lines,
         "",
-        f"Ack with a PR comment exactly like `ack {sha[:7]}`. A stale SHA, earlier ack, or different login is ignored.",
+        (
+            f"Ack with a PR comment exactly like `ack {sha[:7]}`, or an authenticated review "
+            f"from `{auth_login}` on this exact head after the generation start. "
+            "A stale SHA, earlier generation, mention, or shared-account comment is ignored."
+            if auth_login
+            else "No authenticated pickup route is available for this notice."
+        ),
     ]
     if wake:
-        lines.insert(8, wake)
+        lines.insert(9, wake)
     return "\n".join(lines)
 
 
@@ -355,21 +546,37 @@ def sha_matches(ack_sha: str, head_sha: str) -> bool:
     return len(ack_sha) >= 7 and head_sha.startswith(ack_sha)
 
 
-def commenter_may_ack(commenter: str, reviewer: str) -> bool:
-    return normalize_login(commenter).lower() == normalize_login(reviewer).lower()
+def commenter_may_ack(commenter: str, auth_login: str | None) -> bool:
+    if not auth_login:
+        return False
+    return normalize_login(commenter).lower() == normalize_login(auth_login).lower()
 
 
-def notice_created_at(comment: dict[str, Any] | None) -> datetime | None:
-    if not comment:
-        return None
-    return parse_time(comment.get("created_at"))
+def comment_picks_up(comment: dict[str, Any], head_sha: str, auth_login: str | None) -> bool:
+    login = ((comment.get("user") or {}).get("login")) or ""
+    if not commenter_may_ack(login, auth_login):
+        return False
+    body = comment.get("body") or ""
+    ack = parse_ack(body)
+    if ack and sha_matches(ack, head_sha):
+        return True
+    return head_sha.lower() in body.lower()
+
+
+class StripAuthRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            new.headers.pop("Authorization", None)
+            new.headers.pop("authorization", None)
+        return new
 
 
 class GitHub:
     def __init__(self, token: str, repo: str, opener: Callable[..., Any] | None = None):
         self.token = token
         self.repo = repo
-        self.opener = opener or urllib.request.urlopen
+        self.opener = opener or urllib.request.build_opener(StripAuthRedirect).open
 
     def request(
         self,
@@ -377,6 +584,7 @@ class GitHub:
         path: str,
         payload: dict[str, Any] | None = None,
         query: dict[str, str] | None = None,
+        raw: bool = False,
     ) -> Any:
         url = path if path.startswith("http") else f"{API}{path}"
         if query:
@@ -392,13 +600,15 @@ class GitHub:
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with self.opener(req) as response:
-                raw = response.read()
-                if not raw:
+                body = response.read()
+                if raw:
+                    return body
+                if not body:
                     return None
-                return json.loads(raw.decode("utf-8"))
+                return json.loads(body.decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise LookupError_(f"{method} {path} failed: HTTP {exc.code} {body}") from exc
+            err = exc.read().decode("utf-8", errors="replace")
+            raise LookupError_(f"{method} {path} failed: HTTP {exc.code} {err}") from exc
         except urllib.error.URLError as exc:
             raise LookupError_(f"{method} {path} failed: {exc}") from exc
 
@@ -414,6 +624,13 @@ class GitHub:
                 runs = chunk.get("check_runs") or []
                 items.extend(runs)
                 if len(runs) < 100:
+                    return items
+                page += 1
+                continue
+            if isinstance(chunk, dict) and "artifacts" in chunk:
+                artifacts = chunk.get("artifacts") or []
+                items.extend(artifacts)
+                if len(artifacts) < 100:
                     return items
                 page += 1
                 continue
@@ -436,6 +653,42 @@ class GitHub:
     def list_comments(self, number: int) -> list[dict[str, Any]]:
         return self.paginate(f"/repos/{self.repo}/issues/{number}/comments")
 
+    def list_reviews(self, number: int) -> list[dict[str, Any]]:
+        return self.paginate(f"/repos/{self.repo}/pulls/{number}/reviews")
+
+    def list_review_comments(self, number: int) -> list[dict[str, Any]]:
+        return self.paginate(f"/repos/{self.repo}/pulls/{number}/comments")
+
+    def attach_tested_revision(self, run: dict[str, Any]) -> dict[str, Any]:
+        enriched = dict(run)
+        run_id = run.get("id")
+        if not run_id:
+            return enriched
+        try:
+            artifacts = self.paginate(f"/repos/{self.repo}/actions/runs/{run_id}/artifacts")
+        except LookupError_:
+            return enriched
+        chosen = None
+        for artifact in artifacts:
+            name = artifact.get("name") or ""
+            if name.startswith("unit-test-reports-") and not artifact.get("expired"):
+                chosen = artifact
+                break
+        if not chosen:
+            return enriched
+        try:
+            blob = self.request(
+                "GET",
+                f"/repos/{self.repo}/actions/artifacts/{chosen['id']}/zip",
+                raw=True,
+            )
+        except LookupError_:
+            return enriched
+        tested = extract_tested_revision_from_zip(blob if isinstance(blob, (bytes, bytearray)) else b"")
+        if tested:
+            enriched["tested_sha"] = tested
+        return enriched
+
     def lookup_runs(self, sha: str) -> RunLookup:
         try:
             payload = self.request(
@@ -450,7 +703,7 @@ class GitHub:
         runs = payload.get("workflow_runs")
         if not isinstance(runs, list):
             return RunLookup(ok=False, runs=[], error="workflow_runs was not a list")
-        exact = [run for run in runs if run.get("head_sha") == sha]
+        exact = [self.attach_tested_revision(run) for run in runs if run.get("head_sha") == sha]
         return RunLookup(ok=True, runs=exact)
 
     def lookup_checks(self, sha: str) -> CheckLookup:
@@ -534,26 +787,44 @@ def current_pickup(
     now: datetime,
     ack_window_hours: int,
     status: str,
+    mapping: Mapping,
+    reviews: list[dict[str, Any]] | None = None,
+    review_comments: list[dict[str, Any]] | None = None,
 ) -> str:
     if status != "PASSED":
         return "n/a"
-    notice_time = notice_created_at(notice_comment)
-    assigned = marker_reviewer(notice_comment) or reviewer
-    if assigned.lower() != reviewer.lower():
+    auth_login = authenticated_login_for(reviewer, mapping)
+    if not auth_login:
+        return "unverifiable"
+    generation = marker_generation(notice_comment)
+    if generation is None:
         return "pending"
-    if notice_time is None:
+    if generation.reviewer.lower() != normalize_login(reviewer).lower():
+        return "pending"
+    if generation.status and generation.status != "PASSED":
+        return "pending"
+    started = parse_time(generation.started)
+    if started is None:
         return "pending"
     for comment in comments:
-        ack = parse_ack(comment.get("body") or "")
-        if not ack or not sha_matches(ack, head_sha):
-            continue
         created = parse_time(comment.get("created_at"))
-        if created is None or created <= notice_time:
+        if created is None or created <= started:
             continue
-        login = ((comment.get("user") or {}).get("login")) or ""
-        if commenter_may_ack(login, reviewer):
+        if comment_picks_up(comment, head_sha, auth_login):
             return "acked"
-    if now - notice_time >= timedelta(hours=ack_window_hours):
+    for review in reviews or []:
+        submitted = parse_time(review.get("submitted_at") or review.get("created_at"))
+        login = ((review.get("user") or {}).get("login")) or ""
+        commit_id = (review.get("commit_id") or "").lower()
+        if submitted and submitted > started and commenter_may_ack(login, auth_login) and commit_id == head_sha:
+            return "acked"
+    for review_comment in review_comments or []:
+        created = parse_time(review_comment.get("created_at"))
+        login = ((review_comment.get("user") or {}).get("login")) or ""
+        commit_id = (review_comment.get("commit_id") or review_comment.get("original_commit_id") or "").lower()
+        if created and created > started and commenter_may_ack(login, auth_login) and commit_id == head_sha:
+            return "acked"
+    if now - started >= timedelta(hours=ack_window_hours):
         return "unacked"
     return "pending"
 
@@ -566,7 +837,7 @@ def build_notice_for_pr(
 ) -> Notice:
     now = now or utcnow()
     sha = pr["head"]["sha"]
-    reviewer = resolve_independent_reviewer(pr, mapping) or mapping.coordinator
+    reviewer = resolve_independent_reviewer(pr, mapping) or ""
     lookup = gh.lookup_runs(sha)
     checks = gh.lookup_checks(sha) if lookup.ok and not lookup.runs else CheckLookup(ok=True, checks=[])
     status, runs, reason = classify_status(
@@ -577,6 +848,9 @@ def build_notice_for_pr(
         grace_minutes=mapping.grace_minutes,
         expected_head=sha,
     )
+    if status == "PASSED" and not reviewer:
+        status = "BLOCKED"
+        reason = "Unit Tests passed, but no independent reviewer is assigned"
     recipient = recipient_for(status or "UNKNOWN", pr, mapping)
     if status is None:
         return Notice(
@@ -591,6 +865,22 @@ def build_notice_for_pr(
         )
     comments = gh.list_comments(pr["number"])
     existing = find_marker_comment(comments, pr["number"], sha, STAGE_CI)
+    generation = resolve_generation(
+        existing,
+        reviewer=reviewer or "none",
+        status=status,
+        policy=mapping.policy_version,
+        now=now,
+    )
+    reviews = []
+    review_comments = []
+    if status == "PASSED":
+        try:
+            reviews = gh.list_reviews(pr["number"])
+            review_comments = gh.list_review_comments(pr["number"])
+        except (LookupError_, AttributeError):
+            reviews = []
+            review_comments = []
     pickup = current_pickup(
         comments,
         head_sha=sha,
@@ -599,6 +889,9 @@ def build_notice_for_pr(
         now=now,
         ack_window_hours=mapping.ack_window_hours,
         status=status,
+        mapping=mapping,
+        reviews=reviews,
+        review_comments=review_comments,
     )
     body = render_notice(
         pr=pr,
@@ -609,6 +902,7 @@ def build_notice_for_pr(
         pickup=pickup,
         reason=reason,
         mapping=mapping,
+        generation=generation,
     )
     return Notice(
         pr_number=pr["number"],
@@ -618,6 +912,7 @@ def build_notice_for_pr(
         reviewer=reviewer,
         recipient=recipient,
         body=body,
+        generation=generation,
     )
 
 
@@ -633,40 +928,77 @@ def reconcile_duplicates(gh: GitHub, pr_number: int, sha: str, dry_run: bool) ->
     return keeper
 
 
-def clear_stale_labels(gh: GitHub, pr: dict[str, Any], sha: str, dry_run: bool) -> None:
+def clear_pickup_labels(gh: GitHub, number: int, dry_run: bool) -> None:
+    if dry_run:
+        return
+    gh.remove_label(number, LABEL_ACKED)
+    gh.remove_label(number, LABEL_UNACKED)
+
+
+def clear_stale_labels(
+    gh: GitHub, pr: dict[str, Any], sha: str, mapping: Mapping, dry_run: bool
+) -> None:
     if dry_run:
         return
     comments = gh.list_comments(pr["number"])
     current = find_marker_comment(comments, pr["number"], sha, STAGE_CI)
     if current:
-        return
-    gh.remove_label(pr["number"], LABEL_ACKED)
-    gh.remove_label(pr["number"], LABEL_UNACKED)
+        generation = marker_generation(current)
+        reviewer = resolve_independent_reviewer(pr, mapping) or ""
+        if generation and generation.reviewer.lower() == (reviewer or "none").lower():
+            return
+    clear_pickup_labels(gh, pr["number"], dry_run=False)
+
+
+def write_preconditions_ok(
+    fresh: dict[str, Any],
+    notice: Notice,
+    mapping: Mapping,
+) -> str | None:
+    if fresh.get("state") != "open":
+        return "not open"
+    if not in_pilot_scope(fresh, mapping):
+        return "no longer opted in, or base changed"
+    if fresh["head"]["sha"] != notice.head_sha:
+        return f"head changed from {notice.head_sha} to {fresh['head']['sha']}"
+    current_reviewer = resolve_independent_reviewer(fresh, mapping) or ""
+    if current_reviewer != (notice.reviewer or ""):
+        return "reviewer assignment changed"
+    return None
 
 
 def apply_notice(gh: GitHub, pr: dict[str, Any], notice: Notice, mapping: Mapping, dry_run: bool) -> str:
-    if notice.skip_reason:
-        return f"PR #{notice.pr_number} {notice.head_sha}: skip ({notice.skip_reason})"
     fresh = pr if dry_run else gh.get_pr(pr["number"])
-    fresh_sha = fresh["head"]["sha"]
-    if fresh_sha != notice.head_sha:
-        return f"PR #{notice.pr_number}: head changed from {notice.head_sha} to {fresh_sha}; skip publish"
+    if notice.skip_reason:
+        if not dry_run:
+            if fresh.get("head", {}).get("sha") != notice.head_sha or not find_marker_comment(
+                gh.list_comments(fresh["number"]), fresh["number"], fresh["head"]["sha"], STAGE_CI
+            ):
+                clear_pickup_labels(gh, fresh["number"], dry_run=False)
+        return f"PR #{notice.pr_number} {notice.head_sha}: skip ({notice.skip_reason})"
     if not dry_run:
-        clear_stale_labels(gh, fresh, fresh_sha, dry_run=False)
-        existing = reconcile_duplicates(gh, fresh["number"], fresh_sha, dry_run=False)
+        problem = write_preconditions_ok(fresh, notice, mapping)
+        if problem:
+            clear_pickup_labels(gh, fresh["number"], dry_run=False)
+            return f"PR #{notice.pr_number}: {problem}; skip publish"
+    if not dry_run:
+        clear_stale_labels(gh, fresh, fresh["head"]["sha"], mapping, dry_run=False)
+        existing = reconcile_duplicates(gh, fresh["number"], fresh["head"]["sha"], dry_run=False)
     else:
         existing = None
     pickup = "pending"
     if "Pickup verified" in notice.body:
         pickup = "acked"
-    elif "No authenticated ack" in notice.body:
+    elif "No authenticated pickup within" in notice.body:
         pickup = "unacked"
+    elif "Pickup is UNVERIFIABLE" in notice.body:
+        pickup = "unverifiable"
     elif "Pickup is not requested" in notice.body:
         pickup = "n/a"
     action = "update" if existing else "create"
     summary = (
         f"PR #{notice.pr_number} {notice.head_sha} status={notice.status} "
-        f"reviewer={notice.reviewer} pickup={pickup} action={action}"
+        f"reviewer={notice.reviewer or 'none'} pickup={pickup} action={action}"
     )
     if dry_run:
         print(notice.body)
@@ -682,8 +1014,7 @@ def apply_notice(gh: GitHub, pr: dict[str, Any], notice: Notice, mapping: Mappin
         gh.add_label(fresh["number"], LABEL_UNACKED)
         gh.remove_label(fresh["number"], LABEL_ACKED)
     else:
-        gh.remove_label(fresh["number"], LABEL_ACKED)
-        gh.remove_label(fresh["number"], LABEL_UNACKED)
+        clear_pickup_labels(gh, fresh["number"], dry_run=False)
     return summary
 
 
@@ -718,42 +1049,50 @@ def process_pr_number(gh: GitHub, number: int, mapping: Mapping, dry_run: bool) 
     if pr.get("state") != "open":
         return f"PR #{number}: skip (not open)"
     if not in_pilot_scope(pr, mapping):
+        if not dry_run:
+            clear_pickup_labels(gh, number, dry_run=False)
         return f"PR #{number}: skip (not opted in, or base is not {mapping.base_branch})"
     notice = build_notice_for_pr(gh, pr, mapping)
     return apply_notice(gh, pr, notice, mapping, dry_run)
 
 
 def handle_ack_comment(gh: GitHub, event: dict[str, Any], mapping: Mapping, dry_run: bool) -> str:
+    return handle_issue_comment(gh, event, mapping, dry_run)
+
+
+def handle_issue_comment(gh: GitHub, event: dict[str, Any], mapping: Mapping, dry_run: bool) -> str:
     issue = event.get("issue") or {}
     if "pull_request" not in issue:
         return "skip (comment is not on a pull request)"
     comment = event.get("comment") or {}
-    ack = parse_ack(comment.get("body") or "")
-    if not ack:
-        return "skip (comment is not an ack)"
     pr = gh.get_pr(int(issue["number"]))
     if not in_pilot_scope(pr, mapping):
         return f"PR #{pr['number']}: skip (not in pilot scope)"
     head_sha = pr["head"]["sha"]
-    if not sha_matches(ack, head_sha):
-        return f"PR #{pr['number']}: ack {ack} does not match current head {head_sha}"
     reviewer = resolve_independent_reviewer(pr, mapping)
+    auth_login = authenticated_login_for(reviewer, mapping)
     login = ((comment.get("user") or {}).get("login")) or ""
-    if not reviewer or not commenter_may_ack(login, reviewer):
-        return (
-            f"PR #{pr['number']}: ack from {login or 'unknown'} is not the authenticated "
-            f"independent reviewer {reviewer or 'unassigned'}"
-        )
+    if not comment_picks_up(comment, head_sha, auth_login):
+        ack = parse_ack(comment.get("body") or "")
+        if ack and not sha_matches(ack, head_sha):
+            return f"PR #{pr['number']}: ack {ack} does not match current head {head_sha}"
+        if parse_ack(comment.get("body") or "") or login.lower() == (auth_login or "").lower():
+            return (
+                f"PR #{pr['number']}: pickup from {login or 'unknown'} is not an authenticated "
+                f"match for {auth_login or 'UNVERIFIABLE'}"
+            )
+        return "skip (comment is not a pickup)"
     comments = gh.list_comments(pr["number"])
     notice_comment = find_marker_comment(comments, pr["number"], head_sha, STAGE_CI)
     if not notice_comment:
-        return f"PR #{pr['number']}: ack ignored because no relay notice exists yet"
-    notice_time = notice_created_at(notice_comment)
-    ack_time = parse_time(comment.get("created_at"))
-    if notice_time and ack_time and ack_time <= notice_time:
-        return f"PR #{pr['number']}: ack ignored because it predates the notice"
-    if (marker_reviewer(notice_comment) or "").lower() != reviewer.lower():
-        return f"PR #{pr['number']}: ack ignored because reviewer assignment changed"
+        return f"PR #{pr['number']}: pickup ignored because no relay notice exists yet"
+    generation = marker_generation(notice_comment)
+    pickup_time = parse_time(comment.get("created_at"))
+    started = parse_time(generation.started) if generation else None
+    if started is None or pickup_time is None or pickup_time <= started:
+        return f"PR #{pr['number']}: pickup ignored because it predates the current generation"
+    if generation and generation.reviewer.lower() != (reviewer or "").lower():
+        return f"PR #{pr['number']}: pickup ignored because reviewer assignment changed"
     notice = build_notice_for_pr(gh, pr, mapping)
     return apply_notice(gh, pr, notice, mapping, dry_run)
 
@@ -806,7 +1145,7 @@ def main(argv: list[str] | None = None) -> int:
                 notice = build_notice_for_pr(gh, pr, mapping)
                 results.append(apply_notice(gh, pr, notice, mapping, dry_run=True))
         elif event_name == "issue_comment":
-            results.append(handle_ack_comment(gh, event, mapping, dry_run))
+            results.append(handle_issue_comment(gh, event, mapping, dry_run))
         elif event_name == "workflow_run":
             run = event.get("workflow_run") or {}
             sha = run.get("head_sha")

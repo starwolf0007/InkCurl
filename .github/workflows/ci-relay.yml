@@ -6,6 +6,8 @@ name: CI Relay
 # pull-request-controlled code.
 #
 # pull_request validation lives in ci-relay-check.yml and is read-only.
+# Review-based pickup is detected on the trusted sweep, not via
+# pull_request_review, because that event would load a PR-controlled workflow.
 
 on:
   workflow_run:
@@ -44,8 +46,7 @@ jobs:
   relay:
     if: >
       github.event_name != 'issue_comment' ||
-      (github.event.issue.pull_request &&
-       contains(github.event.comment.body, 'ack '))
+      github.event.issue.pull_request
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
