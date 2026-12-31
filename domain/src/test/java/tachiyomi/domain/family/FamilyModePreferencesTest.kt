@@ -29,7 +29,7 @@ class FamilyModePreferencesTest {
     @Test
     fun `every family key is app-state so backups never carry the gate`() {
         // PreferenceBackupCreator drops isAppState keys from backup files;
-        // the restorer additionally skips isFamilyKey keys destination-wins.
+        // the restorer additionally skips every isAppState key destination-wins.
         // Together they are the data layer of "restore preserves Family Mode".
         store.getAll().keys.forEach { key ->
             assertTrue(Preference.isAppState(key), "key=$key")
