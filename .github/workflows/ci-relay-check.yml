@@ -1,0 +1,29 @@
+name: CI Relay Check
+
+# Read-only PR validation for the relay scripts. No write token, no notice
+# posting, no secrets beyond the default read token GitHub already grants.
+
+on:
+  pull_request:
+    paths:
+      - ".github/ci-relay/**"
+      - ".github/workflows/ci-relay.yml"
+      - ".github/workflows/ci-relay-check.yml"
+      - ".github/workflows/unit-tests.yml"
+      - "docs/ci-relay.md"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Run relay unit tests
+        run: python3 .github/ci-relay/test_relay.py -v
