@@ -34,7 +34,9 @@ class InkCurlCrashHandler(
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e) { "InkCurlCrashHandler failed to flush crash report" }
         } finally {
-            previousHandler?.uncaughtException(thread, exception)
+            val sanitizedForDownstream =
+                eu.kanade.tachiyomi.crash.CrashReportingBridge.prepareFatalForForwarding(exception)
+            previousHandler?.uncaughtException(thread, sanitizedForDownstream)
         }
     }
 

@@ -12,10 +12,6 @@ internal interface CrashlyticsBackend {
     fun recordException(throwable: Throwable)
 }
 
-internal interface ProtectedPurgeStore {
-    var isProtectedPurgePending: Boolean
-}
-
 data class CrashReportingPolicyResult(
     val active: Boolean,
     val purgedUnsentReports: Boolean,
@@ -25,16 +21,17 @@ data class CrashReportingPolicyResult(
 /**
  * Safe, zero-link-dependency bridge to Firebase Crashlytics.
  *
- * Guarantees:
- * - `foss` builds never link Firebase plugins or SDK bytes (`BuildConfig.CRASHLYTICS_AVAILABLE == false`).
- * - `personal` builds with `app/google-services.json` keep auto-collection disabled in AndroidManifest.xml
- *   until the user explicitly opts in via Settings -> Advanced.
- * - Protected Family Mode sessions immediately disable collection, purge unsent reports, and persist
- *   a protected-purge marker so a crash during Family Mode can never be uploaded after a later opt-in.
+ * Guarantees (owner decision Dec 30–31, 2026):
+ * - Both `foss` and `personal` builds include Crashlytics when `app/google-services.json` is
+ *   supplied at build time (`BuildConfig.CRASHLYTICS_AVAILABLE == true`); builds without it
+ *   remain pure no-ops (`BuildConfig.CRASHLYTICS_AVAILABLE == false`).
+ * - Crash reporting is ON by default (including in Family Mode), with a user switch in
+ *   Settings -> Advanced. AndroidManifest.xml keeps auto-collection disabled so `App.onCreate`
+ *   applies the user's preference before any report is sent.
  * - Turning Crash reporting OFF takes effect immediately on the current process (synchronous gate
  *   cutoff + `setCrashlyticsCollectionEnabled(false)` + `deleteUnsentReports()`).
- * - All in-process diagnostic keys, breadcrumbs, and non-fatal exceptions pass through
- *   [CrashReportSanitizer] before touching the Crashlytics backend.
+ * - Every diagnostic key, breadcrumb, non-fatal exception, AND fatal uncaught exception passes
+ *   through [CrashReportSanitizer] before touching Crashlytics.
  * - Scope note: Phase 0 covers sanitized JVM/Kotlin crashes only. Native/WebGPU C++ crashes are not
  *   captured by Crashlytics NDK and remain tracked locally via InkCurl's crash recovery policy.
  */
@@ -82,30 +79,39 @@ object CrashReportingBridge {
 
     fun syncPolicy(
         basePreferences: BasePreferences,
-        familyModeActive: Boolean,
-        userOptInOverride: Boolean? = null,
+        userEnabledOverride: Boolean? = null,
     ): CrashReportingPolicyResult {
-        val userOptIn = userOptInOverride ?: basePreferences.crashReportingEnabled.get()
-        val purgeStore = object : ProtectedPurgeStore {
-            override var isProtectedPurgePending: Boolean
-                get() = basePreferences.crashReportingProtectedPurgePending.get()
-                set(value) {
-                    basePreferences.crashReportingProtectedPurgePending.set(value)
-                }
-        }
+        val userEnabled = userEnabledOverride ?: basePreferences.crashReportingEnabled.get()
         return applyPolicy(
             available = BuildConfig.CRASHLYTICS_AVAILABLE,
-            userOptIn = userOptIn,
-            familyModeActive = familyModeActive,
-            purgeStore = purgeStore,
+            userEnabled = userEnabled,
             backend = reflectiveBackend,
         )
     }
 
     /**
+     * Sanitizes a fatal uncaught [throwable] before [eu.kanade.tachiyomi.crash.recovery.InkCurlCrashHandler]
+     * forwards it to downstream handlers (including Firebase Crashlytics' fatal uncaught-exception
+     * handler). Never throws and never leaks the raw exception message even if sanitization fails.
+     */
+    fun prepareFatalForForwarding(throwable: Throwable): SanitizedCrashException {
+        return runCatching {
+            CrashReportSanitizer.sanitizeThrowable(throwable)
+        }.getOrElse {
+            val originalType = throwable.javaClass.name
+            SanitizedCrashException(
+                originalClassName = originalType,
+                sanitizedMessage = originalType,
+            ).apply {
+                stackTrace = throwable.stackTrace
+            }
+        }
+    }
+
+    /**
      * Best-effort synchronous hook invoked from [eu.kanade.tachiyomi.crash.recovery.InkCurlCrashHandler]
-     * when a fatal crash occurs while collection is inactive (opt-out or Family Mode). Ensures
-     * Crashlytics collection stays disabled and any cached unsent reports are deleted immediately.
+     * when a fatal crash occurs while collection is turned OFF. Ensures Crashlytics collection
+     * stays disabled and any cached unsent reports are deleted immediately.
      */
     fun onSuppressedCrash() {
         onSuppressedCrash(
@@ -178,16 +184,11 @@ object CrashReportingBridge {
 
     internal fun applyPolicy(
         available: Boolean,
-        userOptIn: Boolean,
-        familyModeActive: Boolean,
-        purgeStore: ProtectedPurgeStore,
+        userEnabled: Boolean,
         backend: CrashlyticsBackend,
     ): CrashReportingPolicyResult {
         if (!available) {
             collectionActive.set(false)
-            if (familyModeActive) {
-                purgeStore.isProtectedPurgePending = true
-            }
             return CrashReportingPolicyResult(
                 active = false,
                 purgedUnsentReports = false,
@@ -195,11 +196,9 @@ object CrashReportingBridge {
             )
         }
 
-        // Protected Family Mode hard-off: mark pending purge BEFORE touching backend so even an
-        // immediate crash leaves the purge marker persisted for the next launch.
-        if (familyModeActive) {
+        // User turned crash reporting OFF: stop in-process collection immediately and purge unsent reports.
+        if (!userEnabled) {
             collectionActive.set(false)
-            purgeStore.isProtectedPurgePending = true
             val disableOk = runCatching {
                 backend.setCollectionEnabled(false)
                 true
@@ -213,48 +212,6 @@ object CrashReportingBridge {
                 purgedUnsentReports = purgeOk,
                 backendApplied = disableOk,
             )
-        }
-
-        // User opted OUT: stop in-process collection immediately and purge unsent reports now.
-        if (!userOptIn) {
-            collectionActive.set(false)
-            val disableOk = runCatching {
-                backend.setCollectionEnabled(false)
-                true
-            }.getOrDefault(false)
-            val purgeOk = runCatching {
-                backend.deleteUnsentReports()
-                true
-            }.getOrDefault(false)
-            if (purgeOk && purgeStore.isProtectedPurgePending) {
-                purgeStore.isProtectedPurgePending = false
-            }
-            return CrashReportingPolicyResult(
-                active = false,
-                purgedUnsentReports = purgeOk,
-                backendApplied = disableOk,
-            )
-        }
-
-        // User opted IN outside Family Mode: if a prior protected session ran, we MUST purge any
-        // unsent reports first. If the purge fails, fail closed and keep collection OFF.
-        var purged = false
-        if (purgeStore.isProtectedPurgePending) {
-            val purgeSucceeded = runCatching {
-                backend.setCollectionEnabled(false)
-                backend.deleteUnsentReports()
-                true
-            }.getOrDefault(false)
-            if (!purgeSucceeded) {
-                collectionActive.set(false)
-                return CrashReportingPolicyResult(
-                    active = false,
-                    purgedUnsentReports = false,
-                    backendApplied = false,
-                )
-            }
-            purgeStore.isProtectedPurgePending = false
-            purged = true
         }
 
         val enableOk = runCatching {
@@ -264,7 +221,7 @@ object CrashReportingBridge {
         collectionActive.set(enableOk)
         return CrashReportingPolicyResult(
             active = enableOk,
-            purgedUnsentReports = purged,
+            purgedUnsentReports = false,
             backendApplied = enableOk,
         )
     }

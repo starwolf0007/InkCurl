@@ -49,7 +49,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Tachiyomi">
 
-        <!-- Strict opt-in: Crashlytics stays disabled until the user enables it in Settings -> Advanced -->
+        <!-- Keep auto-collection off until App.onCreate applies the user's crash reporting preference (default ON, immediate OFF) -->
         <meta-data
             android:name="firebase_crashlytics_collection_enabled"
             android:value="false" />

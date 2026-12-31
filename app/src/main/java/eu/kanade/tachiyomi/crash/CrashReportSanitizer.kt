@@ -102,6 +102,13 @@ object CrashReportSanitizer {
             cause = sanitizedCause,
         ).apply {
             stackTrace = throwable.stackTrace
+            for (suppressed in throwable.suppressed) {
+                if (depth < maxDepth && suppressed !in seen) {
+                    addSuppressed(
+                        sanitizeThrowableInternal(suppressed, depth + 1, maxDepth, seen),
+                    )
+                }
+            }
         }
     }
 }

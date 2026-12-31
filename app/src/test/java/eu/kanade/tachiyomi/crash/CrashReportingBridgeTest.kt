@@ -1,16 +1,18 @@
 package eu.kanade.tachiyomi.crash
 
+import eu.kanade.tachiyomi.crash.recovery.CrashReportWriter
+import eu.kanade.tachiyomi.crash.recovery.InkCurlCrashHandler
+import eu.kanade.tachiyomi.crash.recovery.ReaderSessionSnapshotStore
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 
 class CrashReportingBridgeTest {
-
-    private class FakePurgeStore(
-        override var isProtectedPurgePending: Boolean = false,
-    ) : ProtectedPurgeStore
 
     private class FakeBackend(
         var failDeleteUnsent: Boolean = false,
@@ -52,15 +54,12 @@ class CrashReportingBridgeTest {
     }
 
     @Test
-    fun `FOSS or unavailable build is a pure no-op and never enables collection`() {
+    fun `build without Crashlytics config is a pure no-op and never enables collection`() {
         val backend = FakeBackend()
-        val purgeStore = FakePurgeStore()
 
         val result = CrashReportingBridge.applyPolicy(
             available = false,
-            userOptIn = true,
-            familyModeActive = false,
-            purgeStore = purgeStore,
+            userEnabled = true,
             backend = backend,
         )
 
@@ -73,26 +72,21 @@ class CrashReportingBridgeTest {
     @Test
     fun `turning crash reporting off takes effect immediately on the current launch and purges unsent reports`() {
         val backend = FakeBackend()
-        val purgeStore = FakePurgeStore()
 
-        // Opt in first
+        // Default ON
         val enabledResult = CrashReportingBridge.applyPolicy(
             available = true,
-            userOptIn = true,
-            familyModeActive = false,
-            purgeStore = purgeStore,
+            userEnabled = true,
             backend = backend,
         )
         assertTrue(enabledResult.active)
         assertTrue(CrashReportingBridge.isCollectionActive())
 
-        // Opt out mid-session — must take effect immediately, not wait for next launch
+        // Turn OFF mid-session — must take effect immediately, not wait for next launch
         backend.hasCachedUnsentReport = true
         val disabledResult = CrashReportingBridge.applyPolicy(
             available = true,
-            userOptIn = false,
-            familyModeActive = false,
-            purgeStore = purgeStore,
+            userEnabled = false,
             backend = backend,
         )
 
@@ -113,80 +107,11 @@ class CrashReportingBridgeTest {
     }
 
     @Test
-    fun `protected Family Mode crash cannot upload after exiting Family Mode and later opting in`() {
-        val backend = FakeBackend()
-        val purgeStore = FakePurgeStore()
-
-        // Launch 1: protected Family Mode session runs even if user previously opted in.
-        val protectedStart = CrashReportingBridge.applyPolicy(
-            available = true,
-            userOptIn = true,
-            familyModeActive = true,
-            purgeStore = purgeStore,
-            backend = backend,
-        )
-        assertFalse(protectedStart.active)
-        assertFalse(CrashReportingBridge.isCollectionActive())
-        assertTrue(purgeStore.isProtectedPurgePending)
-
-        // Simulate a fatal crash during the protected session that leaves a cached report on disk.
-        backend.hasCachedUnsentReport = true
-        CrashReportingBridge.onSuppressedCrash(available = true, backend = backend)
-        // Even if the native SDK wrote a report after the handler, simulate a stale cached report
-        // still on disk when Launch 2 boots.
-        backend.hasCachedUnsentReport = true
-        CrashReportingBridge.resetForTest()
-        backend.events.clear()
-
-        // Launch 2: user exits Family Mode and explicitly opts in to Crash reporting.
-        // Bridge MUST disable + purge unsent reports BEFORE enabling collection.
-        val launch2OptIn = CrashReportingBridge.applyPolicy(
-            available = true,
-            userOptIn = true,
-            familyModeActive = false,
-            purgeStore = purgeStore,
-            backend = backend,
-        )
-
-        assertTrue(launch2OptIn.active)
-        assertTrue(launch2OptIn.purgedUnsentReports)
-        assertFalse(purgeStore.isProtectedPurgePending)
-        assertFalse(backend.hasCachedUnsentReport)
-        assertEquals(
-            listOf("setCollectionEnabled:false", "deleteUnsentReports", "setCollectionEnabled:true"),
-            backend.events,
-        )
-    }
-
-    @Test
-    fun `protected-crash purge failure fails closed and refuses to enable collection`() {
-        val backend = FakeBackend(failDeleteUnsent = true)
-        val purgeStore = FakePurgeStore(isProtectedPurgePending = true)
-
-        val result = CrashReportingBridge.applyPolicy(
-            available = true,
-            userOptIn = true,
-            familyModeActive = false,
-            purgeStore = purgeStore,
-            backend = backend,
-        )
-
-        assertFalse(result.active)
-        assertFalse(result.purgedUnsentReports)
-        assertFalse(CrashReportingBridge.isCollectionActive())
-        assertTrue(purgeStore.isProtectedPurgePending)
-        assertFalse(backend.events.contains("setCollectionEnabled:true"))
-    }
-
-    @Test
     fun `recordNonFatal and setDiagnosticContext sanitize payloads and reject non-allowlisted keys`() {
         val backend = FakeBackend()
-        val purgeStore = FakePurgeStore()
         CrashReportingBridge.applyPolicy(
             available = true,
-            userOptIn = true,
-            familyModeActive = false,
-            purgeStore = purgeStore,
+            userEnabled = true,
             backend = backend,
         )
 
@@ -210,15 +135,79 @@ class CrashReportingBridgeTest {
     }
 
     @Test
+    fun `prepareFatalForForwarding sanitizes fatal exception message, cause, and suppressed chain while preserving stack trace`() {
+        val rootCause = IllegalArgumentException("token=ghp_superSecret123 at https://private.example.org/manga/42")
+        val suppressed = RuntimeException("Failed for starwolf0007@gmail.com at /storage/emulated/0/Books/Private.cbz")
+        val fatal = IllegalStateException("Crash loading content://com.android.externalstorage/SecretTitle", rootCause).apply {
+            addSuppressed(suppressed)
+        }
+
+        val sanitized = CrashReportingBridge.prepareFatalForForwarding(fatal)
+
+        assertEquals(IllegalStateException::class.java.name, sanitized.originalClassName)
+        assertFalse(sanitized.message.orEmpty().contains("SecretTitle"))
+        assertFalse(sanitized.message.orEmpty().contains("content://"))
+        assertTrue(sanitized.message.orEmpty().contains("<uri>"))
+        assertEquals(fatal.stackTrace.toList(), sanitized.stackTrace.toList())
+
+        val sanitizedCause = sanitized.cause as? SanitizedCrashException
+        assertNotNull(sanitizedCause)
+        assertFalse(sanitizedCause!!.message.orEmpty().contains("ghp_superSecret123"))
+        assertFalse(sanitizedCause.message.orEmpty().contains("private.example.org"))
+
+        assertEquals(1, sanitized.suppressed.size)
+        val sanitizedSuppressed = sanitized.suppressed.first()
+        assertFalse(sanitizedSuppressed.message.orEmpty().contains("starwolf0007@gmail.com"))
+        assertFalse(sanitizedSuppressed.message.orEmpty().contains("Private.cbz"))
+    }
+
+    @Test
+    fun `InkCurlCrashHandler sanitizes fatal exception forwarded to downstream handler while keeping local recovery report intact`(
+        @TempDir tempDir: File,
+    ) {
+        val snapshotStore = ReaderSessionSnapshotStore(File(tempDir, "snapshot.json"))
+        val reportsDir = File(tempDir, "crash_reports")
+        val reportWriter = CrashReportWriter(reportsDir)
+
+        var forwardedThrowable: Throwable? = null
+        val downstreamHandler = Thread.UncaughtExceptionHandler { _, e ->
+            forwardedThrowable = e
+        }
+
+        val rawFatal = IllegalStateException(
+            "Reader failed at /storage/emulated/0/InkCurl/SecretBook.cbz for https://private.host/ch9?api_key=abc123",
+        )
+        val handler = InkCurlCrashHandler(
+            snapshotStore = snapshotStore,
+            reportWriter = reportWriter,
+            previousHandler = downstreamHandler,
+            nowUtc = { 1796596800000L },
+        )
+
+        handler.uncaughtException(Thread.currentThread(), rawFatal)
+
+        // Downstream handler (Crashlytics fatal handler) MUST receive sanitized exception
+        val forwarded = forwardedThrowable
+        assertNotNull(forwarded)
+        assertTrue(forwarded is SanitizedCrashException)
+        assertFalse(forwarded!!.message.orEmpty().contains("SecretBook.cbz"))
+        assertFalse(forwarded.message.orEmpty().contains("private.host"))
+        assertFalse(forwarded.message.orEmpty().contains("abc123"))
+
+        // Local recovery report remains unchanged and preserves the full local diagnostic context
+        val localReports = reportsDir.listFiles()?.filter { it.name.endsWith(".json") }.orEmpty()
+        assertEquals(1, localReports.size)
+        val localContent = localReports.first().readText()
+        assertTrue(localContent.contains("SecretBook.cbz"))
+    }
+
+    @Test
     fun `applyPolicy swallows backend initialization failures safely`() {
         val backend = FakeBackend(failSetEnabled = true)
-        val purgeStore = FakePurgeStore()
 
         val result = CrashReportingBridge.applyPolicy(
             available = true,
-            userOptIn = true,
-            familyModeActive = false,
-            purgeStore = purgeStore,
+            userEnabled = true,
             backend = backend,
         )
 
