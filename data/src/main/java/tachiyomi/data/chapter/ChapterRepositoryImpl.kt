@@ -33,6 +33,39 @@ class ChapterRepositoryImpl(
         partialUpdate(*chapterUpdates.toTypedArray())
     }
 
+    override suspend fun applySyncUpdates(updates: List<Pair<Chapter, ChapterUpdate>>) {
+        database.transaction {
+            updates.forEach { (expected, desired) ->
+                require(expected.id == desired.id)
+                val read = desired.read
+                val page = desired.lastPageRead
+                if (read != null && page != null &&
+                    (read != expected.read || page != expected.lastPageRead)
+                ) {
+                    database.chapterQueries.updateSyncProgressIfUnchanged(
+                        newRead = read,
+                        newPage = page,
+                        id = expected.id,
+                        mangaId = expected.mangaId,
+                        remoteUrl = expected.url,
+                        expectedRead = expected.read,
+                        expectedPage = expected.lastPageRead,
+                    )
+                }
+                val bookmark = desired.bookmark
+                if (bookmark != null && bookmark != expected.bookmark) {
+                    database.chapterQueries.updateSyncBookmarkIfUnchanged(
+                        newBookmark = bookmark,
+                        id = expected.id,
+                        mangaId = expected.mangaId,
+                        remoteUrl = expected.url,
+                        expectedBookmark = expected.bookmark,
+                    )
+                }
+            }
+        }
+    }
+
     override suspend fun updateFromRemote(
         removedIds: List<Long>,
         added: List<Chapter>,

@@ -210,6 +210,32 @@ class MangaRepositoryImpl(
         }
     }
 
+    override suspend fun removeFavoritesIfUnchanged(snapshots: List<Manga>) {
+        database.transaction {
+            snapshots.forEach { snapshot ->
+                val expected = snapshot.favoriteAt ?: return@forEach
+                database.mangaQueries.removeSyncFavoriteIfUnchanged(
+                    id = snapshot.id,
+                    sourceId = snapshot.source,
+                    remoteUrl = snapshot.url,
+                    expectedFavoriteAt = expected,
+                )
+            }
+        }
+    }
+
+    override suspend fun updateFavoriteIfUnchanged(snapshot: Manga, favoriteAt: Long) {
+        database.transaction {
+            database.mangaQueries.updateSyncFavoriteIfUnchanged(
+                id = snapshot.id,
+                sourceId = snapshot.source,
+                remoteUrl = snapshot.url,
+                expectedFavoriteAt = snapshot.favoriteAt,
+                favoriteAt = favoriteAt,
+            )
+        }
+    }
+
     override suspend fun insertNetworkManga(manga: List<Manga>): List<Manga> {
         val defaultFlags = libraryPreferences.defaultChapterFlags()
         return database.transactionWithResult {
