@@ -1252,7 +1252,14 @@ class MangaViewModel(
         data object TrackSheet : Dialog
         data object FullCover : Dialog
         data object KeepSheet : Dialog
+        data object RecapSheet : Dialog
     }
+
+    val isIncognitoMode: Boolean
+        get() = basePreferences.incognitoMode.get()
+
+    fun chaptersForRecap(): List<Chapter> =
+        successState?.chapters?.map { it.chapter }.orEmpty()
 
     fun dismissDialog() {
         updateSuccessState { it.copy(dialog = null) }
@@ -1272,6 +1279,10 @@ class MangaViewModel(
 
     fun showCoverDialog() {
         updateSuccessState { it.copy(dialog = Dialog.FullCover) }
+    }
+
+    fun showRecapDialog() {
+        updateSuccessState { it.copy(dialog = Dialog.RecapSheet) }
     }
 
     fun showMigrateDialog(duplicate: Manga) {

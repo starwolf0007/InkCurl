@@ -47,6 +47,8 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.transition.platform.MaterialContainerTransform
 import dev.zacsweers.metro.Inject
 import eu.kanade.domain.base.BasePreferences
+import eu.kanade.presentation.ai.RecapBottomSheet
+import eu.kanade.presentation.components.RemoteAiConsentDialog
 import eu.kanade.presentation.reader.DisplayRefreshHost
 import eu.kanade.presentation.reader.OrientationSelectDialog
 import eu.kanade.presentation.reader.ReaderContentOverlay
@@ -54,6 +56,8 @@ import eu.kanade.presentation.reader.FirstReadingModeDialog
 import eu.kanade.presentation.reader.ReaderPageActionsDialog
 import eu.kanade.presentation.reader.ReaderPageIndicator
 import eu.kanade.presentation.reader.ReadingModeSelectDialog
+import eu.kanade.presentation.reader.ai.PageTranslationSheet
+import eu.kanade.presentation.reader.ai.SmartBubbleZoomSheet
 import eu.kanade.presentation.reader.appbars.ReaderAppBars
 import eu.kanade.presentation.reader.audio.ReaderSoundscapeSheet
 import eu.kanade.presentation.reader.audio.rememberReaderAudio
@@ -103,6 +107,8 @@ import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import mihon.app.di.AppGraph
+import tachiyomi.domain.ai.vision.ReadingOrderDirection
+import tachiyomi.presentation.core.util.collectAsState as collectPrefAsState
 import mihon.core.metro.metroGraph
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.stringResource
@@ -395,6 +401,12 @@ class ReaderActivity : BaseActivity() {
     private fun ReaderActivityBinding.setComposeOverlay(): Unit = composeOverlay.setComposeContent {
         val state by viewModel.state.collectAsState()
         val showPageNumber by readerPreferences.showPageNumber.collectAsState()
+        val aiEnabled by graph.aiPreferences.aiEnabled.collectPrefAsState()
+        val recapEnabled by graph.aiPreferences.recapEnabled.collectPrefAsState()
+        val smartPanelZoomEnabled by graph.aiPreferences.smartPanelZoomEnabled.collectPrefAsState()
+        val translationEnabled by graph.aiPreferences.translationEnabled.collectPrefAsState()
+        val familySnapshot by graph.familyModeGate.snapshot.collectAsState()
+        val familyModeOn = familySnapshot.config.enabled
         val ambientAudioEngine = rememberReaderAudio()
         val ambientAudioState by ambientAudioEngine.state.collectAsState()
         val settingsviewModel = remember {
@@ -420,7 +432,13 @@ class ReaderActivity : BaseActivity() {
 
             ContentOverlay(state = state)
 
-            AppBars(state = state, ambientAudioPlaying = ambientAudioState.isPlaying)
+            AppBars(
+                state = state,
+                ambientAudioPlaying = ambientAudioState.isPlaying,
+                onClickRecap = viewModel::openRecapDialog.takeIf {
+                    aiEnabled && recapEnabled && !familyModeOn
+                },
+            )
 
             // Cover splash while the reader prepares: the opened book's
             // cover over a warm-paper surface, cross-fading out when the
@@ -435,7 +453,7 @@ class ReaderActivity : BaseActivity() {
         }
 
         val onDismissRequest = viewModel::closeDialog
-        when (state.dialog) {
+        when (val dialog = state.dialog) {
             is ReaderViewModel.Dialog.Loading -> {
                 AlertDialog(
                     onDismissRequest = {},
@@ -501,10 +519,68 @@ class ReaderActivity : BaseActivity() {
                     onSetAsCover = viewModel::setAsCover,
                     onShare = viewModel::shareImage,
                     onSave = viewModel::saveImage,
+                    onInspectPanels = { viewModel.openSmartPanelZoomDialog(dialog.page) }.takeIf {
+                        aiEnabled && smartPanelZoomEnabled
+                    },
+                    onTranslatePage = { viewModel.openPageTranslationDialog(dialog.page) }.takeIf {
+                        aiEnabled && translationEnabled && !familyModeOn
+                    },
                 )
+            }
+            is ReaderViewModel.Dialog.RecapSheet -> {
+                val manga = state.manga
+                if (manga != null) {
+                    RecapBottomSheet(
+                        manga = manga,
+                        chapters = viewModel.currentChaptersForRecap(),
+                        recapService = graph.spoilerSafeRecapService,
+                        consent = graph.remoteAiConsent,
+                        isIncognito = viewModel.isIncognitoMode,
+                        cloudRecapAvailable = !familyModeOn && graph.spoilerSafeRecapService.isCloudRecapAvailable(),
+                        onDismissRequest = onDismissRequest,
+                        currentChapter = state.currentChapter?.chapter?.toDomainChapter(),
+                        currentPage = state.currentPage.coerceAtLeast(1) - 1,
+                    )
+                }
+            }
+            is ReaderViewModel.Dialog.SmartPanelZoom -> {
+                val readingDirection = if (
+                    state.viewer is R2LPagerViewer || (state.viewer as? WebGpuViewer)?.isReversed == true
+                ) {
+                    ReadingOrderDirection.RTL
+                } else {
+                    ReadingOrderDirection.LTR
+                }
+                SmartBubbleZoomSheet(
+                    page = dialog.page,
+                    readingDirection = readingDirection,
+                    textBoxProvider = graph.pageTextBoxProvider,
+                    onDismissRequest = onDismissRequest,
+                    onTranslatePage = { viewModel.openPageTranslationDialog(dialog.page) }.takeIf {
+                        aiEnabled && translationEnabled && !familyModeOn
+                    },
+                )
+            }
+            is ReaderViewModel.Dialog.PageTranslation -> {
+                val manga = state.manga
+                if (manga != null) {
+                    PageTranslationSheet(
+                        mangaId = manga.id,
+                        page = dialog.page,
+                        aiPreferences = graph.aiPreferences,
+                        translator = graph.mangaPageTranslator,
+                        glossaryStore = graph.translationGlossaryStore,
+                        textBoxProvider = graph.pageTextBoxProvider,
+                        consent = graph.remoteAiConsent,
+                        onDismissRequest = onDismissRequest,
+                    )
+                }
             }
             null -> {}
         }
+
+        // Mount consent dialog in ReaderActivity so in-reader cloud recap/translation prompts surface.
+        RemoteAiConsentDialog(consent = graph.remoteAiConsent)
     }
 
     /**
@@ -649,7 +725,11 @@ class ReaderActivity : BaseActivity() {
     }
 
     @Composable
-    fun AppBars(state: ReaderViewModel.State, ambientAudioPlaying: Boolean = false) {
+    fun AppBars(
+        state: ReaderViewModel.State,
+        ambientAudioPlaying: Boolean = false,
+        onClickRecap: (() -> Unit)? = null,
+    ) {
         val isHttpSource = state.source is HttpSource
 
         val cropBorderPaged by readerPreferences.cropBorders.collectAsState()
@@ -738,6 +818,7 @@ class ReaderActivity : BaseActivity() {
             },
             ambientAudioPlaying = ambientAudioPlaying,
             onClickAmbientAudio = viewModel::openAmbientAudioDialog,
+            onClickRecap = onClickRecap,
         )
     }
 

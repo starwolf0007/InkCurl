@@ -1111,6 +1111,24 @@ class ReaderViewModel(
         mutableState.update { it.copy(dialog = Dialog.AmbientAudio) }
     }
 
+    fun openRecapDialog() {
+        mutableState.update { it.copy(dialog = Dialog.RecapSheet) }
+    }
+
+    fun openSmartPanelZoomDialog(page: ReaderPage) {
+        mutableState.update { it.copy(dialog = Dialog.SmartPanelZoom(page)) }
+    }
+
+    fun openPageTranslationDialog(page: ReaderPage) {
+        mutableState.update { it.copy(dialog = Dialog.PageTranslation(page)) }
+    }
+
+    val isIncognitoMode: Boolean
+        get() = incognitoMode
+
+    fun currentChaptersForRecap(): List<Chapter> =
+        if (::chapterList.isInitialized) chapterList.mapNotNull { it.chapter.toDomainChapter() } else emptyList()
+
     fun closeDialog() {
         mutableState.update { it.copy(dialog = null) }
     }
@@ -1314,6 +1332,9 @@ class ReaderViewModel(
         data object FirstReadingMode : Dialog
         data object OrientationModeSelect : Dialog
         data class PageActions(val page: ReaderPage) : Dialog
+        data object RecapSheet : Dialog
+        data class SmartPanelZoom(val page: ReaderPage) : Dialog
+        data class PageTranslation(val page: ReaderPage) : Dialog
     }
 
     sealed interface Event {

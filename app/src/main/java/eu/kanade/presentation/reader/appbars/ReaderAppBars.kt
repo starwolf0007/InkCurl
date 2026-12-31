@@ -85,6 +85,7 @@ fun ReaderAppBars(
     onClickGuidedReading: (() -> Unit)? = null,
     ambientAudioPlaying: Boolean = false,
     onClickAmbientAudio: (() -> Unit)? = null,
+    onClickRecap: (() -> Unit)? = null,
 ) {
     val backgroundColor = MaterialTheme.colorScheme
         .surfaceColorAtElevation(3.dp)
@@ -200,6 +201,7 @@ fun ReaderAppBars(
                             onClickGuidedReading = onClickGuidedReading,
                             ambientAudioPlaying = ambientAudioPlaying,
                             onClickAmbientAudio = onClickAmbientAudio,
+                            onClickRecap = onClickRecap,
                         )
                     }
                 } else {
@@ -220,6 +222,7 @@ fun ReaderAppBars(
                         onClickGuidedReading = onClickGuidedReading,
                         ambientAudioPlaying = ambientAudioPlaying,
                         onClickAmbientAudio = onClickAmbientAudio,
+                        onClickRecap = onClickRecap,
                     )
                 }
             }

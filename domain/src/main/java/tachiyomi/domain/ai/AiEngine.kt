@@ -29,9 +29,9 @@ interface AiEngine {
 }
 
 /**
- * Google Gemini via the user's own API key. All traffic goes through the
- * stripped [forAiContext] client and the only destination is
- * generativelanguage.googleapis.com.
+ * Google Gemini via the user's own API key stored in [AiCredentialVault].
+ * All traffic goes through the stripped [forAiContext] client and the only
+ * destination is generativelanguage.googleapis.com.
  */
 @Inject
 @SingleIn(AppScope::class)
@@ -39,6 +39,7 @@ class CloudGeminiEngine(
     private val networkHelper: NetworkHelper,
     private val aiPreferences: AiPreferences,
     private val familyModePreferences: FamilyModePreferences,
+    private val credentialVault: AiCredentialVault,
 ) : AiEngine {
 
     /** Test seam: lets unit tests substitute a [GeminiApi] backed by a fixture client. */
@@ -51,7 +52,7 @@ class CloudGeminiEngine(
         // Family Mode hard-off: while Family Mode is on, AI is unavailable
         // regardless of the toggle or key — absent, not merely unused.
         get() = aiPreferences.aiEnabled.get() &&
-            aiPreferences.geminiApiKey.get().isNotBlank() &&
+            credentialVault.getApiKey(AiProviderId.GEMINI).isNotBlank() &&
             !familyModePreferences.enabled.get()
 
     private val json = Json {
@@ -61,7 +62,10 @@ class CloudGeminiEngine(
 
     private fun api(): GeminiApi = apiFactory(networkHelper.client.forAiContext())
 
-    override suspend fun generateText(prompt: String): Result<String> = withContext(Dispatchers.IO) {
+    override suspend fun generateText(prompt: String): Result<String> =
+        generateTextWithModel(prompt).map { it.text }
+
+    internal suspend fun generateTextWithModel(prompt: String): Result<GeminiText> = withContext(Dispatchers.IO) {
         if (familyModePreferences.enabled.get()) {
             return@withContext Result.failure(IllegalStateException("AI is unavailable in Family Mode"))
         }
@@ -69,9 +73,35 @@ class CloudGeminiEngine(
             Result.success(
                 api().generateText(
                     prompt,
-                    aiPreferences.geminiApiKey.get(),
+                    credentialVault.getApiKey(AiProviderId.GEMINI),
                     aiPreferences.geminiModel.get(),
-                ).text,
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun generateImageText(prompt: String, base64Image: String): Result<String> =
+        generateImageTextWithModel(prompt, base64Image).map { it.text }
+
+    internal suspend fun generateImageTextWithModel(
+        prompt: String,
+        base64Image: String,
+    ): Result<GeminiText> = withContext(Dispatchers.IO) {
+        if (familyModePreferences.enabled.get()) {
+            return@withContext Result.failure(IllegalStateException("AI is unavailable in Family Mode"))
+        }
+        try {
+            Result.success(
+                api().generateImageText(
+                    prompt,
+                    base64Image,
+                    credentialVault.getApiKey(AiProviderId.GEMINI),
+                    aiPreferences.geminiModel.get(),
+                ),
             )
         } catch (e: CancellationException) {
             throw e
@@ -106,7 +136,7 @@ class CloudGeminiEngine(
         try {
             Result.success(
                 api().testConnection(
-                    aiPreferences.geminiApiKey.get(),
+                    credentialVault.getApiKey(AiProviderId.GEMINI),
                     aiPreferences.geminiModel.get(),
                 ),
             )

@@ -45,22 +45,25 @@ class AiMetadataFixerTest {
         status = SManga.ONGOING.toLong(),
     )
 
-
     private fun familyModeOff(): FamilyModePreferences {
         val pref = mockk<Preference<Boolean>> { every { get() } returns false }
         return mockk { every { enabled } returns pref }
     }
 
-    private fun preferences(enabled: Boolean, key: String): AiPreferences {
+    private fun preferences(enabled: Boolean): AiPreferences {
         fun <T> pref(value: T): Preference<T> = mockk { every { get() } returns value }
         return mockk {
             every { aiEnabled } returns pref(enabled)
-            every { geminiApiKey } returns pref(key)
             every { geminiModel } returns pref("gemini-3.5-flash-lite")
         }
     }
 
-    private fun fixer(preferences: AiPreferences, answerText: String): AiMetadataFixer {
+    private fun vault(key: String): AiCredentialVault =
+        InMemoryAiCredentialVault(
+            if (key.isBlank()) emptyMap() else mapOf(AiProviderId.GEMINI to key),
+        )
+
+    private fun fixer(enabled: Boolean, key: String, answerText: String): AiMetadataFixer {
         val transport = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 requests.add(chain.request())
@@ -78,14 +81,14 @@ class AiMetadataFixerTest {
             }
             .build()
         val network = mockk<NetworkHelper> { every { client } returns OkHttpClient() }
-        val engine = CloudGeminiEngine(network, preferences, familyModeOff()).apply {
+        val engine = CloudGeminiEngine(network, preferences(enabled), familyModeOff(), vault(key)).apply {
             apiFactory = { GeminiApi(transport) }
         }
         return AiMetadataFixer(engine)
     }
 
     /** A fixer whose transport answers every request with the given HTTP error. */
-    private fun failingFixer(preferences: AiPreferences, code: Int, body: String): AiMetadataFixer {
+    private fun failingFixer(enabled: Boolean, key: String, code: Int, body: String): AiMetadataFixer {
         val transport = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 requests.add(chain.request())
@@ -99,14 +102,14 @@ class AiMetadataFixerTest {
             }
             .build()
         val network = mockk<NetworkHelper> { every { client } returns OkHttpClient() }
-        val engine = CloudGeminiEngine(network, preferences, familyModeOff()).apply {
+        val engine = CloudGeminiEngine(network, preferences(enabled), familyModeOff(), vault(key)).apply {
             apiFactory = { GeminiApi(transport) }
         }
         return AiMetadataFixer(engine)
     }
 
     /** A fixer whose transport takes the request and then never answers. */
-    private fun blockingFixer(preferences: AiPreferences): AiMetadataFixer {
+    private fun blockingFixer(enabled: Boolean, key: String): AiMetadataFixer {
         val transport = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 requests.add(chain.request())
@@ -118,7 +121,7 @@ class AiMetadataFixerTest {
             }
             .build()
         val network = mockk<NetworkHelper> { every { client } returns OkHttpClient() }
-        val engine = CloudGeminiEngine(network, preferences, familyModeOff()).apply {
+        val engine = CloudGeminiEngine(network, preferences(enabled), familyModeOff(), vault(key)).apply {
             apiFactory = { GeminiApi(transport) }
         }
         return AiMetadataFixer(engine)
@@ -128,7 +131,7 @@ class AiMetadataFixerTest {
 
     @Test
     fun `prompt sends the series details as a required, sanitized section`() {
-        val aiFixer = fixer(preferences(enabled = true, key = "key"), "{}")
+        val aiFixer = fixer(enabled = true, key = "key", answerText = "{}")
         val prompt = aiFixer.buildPrompt(
             current.copy(description = "A tale. password: hunter2"),
         )
@@ -143,7 +146,7 @@ class AiMetadataFixerTest {
 
     @Test
     fun `parseProposal keeps only real changes`() {
-        val aiFixer = fixer(preferences(enabled = true, key = "key"), "{}")
+        val aiFixer = fixer(enabled = true, key = "key", answerText = "{}")
         val proposal = aiFixer.parseProposal(
             """
             {
@@ -172,7 +175,7 @@ class AiMetadataFixerTest {
 
     @Test
     fun `parseProposal degrades malformed answers to an empty proposal`() {
-        val aiFixer = fixer(preferences(enabled = true, key = "key"), "{}")
+        val aiFixer = fixer(enabled = true, key = "key", answerText = "{}")
         assertTrue(aiFixer.parseProposal("no JSON here", current).isEmpty)
         assertTrue(aiFixer.parseProposal("""["not", "an", "object"]""", current).isEmpty)
         assertTrue(aiFixer.parseProposal("""{"author": 42}""", current).isEmpty)
@@ -181,7 +184,7 @@ class AiMetadataFixerTest {
 
     @Test
     fun `parseProposal drops blank fields and unknown status words`() {
-        val aiFixer = fixer(preferences(enabled = true, key = "key"), "{}")
+        val aiFixer = fixer(enabled = true, key = "key", answerText = "{}")
         val proposal = aiFixer.parseProposal(
             """{"author": "  ", "genres": [], "status": "whenever"}""",
             current,
@@ -191,7 +194,7 @@ class AiMetadataFixerTest {
 
     @Test
     fun `parseProposal normalizes genres and accepts status synonyms`() {
-        val aiFixer = fixer(preferences(enabled = true, key = "key"), "{}")
+        val aiFixer = fixer(enabled = true, key = "key", answerText = "{}")
         val proposal = aiFixer.parseProposal(
             """{"genres": [" Drama ", "Drama", ""], "status": "hiatus"}""",
             current,
@@ -202,7 +205,7 @@ class AiMetadataFixerTest {
 
     @Test
     fun `declining consent throws and makes zero network calls`() = runTest {
-        val aiFixer = fixer(preferences(enabled = true, key = "key"), """{"author": "X"}""")
+        val aiFixer = fixer(enabled = true, key = "key", answerText = """{"author": "X"}""")
         try {
             aiFixer.propose(current) { _, _ -> null }
             error("Declining should cancel the request")
@@ -217,8 +220,9 @@ class AiMetadataFixerTest {
     @Test
     fun `an approved request returns the proposal`() = runBlocking {
         val aiFixer = fixer(
-            preferences(enabled = true, key = "key"),
-            """{"author": "Right Author", "status": "COMPLETED"}""",
+            enabled = true,
+            key = "key",
+            answerText = """{"author": "Right Author", "status": "COMPLETED"}""",
         )
         val result = aiFixer.propose(current, approveAll)
         val proposal = (result as? MetadataFixResult.Success)?.proposal
@@ -230,7 +234,7 @@ class AiMetadataFixerTest {
 
     @Test
     fun `AI off returns Failed without prompting or sending`() = runTest {
-        val aiFixer = fixer(preferences(enabled = false, key = ""), """{"author": "X"}""")
+        val aiFixer = fixer(enabled = false, key = "", answerText = """{"author": "X"}""")
         var authorizeCalled = false
         val result = aiFixer.propose(current) { _, _ ->
             authorizeCalled = true
@@ -246,7 +250,8 @@ class AiMetadataFixerTest {
     @Test
     fun `a Gemini error surfaces as Failed carrying its message`() = runBlocking {
         val aiFixer = failingFixer(
-            preferences(enabled = true, key = "bad-key"),
+            enabled = true,
+            key = "bad-key",
             code = 401,
             body = """{"error":{"code":401,"status":"UNAUTHENTICATED","message":"API key not valid"}}""",
         )
@@ -261,7 +266,7 @@ class AiMetadataFixerTest {
 
     @Test
     fun `an answer with no usable changes is a Success with an empty proposal`() = runBlocking {
-        val aiFixer = fixer(preferences(enabled = true, key = "key"), "{}")
+        val aiFixer = fixer(enabled = true, key = "key", answerText = "{}")
         val result = aiFixer.propose(current, approveAll)
         val success = result as? MetadataFixResult.Success
         assertTrue(success != null, "a healthy empty answer is a success, not a failure: $result")
@@ -270,7 +275,7 @@ class AiMetadataFixerTest {
 
     @Test
     fun `a request that never answers times out instead of spinning forever`() = runTest {
-        val aiFixer = blockingFixer(preferences(enabled = true, key = "key"))
+        val aiFixer = blockingFixer(enabled = true, key = "key")
         val result = aiFixer.propose(current, approveAll)
         assertEquals(MetadataFixResult.TimedOut, result)
     }

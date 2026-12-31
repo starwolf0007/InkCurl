@@ -40,17 +40,22 @@ class AiDiagnosticsSummarizerTest {
         return mockk { every { enabled } returns pref }
     }
 
-    private fun preferences(enabled: Boolean, key: String): AiPreferences {
+    private fun preferences(enabled: Boolean): AiPreferences {
         fun <T> pref(value: T): Preference<T> = mockk { every { get() } returns value }
         return mockk {
             every { aiEnabled } returns pref(enabled)
-            every { geminiApiKey } returns pref(key)
             every { geminiModel } returns pref("gemini-3.5-flash-lite")
         }
     }
 
+    private fun vault(key: String): AiCredentialVault =
+        InMemoryAiCredentialVault(
+            if (key.isBlank()) emptyMap() else mapOf(AiProviderId.GEMINI to key),
+        )
+
     private fun summarizer(
-        preferences: AiPreferences,
+        enabled: Boolean,
+        key: String,
         familyModeOn: Boolean = false,
         answerText: String,
     ): AiDiagnosticsSummarizer {
@@ -71,7 +76,7 @@ class AiDiagnosticsSummarizerTest {
             }
             .build()
         val network = mockk<NetworkHelper> { every { client } returns OkHttpClient() }
-        val engine = CloudGeminiEngine(network, preferences, familyMode(familyModeOn)).apply {
+        val engine = CloudGeminiEngine(network, preferences(enabled), familyMode(familyModeOn), vault(key)).apply {
             apiFactory = { GeminiApi(transport) }
         }
         return AiDiagnosticsSummarizer(engine)
@@ -81,7 +86,7 @@ class AiDiagnosticsSummarizerTest {
 
     @Test
     fun `prompt sends the report as a required, sanitized section`() {
-        val aiSummarizer = summarizer(preferences(enabled = true, key = "key"), answerText = "ok")
+        val aiSummarizer = summarizer(enabled = true, key = "key", answerText = "ok")
         val prompt = aiSummarizer.buildPrompt("$reportMarkdown\nContact: password: hunter2")
 
         assertFalse(prompt.canSend(emptySet()))
@@ -95,7 +100,7 @@ class AiDiagnosticsSummarizerTest {
 
     @Test
     fun `declining consent throws and makes zero network calls`() = runTest {
-        val aiSummarizer = summarizer(preferences(enabled = true, key = "key"), answerText = "summary")
+        val aiSummarizer = summarizer(enabled = true, key = "key", answerText = "summary")
         try {
             aiSummarizer.summarize(reportMarkdown) { _, _ -> null }
             error("Declining should cancel the request")
@@ -107,7 +112,8 @@ class AiDiagnosticsSummarizerTest {
     @Test
     fun `an approved request returns the summary text`() = runTest {
         val aiSummarizer = summarizer(
-            preferences(enabled = true, key = "key"),
+            enabled = true,
+            key = "key",
             answerText = "One source is failing. Next steps: 1. Open Source health.",
         )
         val summary = aiSummarizer.summarize(reportMarkdown, approveAll)
@@ -118,7 +124,7 @@ class AiDiagnosticsSummarizerTest {
 
     @Test
     fun `AI off returns null without prompting or sending`() = runTest {
-        val aiSummarizer = summarizer(preferences(enabled = false, key = ""), answerText = "summary")
+        val aiSummarizer = summarizer(enabled = false, key = "", answerText = "summary")
         var authorizeCalled = false
         val summary = aiSummarizer.summarize(reportMarkdown) { _, _ ->
             authorizeCalled = true
@@ -132,7 +138,8 @@ class AiDiagnosticsSummarizerTest {
     @Test
     fun `Family Mode makes the summary unavailable with zero network calls`() = runTest {
         val aiSummarizer = summarizer(
-            preferences(enabled = true, key = "key"),
+            enabled = true,
+            key = "key",
             familyModeOn = true,
             answerText = "summary",
         )
@@ -149,7 +156,7 @@ class AiDiagnosticsSummarizerTest {
 
     @Test
     fun `blank report returns null without sending`() = runTest {
-        val aiSummarizer = summarizer(preferences(enabled = true, key = "key"), answerText = "summary")
+        val aiSummarizer = summarizer(enabled = true, key = "key", answerText = "summary")
         assertNull(aiSummarizer.summarize("   ", approveAll))
         assertTrue(requests.isEmpty())
     }

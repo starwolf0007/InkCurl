@@ -40,6 +40,7 @@ import eu.kanade.tachiyomi.network.NetworkPreferences
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegateImpl
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.ui.reader.ai.PageTextBoxProvider
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiModelManager
 import eu.kanade.tachiyomi.ui.reader.upscale.JaNaiPageUpscaler
@@ -54,7 +55,15 @@ import mihon.core.metro.IsDebugBuild
 import mihon.domain.extension.interactor.GetExtensionStoreCountAsFlow
 import mihon.domain.extension.repository.ExtensionStoreRepository
 import nl.adaptivity.xmlutil.serialization.XML
+import tachiyomi.domain.ai.AiBudgetTracker
+import tachiyomi.domain.ai.AiCredentialVault
 import tachiyomi.domain.ai.AiPreferences
+import tachiyomi.domain.ai.AiPrivacyGuard
+import tachiyomi.domain.ai.AiProviderHub
+import tachiyomi.domain.ai.recap.SpoilerSafeRecapService
+import tachiyomi.domain.ai.translation.MangaPageTranslator
+import tachiyomi.domain.ai.translation.TranslationDiskCache
+import tachiyomi.domain.ai.translation.TranslationGlossaryStore
 import tachiyomi.domain.family.FamilyModePreferences
 import tachiyomi.domain.ai.CloudGeminiEngine
 import tachiyomi.domain.backup.service.BackupPreferences
@@ -144,6 +153,15 @@ interface AppGraph : ViewModelGraph {
     val getExtensionStoreCountAsFlow: GetExtensionStoreCountAsFlow
 
     val aiPreferences: AiPreferences
+    val aiCredentialVault: AiCredentialVault
+    val aiPrivacyGuard: AiPrivacyGuard
+    val aiBudgetTracker: AiBudgetTracker
+    val aiProviderHub: AiProviderHub
+    val spoilerSafeRecapService: SpoilerSafeRecapService
+    val mangaPageTranslator: MangaPageTranslator
+    val translationDiskCache: TranslationDiskCache
+    val translationGlossaryStore: TranslationGlossaryStore
+    val pageTextBoxProvider: PageTextBoxProvider
     val cloudGeminiEngine: CloudGeminiEngine
     val remoteAiConsent: RemoteAiConsent
 

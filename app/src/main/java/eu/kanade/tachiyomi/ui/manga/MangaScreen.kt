@@ -23,6 +23,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.manga.model.toSManga
+import eu.kanade.presentation.ai.RecapBottomSheet
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.components.KeepSheet
 import eu.kanade.presentation.components.NavigatorAdaptiveSheet
@@ -57,6 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.feature.migration.config.MigrationConfigScreen
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import mihon.icons.materialsymbols.MaterialSymbols
@@ -69,6 +71,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.InfoScreen
 import tachiyomi.presentation.core.screens.LoadingScreen
+import tachiyomi.presentation.core.util.collectAsState
 
 class MangaScreen(
     val mangaId: Long,
@@ -113,6 +116,14 @@ class MangaScreen(
 
         val successState = state as MangaViewModel.State.Success
         val isHttpSource = remember { successState.source is HttpSource }
+        val aiPreferences = remember { context.appGraph.aiPreferences }
+        val familyModeGate = remember { context.appGraph.familyModeGate }
+        val recapService = remember { context.appGraph.spoilerSafeRecapService }
+        val remoteAiConsent = remember { context.appGraph.remoteAiConsent }
+        val aiEnabled by aiPreferences.aiEnabled.collectAsState()
+        val recapEnabled by aiPreferences.recapEnabled.collectAsState()
+        val familySnapshot by familyModeGate.snapshot.collectAsStateWithLifecycle()
+        val familyModeOn = familySnapshot.config.enabled
 
         LaunchedEffect(successState.manga, viewModel.source) {
             if (isHttpSource) {
@@ -188,6 +199,9 @@ class MangaScreen(
             onInvertSelection = viewModel::invertSelection,
             onRedownloadBrokenClicked = viewModel::redownloadBrokenDownloads.takeIf {
                 !successState.source.isLocalOrStub()
+            },
+            onRecapClicked = viewModel::showRecapDialog.takeIf {
+                aiEnabled && recapEnabled && !familyModeOn
             },
         )
 
@@ -302,6 +316,17 @@ class MangaScreen(
                     title = successState.manga.title,
                     onDismissRequest = onDismissRequest,
                     onConfirm = viewModel::confirmKeep,
+                )
+            }
+            MangaViewModel.Dialog.RecapSheet -> {
+                RecapBottomSheet(
+                    manga = successState.manga,
+                    chapters = viewModel.chaptersForRecap(),
+                    recapService = recapService,
+                    consent = remoteAiConsent,
+                    isIncognito = viewModel.isIncognitoMode,
+                    cloudRecapAvailable = !familyModeOn && recapService.isCloudRecapAvailable(),
+                    onDismissRequest = onDismissRequest,
                 )
             }
         }
