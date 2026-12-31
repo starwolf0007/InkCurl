@@ -13,9 +13,9 @@ import java.security.MessageDigest
  *
  * Every key carries the `__APP_STATE_` prefix (see [Preference.isAppState]),
  * which keeps the whole state OUT of backups: a backup created anywhere can
- * never carry Family Mode settings, and [isFamilyKey] lets the preference
- * restorer skip these keys destination-wins if one ever shows up in a file
- * anyway. Restoring an unrestricted backup therefore cannot loosen the gate
+ * never carry Family Mode settings, and the preference restorer skips every
+ * app-state key destination-wins if one ever shows up in a file anyway.
+ * Restoring an unrestricted backup therefore cannot loosen the gate
  * on a Family-Mode device (Lemmy's shared acceptance fixture, Dec 9, 2026).
  *
  * The parent PIN hash is device-local by construction: it is never backed
