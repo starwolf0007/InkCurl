@@ -1,0 +1,32 @@
+# CI relay reviewer mapping for starwolf0007/InkCurl.
+# One reviewer is chosen per PR, in this order:
+#   1. first requested reviewer on the PR
+#   2. first assignee on the PR
+#   3. longest matching branch_prefix below
+#   4. default
+#
+# Values are GitHub logins or documented wake handles, without a leading @.
+# @codex is the documented wake for Codex. Do not put email aliases here;
+# email does not wake Gemini or Antigravity.
+#
+# ack_aliases: GitHub logins that may post `ack <sha>` for a mapped reviewer
+# that is not itself a GitHub user. Pickup still requires a matching SHA.
+
+default: codex
+
+grace_minutes: 45
+ack_window_hours: 12
+
+branch_prefixes:
+  cursor/: codex
+  codex/: codex
+  feat/lemmy-: codex
+  antigravity/: codex
+  remy/: codex
+  gemini/: codex
+
+ack_aliases:
+  codex:
+    - chatgpt-codex-connector[bot]
+    - codex[bot]
+    - codex

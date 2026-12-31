@@ -1,0 +1,67 @@
+name: CI Relay
+
+# Pilot for issue #154: one deduplicated reviewer notice per PR head, then
+# verify pickup. Uses only the default GITHUB_TOKEN.
+#
+# workflow_run, schedule, and issue_comment always load this file from the
+# repository default branch (personal-main). Until this workflow is merged
+# there, those three triggers will not run the relay. pull_request on this
+# draft can run the copy from the PR merge commit.
+
+on:
+  workflow_run:
+    workflows:
+      - Unit Tests
+    types:
+      - completed
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - ready_for_review
+  schedule:
+    - cron: "17 * * * *"
+  issue_comment:
+    types:
+      - created
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Compute notices without posting comments or labels
+        type: boolean
+        default: true
+      pr_number:
+        description: Optional pull request number. Leave blank to sweep open PRs.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: ci-relay-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  relay:
+    if: >
+      github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request &&
+       contains(github.event.comment.body, 'ack '))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the relay from the workflow commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run CI relay
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_RELAY_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
+          CI_RELAY_PR_NUMBER: ${{ inputs.pr_number }}
+        run: python3 .github/ci-relay/relay.py

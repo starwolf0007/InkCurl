@@ -8,9 +8,13 @@ name: Unit Tests
 # Dec 3 fix: the android-actions/setup-android step failed on the first run
 # (run 47204075123, zero tests executed). Replaced with the runner's
 # preinstalled SDK + explicit sdkmanager installs.
+# Dec 31, 2026: pull_request added so every PR head runs, including cursor/**
+# branches that were never on the push allowlist. Push filters and the test
+# command are unchanged. See issue #154.
 
 on:
   workflow_dispatch:
+  pull_request:
   push:
     branches:
       - personal-main

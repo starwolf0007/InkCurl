@@ -14,6 +14,7 @@ Reviewed **2026-12-28** at [`eb19ffec2f4bb959ab58b8e05f627cd305badb6b`](https://
 - [app/build.gradle.kts](app/build.gradle.kts): reviewed versionName 1.8.47, versionCode 65, FOSS application ID `app.foldchiyomi.foss.dev` and `UPDATER_ENABLED=true`. Shipped releases use the same release signer. Debug signing is not interchangeable; no uninstall/data clearing to fix a signer mismatch.
 - [AppUpdateChecker](app/src/main/java/eu/kanade/tachiyomi/data/updater/AppUpdateChecker.kt) and [release workflow](.github/workflows/release.yml): GitHub releases and tag/version alignment matter for updates. Follow [CONTRIBUTING](CONTRIBUTING.md) for build, signing and owner-only release gates. The isolated AI Lab is a separate application/repository, not the shipped identity.
 - [Unit Tests run 52221631677](https://github.com/starwolf0007/InkCurl/actions/runs/52221631677) at the reviewed SHA passed, including formerly documented red tests T2/T4 and both T3 sync cases. Keep tests intact; failures now warrant investigation. This is CI, not physical-device acceptance.
+- CI relay pilot ([issue #154](https://github.com/starwolf0007/InkCurl/issues/154), [docs/ci-relay.md](docs/ci-relay.md)): Unit Tests also run on `pull_request` so `cursor/**` heads are not silent. The relay posts one notice per PR + head SHA and treats a missing run as MISSING, not passed. `workflow_run` / schedule / ack pickup use the default branch (`personal-main`) and need a merge plus Lemmy's independent check before they count as live.
 
 ## Persistence and privacy contracts
 
