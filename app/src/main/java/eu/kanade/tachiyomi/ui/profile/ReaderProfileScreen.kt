@@ -144,6 +144,10 @@ internal class ReaderProfileScreen : Screen() {
                     uri = uri,
                     profileId = targetId,
                     onSaved = { savedPath ->
+                        if (targetId != draftProfileId) {
+                            model.discardDraftAvatar(savedPath)
+                            return@importCustomAvatar
+                        }
                         val previousPending = pendingDraftAvatarPath
                         pendingDraftAvatarPath = savedPath
                         draftCustomAvatarPath = savedPath
@@ -152,7 +156,9 @@ internal class ReaderProfileScreen : Screen() {
                         }
                     },
                     onRejected = {
-                        avatarImportFailed = true
+                        if (targetId == draftProfileId) {
+                            avatarImportFailed = true
+                        }
                     },
                 )
             }
@@ -341,7 +347,7 @@ internal class ReaderProfileScreen : Screen() {
                                 xp = state.xp,
                                 titlesCount = state.stats?.titlesCount ?: 0,
                                 chaptersRead = state.stats?.libraryChaptersRead ?: 0L,
-                                bestStreakDays = profile.personalBestStreakDays,
+                                bestStreakDays = state.stats?.personalBestStreakDays ?: profile.personalBestStreakDays,
                                 onTapPreview = { showEvolutionPreview = true },
                             )
                         }

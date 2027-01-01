@@ -40,8 +40,6 @@ import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.model.Track
 import tachiyomi.source.local.isLocal
 
-private const val MILLIS_PER_DAY = 86_400_000L
-
 @Inject
 @ViewModelKey
 @ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
@@ -106,7 +104,7 @@ class StatsViewModel internal constructor(
             val profile = profileStore.read()
             val readEpochDays = distinctLibraryManga
                 .flatMap { manga -> runCatching { getHistory.await(manga.id) }.getOrDefault(emptyList()) }
-                .mapNotNull { it.readAt?.time?.takeIf { at -> at > 0L }?.div(MILLIS_PER_DAY) }
+                .mapNotNull { it.readAt?.time?.takeIf { at -> at > 0L }?.let(CompanionEvolution::epochMillisToLocalEpochDay) }
             val bestStreak = CompanionEvolution.computePersonalBestStreakDays(
                 readEpochDays = readEpochDays,
                 previousBest = profile.personalBestStreakDays,

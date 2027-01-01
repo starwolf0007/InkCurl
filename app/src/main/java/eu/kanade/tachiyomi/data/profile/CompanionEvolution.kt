@@ -188,6 +188,13 @@ internal object CompanionEvolution {
         )
     }
 
+    /** Converts epoch milliseconds to a local-timezone calendar epoch day. */
+    fun epochMillisToLocalEpochDay(millis: Long): Long =
+        java.time.Instant.ofEpochMilli(millis)
+            .atZone(java.time.ZoneId.systemDefault())
+            .toLocalDate()
+            .toEpochDay()
+
     /** Returns total bonus XP for previously earned milestone IDs. */
     fun badgeBonusXp(earnedBadgeIds: Set<String>): Long =
         MILESTONES.filter { it.id in earnedBadgeIds }.sumOf { it.xpReward }
