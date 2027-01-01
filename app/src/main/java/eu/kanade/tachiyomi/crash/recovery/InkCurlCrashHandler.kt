@@ -26,6 +26,17 @@ class InkCurlCrashHandler(
     private val reportWriter: CrashReportWriter,
     private val previousHandler: Thread.UncaughtExceptionHandler?,
     private val nowUtc: () -> Long = { System.currentTimeMillis() },
+    private val pidProvider: () -> Int = { android.os.Process.myPid() },
+    private val isCollectionActive: () -> Boolean = {
+        eu.kanade.tachiyomi.crash.CrashReportingBridge.isCollectionActive()
+    },
+    private val onSuppressedCrash: () -> Unit = {
+        eu.kanade.tachiyomi.crash.CrashReportingBridge.onSuppressedCrash()
+    },
+    private val onSuppressedTerminate: () -> Unit = {
+        android.os.Process.killProcess(android.os.Process.myPid())
+        kotlin.system.exitProcess(10)
+    },
 ) : Thread.UncaughtExceptionHandler {
 
     override fun uncaughtException(thread: Thread, exception: Throwable) {
@@ -34,9 +45,16 @@ class InkCurlCrashHandler(
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e) { "InkCurlCrashHandler failed to flush crash report" }
         } finally {
-            val sanitizedForDownstream =
-                eu.kanade.tachiyomi.crash.CrashReportingBridge.prepareFatalForForwarding(exception)
-            previousHandler?.uncaughtException(thread, sanitizedForDownstream)
+            if (isCollectionActive()) {
+                val sanitizedForDownstream =
+                    eu.kanade.tachiyomi.crash.CrashReportingBridge.prepareFatalForForwarding(exception)
+                previousHandler?.uncaughtException(thread, sanitizedForDownstream)
+            } else {
+                // Bypass Crashlytics' handler completely when opted out so it never persists
+                // a fatal report to disk. Purge any leftover unsent reports, then terminate.
+                onSuppressedCrash()
+                onSuppressedTerminate()
+            }
         }
     }
 
@@ -44,7 +62,7 @@ class InkCurlCrashHandler(
     fun flushCrash(threadName: String, throwable: Throwable?) {
         val now = nowUtc()
         val inWebGpu = CrashRecoveryPolicy.isWebGpuCrash(threadName, throwable)
-        val pid = android.os.Process.myPid()
+        val pid = pidProvider()
         val token = ReaderProcessIdentity.token
         val snapshot = snapshotStore.update { current ->
             CrashRecoveryPolicy.recordCrash(current, pid, now, inWebGpu, token)
@@ -65,7 +83,6 @@ class InkCurlCrashHandler(
             snapshot = snapshot,
             ringEntries = WebGpuDiagnosticRingBuffer.shared.snapshot(),
         )
-        eu.kanade.tachiyomi.crash.CrashReportingBridge.onSuppressedCrash()
     }
 
     companion object {

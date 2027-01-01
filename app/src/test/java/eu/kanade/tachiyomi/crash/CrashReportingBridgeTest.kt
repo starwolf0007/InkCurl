@@ -95,7 +95,13 @@ class CrashReportingBridgeTest {
         assertFalse(CrashReportingBridge.isCollectionActive())
         assertFalse(backend.hasCachedUnsentReport)
         assertEquals(
-            listOf("setCollectionEnabled:true", "setCollectionEnabled:false", "deleteUnsentReports"),
+            listOf(
+                "setCollectionEnabled:false",
+                "deleteUnsentReports",
+                "setCollectionEnabled:true",
+                "setCollectionEnabled:false",
+                "deleteUnsentReports",
+            ),
             backend.events,
         )
 
@@ -182,6 +188,10 @@ class CrashReportingBridgeTest {
             reportWriter = reportWriter,
             previousHandler = downstreamHandler,
             nowUtc = { 1796596800000L },
+            pidProvider = { 12345 },
+            isCollectionActive = { true },
+            onSuppressedCrash = {},
+            onSuppressedTerminate = {},
         )
 
         handler.uncaughtException(Thread.currentThread(), rawFatal)
@@ -199,6 +209,81 @@ class CrashReportingBridgeTest {
         assertEquals(1, localReports.size)
         val localContent = localReports.first().readText()
         assertTrue(localContent.contains("SecretBook.cbz"))
+    }
+
+    @Test
+    fun `opted-out fatal bypasses downstream Crashlytics handler, purges unsent reports, terminates, and preserves local report`(
+        @TempDir tempDir: File,
+    ) {
+        val snapshotStore = ReaderSessionSnapshotStore(File(tempDir, "snapshot.json"))
+        val reportsDir = File(tempDir, "crash_reports")
+        val reportWriter = CrashReportWriter(reportsDir)
+
+        var downstreamCalled = false
+        var suppressedCalled = false
+        var terminateCalled = false
+        val downstreamHandler = Thread.UncaughtExceptionHandler { _, _ ->
+            downstreamCalled = true
+        }
+
+        val handler = InkCurlCrashHandler(
+            snapshotStore = snapshotStore,
+            reportWriter = reportWriter,
+            previousHandler = downstreamHandler,
+            nowUtc = { 1796596800000L },
+            pidProvider = { 12345 },
+            isCollectionActive = { false },
+            onSuppressedCrash = { suppressedCalled = true },
+            onSuppressedTerminate = { terminateCalled = true },
+        )
+
+        handler.uncaughtException(Thread.currentThread(), IllegalStateException("Opted-out SecretBook.cbz crash"))
+
+        assertFalse(downstreamCalled)
+        assertTrue(suppressedCalled)
+        assertTrue(terminateCalled)
+
+        val localReports = reportsDir.listFiles()?.filter { it.name.endsWith(".json") }.orEmpty()
+        assertEquals(1, localReports.size)
+        assertTrue(localReports.first().readText().contains("SecretBook.cbz"))
+    }
+
+    @Test
+    fun `enabling collection deletes previously stored unsent reports before enabling`() {
+        val backend = FakeBackend().apply { hasCachedUnsentReport = true }
+
+        val result = CrashReportingBridge.applyPolicy(
+            available = true,
+            userEnabled = true,
+            backend = backend,
+        )
+
+        assertTrue(result.active)
+        assertTrue(result.purgedUnsentReports)
+        assertTrue(result.backendApplied)
+        assertFalse(backend.hasCachedUnsentReport)
+        assertEquals(
+            listOf("setCollectionEnabled:false", "deleteUnsentReports", "setCollectionEnabled:true"),
+            backend.events,
+        )
+    }
+
+    @Test
+    fun `enabling collection fails closed when pre-enable purge throws`() {
+        val backend = FakeBackend(failDeleteUnsent = true).apply { hasCachedUnsentReport = true }
+
+        val result = CrashReportingBridge.applyPolicy(
+            available = true,
+            userEnabled = true,
+            backend = backend,
+        )
+
+        assertFalse(result.active)
+        assertFalse(result.purgedUnsentReports)
+        assertFalse(result.backendApplied)
+        assertFalse(CrashReportingBridge.isCollectionActive())
+        assertTrue(backend.hasCachedUnsentReport)
+        assertEquals(listOf("setCollectionEnabled:false"), backend.events)
     }
 
     @Test

@@ -75,4 +75,47 @@ class CrashReportSanitizerTest {
         assertFalse(sanitizedCause.message.orEmpty().contains("MangaTitle"))
         assertFalse(sanitizedCause.message.orEmpty().contains("alice@example.com"))
     }
+
+    @Test
+    fun `sanitizeMessage scrubs paths with spaces, punctuation-preceded paths, quoted credentials, hosts, IPs, ws and scheme-relative URLs`() {
+        val pathWithSpaces = "/storage/emulated/0/Books/My Secret Manga/chapter 01.cbz: open failed"
+        val cleanedSpacePath = CrashReportSanitizer.sanitizeMessage(pathWithSpaces)
+        assertFalse(cleanedSpacePath.contains("Secret Manga"))
+        assertFalse(cleanedSpacePath.contains("chapter 01.cbz"))
+        assertTrue(cleanedSpacePath.contains("<path>"))
+
+        val punctuatedPath = "error:/storage/emulated/0/Private Title/vol 2.cbz"
+        val cleanedPunct = CrashReportSanitizer.sanitizeMessage(punctuatedPath)
+        assertFalse(cleanedPunct.contains("Private Title"))
+        assertFalse(cleanedPunct.contains("vol 2.cbz"))
+        assertTrue(cleanedPunct.contains("<path>"))
+
+        val quotedJson = """{"api_key": "sk-secret value 123", "token": "abc def", "password": "hunter 2"}"""
+        val cleanedJson = CrashReportSanitizer.sanitizeMessage(quotedJson)
+        assertFalse(cleanedJson.contains("sk-secret"))
+        assertFalse(cleanedJson.contains("abc def"))
+        assertFalse(cleanedJson.contains("hunter 2"))
+        assertTrue(cleanedJson.contains("<redacted>"))
+
+        val network = """Unable to resolve host "cdn.example.org": no address; peer 192.168.1.42:8080 ws://ws.example.org/stream //cdn.hidden.org/img.png"""
+        val cleanedNet = CrashReportSanitizer.sanitizeMessage(network)
+        assertFalse(cleanedNet.contains("cdn.example.org"))
+        assertFalse(cleanedNet.contains("192.168.1.42"))
+        assertFalse(cleanedNet.contains("ws.example.org"))
+        assertFalse(cleanedNet.contains("cdn.hidden.org"))
+        assertTrue(cleanedNet.contains("<host>"))
+        assertTrue(cleanedNet.contains("<ip>"))
+        assertTrue(cleanedNet.contains("<url>"))
+    }
+
+    @Test
+    fun `sanitizeThrowable discards free-text prose so titles never leak in fatal or non-fatal reports`() {
+        val titleError = IllegalStateException("Failed opening Secret Book, Chapter 7")
+        val sanitized = CrashReportSanitizer.sanitizeThrowable(titleError)
+
+        assertEquals("java.lang.IllegalStateException", sanitized.originalClassName)
+        assertEquals("java.lang.IllegalStateException", sanitized.message)
+        assertFalse(sanitized.message.orEmpty().contains("Secret Book"))
+        assertFalse(sanitized.message.orEmpty().contains("Chapter 7"))
+    }
 }

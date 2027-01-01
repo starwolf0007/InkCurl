@@ -106,6 +106,11 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     override fun onCreate() {
         super<Application>.onCreate()
 
+        // Crash recovery (Anchor 1) installs first so fatal sanitization wraps Crashlytics
+        // before any fallible startup work (preload threads, graph init, syncPolicy) and
+        // GlobalExceptionHandler chains onto it: crash → CrashActivity → flush → sanitized downstream.
+        eu.kanade.tachiyomi.crash.recovery.InkCurlCrashHandler.install(applicationContext)
+
         // Must run before the graph is built, since injecting dependencies initializes WebView and the
         // suffix can't be set once a provider exists in the process. Secondary processes die otherwise.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -125,10 +130,6 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         eu.kanade.tachiyomi.crash.CrashReportingBridge.syncPolicy(
             basePreferences = basePreferences,
         )
-
-        // Crash recovery (Anchor 1) installs first so GlobalExceptionHandler
-        // chains onto it: crash → CrashActivity launch → report flush → platform default.
-        eu.kanade.tachiyomi.crash.recovery.InkCurlCrashHandler.install(applicationContext)
 
         GlobalExceptionHandler.initialize(applicationContext, CrashActivity::class.java)
 

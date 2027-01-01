@@ -172,7 +172,7 @@ object CrashReportingBridge {
     ): Boolean {
         if (!available || !collectionActive.get()) return false
         val sanitizedThrowable = CrashReportSanitizer.sanitizeThrowable(throwable)
-        val sanitizedBreadcrumb = CrashReportSanitizer.sanitizeMessage(breadcrumb)
+        val sanitizedBreadcrumb = CrashReportSanitizer.sanitizeOutboundMessage(breadcrumb)
         return runCatching {
             if (sanitizedBreadcrumb.isNotEmpty()) {
                 backend.log(sanitizedBreadcrumb)
@@ -214,6 +214,22 @@ object CrashReportingBridge {
             )
         }
 
+        // Before enabling collection, keep collection disabled and purge any previously stored
+        // unsent reports (e.g. from pre-handler startup or disabled sessions). Fail closed if purge fails.
+        collectionActive.set(false)
+        val prePurgeOk = runCatching {
+            backend.setCollectionEnabled(false)
+            backend.deleteUnsentReports()
+            true
+        }.getOrDefault(false)
+        if (!prePurgeOk) {
+            return CrashReportingPolicyResult(
+                active = false,
+                purgedUnsentReports = false,
+                backendApplied = false,
+            )
+        }
+
         val enableOk = runCatching {
             backend.setCollectionEnabled(true)
             true
@@ -221,7 +237,7 @@ object CrashReportingBridge {
         collectionActive.set(enableOk)
         return CrashReportingPolicyResult(
             active = enableOk,
-            purgedUnsentReports = false,
+            purgedUnsentReports = true,
             backendApplied = enableOk,
         )
     }
