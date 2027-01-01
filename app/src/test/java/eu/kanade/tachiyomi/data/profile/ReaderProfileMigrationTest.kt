@@ -1,16 +1,23 @@
 package eu.kanade.tachiyomi.data.profile
 
 import android.util.AtomicFile
+import eu.kanade.presentation.more.stats.StatsScreenState
 import eu.kanade.tachiyomi.data.sync.InMemoryPreferenceStore
+import eu.kanade.tachiyomi.ui.stats.StatsViewModel
 import io.kotest.matchers.shouldBe
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import tachiyomi.domain.family.FamilyModePreferences
+import tachiyomi.domain.manga.interactor.GetLibraryManga
 import java.io.File
 import java.io.IOException
 
@@ -124,6 +131,45 @@ class ReaderProfileMigrationTest {
         baseFile.exists() shouldBe false
         prefs.enabled.set(true)
         prefs.isEffectiveForProfile(store.activeProfileIdFlow.value) shouldBe true
+    }
+
+    @Test
+    fun `stats with disabled gate and unrelated missing identity shows recoverable state`(): Unit = runBlocking {
+        prefs.enabled.set(false)
+        prefs.gatedProfileIds.set(setOf("child"))
+        val store = store()
+        assertStatsProfileUnavailable(store)
+        baseFile.exists() shouldBe false
+        prefs.gatedProfileIds.get() shouldBe setOf("child")
+        prefs.enabled.set(true)
+        prefs.isEffectiveForProfile(store.activeProfileIdFlow.value) shouldBe true
+    }
+
+    @Test
+    fun `stats with failed migration write shows recoverable state`(): Unit = runBlocking {
+        val store = store(failMigration = true)
+        assertStatsProfileUnavailable(store)
+        baseFile.exists() shouldBe false
+        store.activeProfileIdFlow.value shouldBe FamilyModePreferences.UNRESOLVED_PROFILE_ID
+    }
+
+    private suspend fun assertStatsProfileUnavailable(store: ReaderProfileStore) {
+        val library = mockk<GetLibraryManga>()
+        val viewModel = StatsViewModel(
+            downloadManager = mockk(),
+            getLibraryManga = library,
+            getTotalReadDuration = mockk(),
+            getHistory = mockk(),
+            getTracks = mockk(),
+            preferences = mockk(),
+            trackerManager = mockk(),
+            familyModeGate = mockk(),
+            profileStore = store,
+        )
+        withTimeout(5_000) {
+            viewModel.state.first { it != StatsScreenState.Loading }
+        } shouldBe StatsScreenState.ProfileUnavailable
+        coVerify(exactly = 0) { library.await() }
     }
 
     private fun store(failMigration: Boolean = false): ReaderProfileStore {
