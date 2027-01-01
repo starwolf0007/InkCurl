@@ -23,6 +23,7 @@ import eu.kanade.tachiyomi.data.profile.ReaderProfileStore
 import eu.kanade.tachiyomi.data.profile.readerProfileExtendedStats
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.source.model.SManga
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,6 +65,16 @@ class StatsViewModel internal constructor(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
+            // An unresolved local identity must not create a fabricated profile
+            // or publish a shareable summary. Leave the gate/store untouched.
+            val profile = try {
+                profileStore.read()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                state.update { StatsScreenState.ProfileUnavailable }
+                return@launch
+            }
             // Family Mode: stats count only eligible titles.
             val libraryManga = getLibraryManga.await()
                 .filter { familyModeGate.isVisible(it.manga) }
@@ -103,7 +114,6 @@ class StatsViewModel internal constructor(
                 trackerCount = loggedInTrackers.size,
             )
 
-            val profile = profileStore.read()
             val readEpochDays = distinctLibraryManga
                 .flatMap { manga -> runCatching { getHistory.await(manga.id) }.getOrDefault(emptyList()) }
                 .mapNotNull { it.readAt?.time?.takeIf { at -> at > 0L }?.div(MILLIS_PER_DAY) }

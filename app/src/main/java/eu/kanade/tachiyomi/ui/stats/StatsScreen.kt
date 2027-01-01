@@ -1,11 +1,13 @@
 package eu.kanade.tachiyomi.ui.stats
 
 import android.content.Intent
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
@@ -20,6 +22,7 @@ import tachiyomi.i18n.*
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.screens.LoadingScreen
 
 class StatsScreen : Screen() {
@@ -69,16 +72,18 @@ class StatsScreen : Screen() {
                 )
             },
         ) { paddingValues ->
-            if (state is StatsScreenState.Loading) {
-                LoadingScreen()
-                return@Scaffold
+            when (val current = state) {
+                StatsScreenState.Loading -> LoadingScreen()
+                StatsScreenState.ProfileUnavailable -> EmptyScreen(
+                    stringRes = MR.strings.reader_profile_load_failed,
+                    modifier = Modifier.padding(paddingValues),
+                )
+                is StatsScreenState.Success -> StatsScreenContent(
+                    state = current,
+                    paddingValues = paddingValues,
+                    onDismissUnlock = viewModel::dismissUnlockToast,
+                )
             }
-
-            StatsScreenContent(
-                state = state as StatsScreenState.Success,
-                paddingValues = paddingValues,
-                onDismissUnlock = viewModel::dismissUnlockToast,
-            )
         }
     }
 }

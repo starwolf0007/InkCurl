@@ -38,6 +38,9 @@ sealed interface StatsScreenState {
     data object Loading : StatsScreenState
 
     @Immutable
+    data object ProfileUnavailable : StatsScreenState
+
+    @Immutable
     data class Success(
         val overview: StatsData.Overview,
         val titles: StatsData.Titles,
