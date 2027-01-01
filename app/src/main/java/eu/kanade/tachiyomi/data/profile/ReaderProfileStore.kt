@@ -19,9 +19,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import tachiyomi.core.common.preference.getAndSet
+import tachiyomi.domain.family.FamilyModePreferences
 import java.io.File
 import java.io.FileNotFoundException
-import tachiyomi.domain.family.FamilyModePreferences
 import java.util.UUID
 
 /**
@@ -43,6 +44,7 @@ class ReaderProfileStore internal constructor(
         avatarsDir = File(context.noBackupFilesDir, "profile_avatars"),
         familyPreferences = familyPreferences,
     )
+
     private val mutex = Mutex()
 
     private val _activeProfileIdFlow = MutableStateFlow(readInitialActiveProfileId())
@@ -67,6 +69,22 @@ class ReaderProfileStore internal constructor(
             val snapshot = readSnapshotLocked()
             _activeProfileIdFlow.value = snapshot.activeProfileId
             snapshot
+        }
+    }
+
+    /**
+     * Called by the parent-authorized Family Mode editor. Resolve and persist
+     * the identity first, then publish the selected profile gate under the same
+     * lock. A failed profile write must not leave a new gate pointing at an
+     * unpersisted identity.
+     */
+    suspend fun setProfileGated(profileId: String, gated: Boolean) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = readSnapshotLocked()
+            require(current.profiles.any { it.id == profileId }) { "Unknown profile id: $profileId" }
+            familyPreferences.gatedProfileIds.getAndSet { ids ->
+                if (gated) ids + profileId else ids - profileId
+            }
         }
     }
 
@@ -196,7 +214,14 @@ class ReaderProfileStore internal constructor(
     }
 
     private fun readSnapshotLocked(): ReaderProfilesSnapshot = try {
-        decodeSnapshot().also { _activeProfileIdFlow.value = it.activeProfileId }
+        val document = readDocument()
+        val snapshot = decodeSnapshot(document, migrateMatchingGate = true)
+        // Persist the canonical multi-profile shape even for a read. In
+        // particular the editor's first read must durably migrate v1 (or a
+        // genuinely new file) before a parent can choose specific profile IDs.
+        if ("profiles" !in document) writeSnapshotLocked(snapshot)
+        _activeProfileIdFlow.value = snapshot.activeProfileId
+        snapshot
     } catch (e: Exception) {
         // Retain an unresolved identity on later failures too. Never turn
         // a corrupt profile document into an unrestricted default session.
@@ -204,14 +229,23 @@ class ReaderProfileStore internal constructor(
         throw e
     }
 
-    private fun decodeSnapshot(): ReaderProfilesSnapshot {
-        val doc = readDocument()
-        // A legacy or missing document cannot establish which profile was
-        // active once specific profiles have been gated.
-        require("profiles" in doc || !familyPreferences.enabled.get() || familyPreferences.gatedProfileIds.get().isEmpty()) {
-            "Profile identity is unavailable"
-        }
+    private fun decodeSnapshot(
+        doc: JsonObject = readDocument(),
+        migrateMatchingGate: Boolean = false,
+    ): ReaderProfilesSnapshot {
         val activeId = validatedActiveProfileId(doc)
+        val gatedIds = familyPreferences.gatedProfileIds.get()
+        // A legacy or missing document cannot establish which profile was
+        // active after profile-specific gating. Recover the v1.8.48 lockout
+        // only if the single recoverable ID is itself the sole gated ID.
+        // The identity is still gated and nothing can become unrestricted.
+        // A cold synchronous read remains unresolved until migration commits.
+        // Do not persist an unrelated fallback while the gate is disabled:
+        // a later re-enable could otherwise trust the wrong active identity.
+        require(
+            "profiles" in doc || gatedIds.isEmpty() ||
+                (migrateMatchingGate && gatedIds == setOf(activeId)),
+        ) { "Profile identity is unavailable" }
         if ("profiles" in doc) {
             val parsed = (doc.getValue("profiles") as JsonArray).map { (it as JsonObject).toProfile() }
             return ReaderProfilesSnapshot(activeProfileId = activeId, profiles = parsed)

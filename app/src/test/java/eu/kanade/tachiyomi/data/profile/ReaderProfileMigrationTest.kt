@@ -94,12 +94,47 @@ class ReaderProfileMigrationTest {
         baseFile.readText() shouldBe original
     }
 
-    private fun store(): ReaderProfileStore {
+    @Test
+    fun `editor gate mutation commits identity even without a previous read`() = runTest {
+        prefs.enabled.set(true)
+        val store = store()
+        val defaultId = ReaderProfile.DEFAULT_PROFILE_ID
+        store.setProfileGated(defaultId, true)
+        prefs.gatedProfileIds.get() shouldBe setOf(defaultId)
+        baseFile.exists() shouldBe true
+        store().readAll().activeProfileId shouldBe defaultId
+        prefs.isEffectiveForProfile(defaultId) shouldBe true
+    }
+
+    @Test
+    fun `failed migration cannot publish gated IDs`() = runTest {
+        prefs.enabled.set(true)
+        val store = store(failMigration = true)
+        runCatching { store.setProfileGated(ReaderProfile.DEFAULT_PROFILE_ID, true) }.isFailure shouldBe true
+        prefs.gatedProfileIds.get() shouldBe emptySet<String>()
+        store.activeProfileIdFlow.value shouldBe FamilyModePreferences.UNRESOLVED_PROFILE_ID
+        baseFile.exists() shouldBe false
+    }
+
+    @Test
+    fun `disabled gate with unrelated missing identity cannot become ungated on re-enable`() = runTest {
+        prefs.gatedProfileIds.set(setOf("child"))
+        val store = store()
+        runCatching { store.readAll() }.isFailure shouldBe true
+        baseFile.exists() shouldBe false
+        prefs.enabled.set(true)
+        prefs.isEffectiveForProfile(store.activeProfileIdFlow.value) shouldBe true
+    }
+
+    private fun store(failMigration: Boolean = false): ReaderProfileStore {
         val staged = File(directory, "profile.staged")
         val file = mockk<AtomicFile> {
             every { baseFile } returns this@ReaderProfileMigrationTest.baseFile
             every { readFully() } answers { this@ReaderProfileMigrationTest.baseFile.readBytes() }
-            every { startWrite() } answers { staged.outputStream() }
+            every { startWrite() } answers {
+                if (failMigration) throw IOException("migration failed")
+                staged.outputStream()
+            }
             every { finishWrite(any()) } answers {
                 firstArg<java.io.FileOutputStream>().close()
                 if (!staged.renameTo(this@ReaderProfileMigrationTest.baseFile)) throw IOException("commit failed")

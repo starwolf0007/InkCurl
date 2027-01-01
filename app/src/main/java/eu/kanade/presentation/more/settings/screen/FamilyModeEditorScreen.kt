@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +30,9 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.profile.ReaderProfile
+import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Close
@@ -49,8 +53,8 @@ import tachiyomi.source.local.isLocal
  * words.
  *
  * Adult- and unknown-classified sources are shown for review but their
- * switches are disabled — they can never be approved. Everything here writes
- * straight to [tachiyomi.domain.family.FamilyModePreferences], which backup
+ * switches are disabled — they can never be approved. Profile selection is
+ * persisted by the profile store before writing Family Mode preferences, which backup
  * restore can never overwrite.
  */
 object FamilyModeEditorScreen : Screen() {
@@ -62,6 +66,7 @@ object FamilyModeEditorScreen : Screen() {
         val appGraph = remember { context.appGraph }
         val gate = remember { appGraph.familyModeGate }
         val preferences = gate.preferences
+        val scope = rememberCoroutineScope()
 
         val snapshot by gate.snapshot.collectAsStateWithLifecycle()
         val extensions by appGraph.extensionManager.loadedExtensionsFlow
@@ -71,7 +76,14 @@ object FamilyModeEditorScreen : Screen() {
         var localTitles by remember { mutableStateOf<List<Manga>>(emptyList()) }
         var networkTitles by remember { mutableStateOf<List<Manga>>(emptyList()) }
         LaunchedEffect(Unit) {
-            profiles = runCatching { appGraph.readerProfileStore.readAll().profiles }.getOrDefault(emptyList())
+            profiles = try {
+                appGraph.readerProfileStore.readAll().profiles
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                context.toast(MR.strings.reader_profile_load_failed)
+                emptyList()
+            }
             val favorites = appGraph.getFavorites.await().sortedBy { it.title.lowercase() }
             localTitles = favorites.filter { it.isLocal() }
             networkTitles = favorites.filterNot { it.isLocal() }
@@ -120,8 +132,14 @@ object FamilyModeEditorScreen : Screen() {
                                 Switch(
                                     checked = profile.id in gatedProfileIds,
                                     onCheckedChange = { checked ->
-                                        preferences.gatedProfileIds.getAndSet { current ->
-                                            if (checked) current + profile.id else current - profile.id
+                                        scope.launch {
+                                            try {
+                                                appGraph.readerProfileStore.setProfileGated(profile.id, checked)
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Exception) {
+                                                context.toast(MR.strings.reader_profile_save_failed)
+                                            }
                                         }
                                     },
                                 )
