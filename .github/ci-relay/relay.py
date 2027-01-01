@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 
@@ -54,6 +54,10 @@ LABEL_ACKED = "ci-relay:acked"
 LABEL_UNACKED = "ci-relay:unacked"
 STAGE_CI = "ci"
 POLICY_VERSION = "v4"
+# Agent display names, not GitHub logins, email addresses, or wake handles.
+# Explicitly exclude the independent reviewer (Codex).
+FAILURE_OWNERS = frozenset({"Lemmy", "Eden", "Antigravity", "Cursor", "Gemini", "Claude", "Grok"})
+FAILURE_OWNER_KEY = re.compile(r"^failure_owner_pr_([1-9][0-9]{0,9})$")
 MAX_REVISION_BYTES = 128
 MAX_ARTIFACT_BYTES = 20 * 1024 * 1024
 
@@ -73,6 +77,8 @@ class Mapping:
     grace_minutes: int = 45
     ack_window_hours: int = 12
     policy_version: str = POLICY_VERSION
+    # Number -> assigned agent; None signals an ambiguous or invalid entry.
+    failure_owners: dict[int, str | None] = field(default_factory=dict)
 
 
 @dataclass
@@ -149,6 +155,16 @@ def parse_mapping(text: str) -> Mapping:
         key, value = line.split(":", 1)
         key = key.strip()
         value = value.strip()
+        owner_key = FAILURE_OWNER_KEY.fullmatch(key)
+        if owner_key:
+            number = int(owner_key.group(1))
+            # A duplicate, including an empty or contradictory assignment, is
+            # ambiguous. Never select the last writer or an arbitrary address.
+            if number in mapping.failure_owners or value not in FAILURE_OWNERS:
+                mapping.failure_owners[number] = None
+            else:
+                mapping.failure_owners[number] = value
+            continue
         if not value:
             continue
         if key in {
@@ -231,9 +247,19 @@ def authenticated_login_for(reviewer: str | None, mapping: Mapping) -> str | Non
     return configured
 
 
+def failure_owner_for(pr: dict[str, Any], mapping: Mapping) -> str | None:
+    # Only the reviewed default-branch mapping is trusted. The PR body,
+    # branches, author and assignees may all be shared or attacker-controlled.
+    number = pr.get("number")
+    if type(number) is not int:
+        return None
+    owner = mapping.failure_owners.get(number)
+    return owner if owner in FAILURE_OWNERS else None
+
+
 def recipient_for(status: str, pr: dict[str, Any], mapping: Mapping) -> str:
     if status == "FAILED":
-        return pr_author(pr) or mapping.coordinator
+        return failure_owner_for(pr, mapping) or mapping.coordinator
     if status in {"MISSING", "UNKNOWN", "BLOCKED"}:
         return mapping.coordinator
     reviewer = resolve_independent_reviewer(pr, mapping)
@@ -481,9 +507,12 @@ def classify_status(
 
 def next_gate(status: str, pickup: str, recipient: str, coordinator: str) -> str:
     if status == "FAILED":
-        return (
-            f"This head is not verified. Implementer {mention(recipient)} should fix and push a new head."
-        )
+        if recipient == coordinator:
+            return (
+                f"This head is not verified. Coordinator {coordinator} should resolve the missing "
+                "or ambiguous implementer assignment before routing the failure."
+            )
+        return f"This head is not verified. Implementer {recipient} should fix and push a new head."
     if status == "MISSING":
         return (
             f"This head has no Unit Tests run. Missing check is not a pass. "
@@ -549,11 +578,15 @@ def render_notice(
         "unverifiable": "Pickup is UNVERIFIABLE. A mention or shared-account comment is not receipt.",
     }[pickup]
     wake = ""
-    if mapping.wake_handle and reviewer == mapping.independent_reviewer:
+    if status == "FAILED":
+        wake = "- Wake: BLOCKED. Failure routing identifies an agent or coordinator; automated delivery is not verified."
+    elif mapping.wake_handle and reviewer == mapping.independent_reviewer:
         wake = (
             f"- Wake: BLOCKED. Handle `{mapping.wake_handle}` is not an authenticated route. "
             "A mention is not proof of receipt; pickup requires the authenticated login above."
         )
+    route = recipient if status == "FAILED" else mention(recipient, mapping)
+    pickup_login = "not requested until PASSED" if status == "FAILED" else auth_login or "UNVERIFIABLE"
     lines = [
         marker(pr_number, sha, reviewer, STAGE_CI, status=status, generation=generation),
         f"**CI relay** for {pr.get('html_url')}",
@@ -561,9 +594,9 @@ def render_notice(
         f"- PR head SHA: `{sha}`",
         f"- Base SHA: `{base_sha}`",
         f"- Status: **{status}**",
-        f"- Route: {mention(recipient, mapping)}",
+        f"- Route: {route}",
         f"- Independent reviewer login: `{reviewer or 'none'}`",
-        f"- Authenticated pickup login: `{auth_login or 'UNVERIFIABLE'}`",
+        f"- Authenticated pickup login: `{pickup_login}`",
         f"- Generation: `{generation.key}` nonce=`{generation.nonce}` started=`{generation.started}`",
         f"- Pickup: {pickup_line}",
         f"- Next gate: {next_gate(status, pickup, recipient, mapping.coordinator)}",
@@ -575,7 +608,9 @@ def render_notice(
             f"Ack with a PR comment exactly like `ack {sha[:7]} {generation.nonce}`, or an authenticated review "
             f"from `{auth_login}` on this exact head after the generation start. "
             "A stale SHA, earlier generation, nonce-less ack, SHA mention, or shared-account comment is ignored."
-            if auth_login
+            if auth_login and status != "FAILED"
+            else "No reviewer acknowledgment requested until CI passes."
+            if status == "FAILED"
             else "No authenticated pickup route is available for this notice."
         ),
     ]

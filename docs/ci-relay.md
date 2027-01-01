@@ -35,7 +35,7 @@ One recipient per notice:
 
 | Status | Route |
 | --- | --- |
-| `FAILED` | PR author / implementer |
+| `FAILED` | Explicitly mapped agent owner; otherwise coordinator |
 | `MISSING`, `UNKNOWN`, or `BLOCKED` | Coordinator (`Remy` in the mapping file) |
 | `PASSED` | Independent reviewer |
 
@@ -44,6 +44,8 @@ Independent reviewer selection uses only the explicitly configured verified logi
 There is no fallback to the owner account. If the independent reviewer is the PR author, or the mapped reviewer has no verified authenticated login, the notice status is `BLOCKED` and pickup is `UNVERIFIABLE`. The notice does not automatically mention an unverified user.
 
 Assignees are ignored. Email aliases are not used.
+
+For FAILED notices, Remy records the explicitly assigned implementer in the reviewed default-branch mapping using `failure_owner_pr_<number>: <agent name>`. Supported display names are Lemmy, Eden, Antigravity, Cursor, Gemini, Claude, and Grok. For example, the historical failure pilot #157 belongs to Eden, not the shared GitHub author. Each PR number must have at most one entry; an absent, duplicate, empty or invalid assignment routes to Remy, who resolves ownership. PR bodies, branches, assignees and shared logins do not establish agent ownership. Never use the independent reviewer as a failure owner. A mapping entry alone neither opts in a PR nor authorizes messaging. Failure notices contain a plain-text agent name and explicitly mark automated delivery BLOCKED until a separate addressed route and receipt have been verified. Reviewer pickup is still not requested before PASSED. Update an assignment through a reviewed PR; no change to Cursor's app permissions is required for this routing behavior.
 
 ### Authenticated Codex route
 
