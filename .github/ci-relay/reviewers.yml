@@ -25,3 +25,12 @@ authenticated_ack_login: chatgpt-codex-connector[bot]
 wake_handle: codex
 # Coordinator is named in MISSING/UNKNOWN notices. No GitHub wake is claimed.
 coordinator: Remy
+
+# Failure routing is separate from independent-reviewer login. The coordinator
+# records a reviewed assignment keyed by PR number, not the shared GitHub login.
+# Missing/duplicate/invalid assignments fall back to Remy. Agent names are plain
+# text, not GitHub mentions, and this config does not itself create a wake.
+# Historical pilot #157 was implemented by Eden; #159 is Lemmy's migration PR.
+# Neither entry opts a PR in or enables publishing on a closed PR.
+failure_owner_pr_157: Eden
+failure_owner_pr_159: Lemmy

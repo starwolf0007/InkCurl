@@ -183,8 +183,34 @@ authenticated_ack_login: starwolf0007
             "starwolf0007",
         )
 
-    def test_failed_routes_to_author(self) -> None:
-        self.assertEqual(relay.recipient_for("FAILED", pr(), MAPPING), "cursor[bot]")
+    def test_failed_routes_to_mapped_owner_not_shared_author(self) -> None:
+        mapping = relay.parse_mapping("failure_owner_pr_155: Eden\nfailure_owner_pr_156: Lemmy")
+        self.assertEqual(relay.recipient_for("FAILED", pr(number=155, author="starwolf0007"), mapping), "Eden")
+        self.assertEqual(relay.recipient_for("FAILED", pr(number=156, author="starwolf0007"), mapping), "Lemmy")
+        self.assertEqual(relay.recipient_for("PASSED", pr(number=155), mapping), "chatgpt-codex-connector[bot]")
+
+    def test_unmapped_and_untrusted_pr_fields_fall_back_to_coordinator(self) -> None:
+        candidate = pr(author="starwolf0007", assignees=["Eden"], reviewers=["Lemmy"])
+        candidate["body"] = "failure_owner_pr_155: Eden"
+        candidate["head"]["ref"] = "eden/fix"
+        self.assertEqual(relay.recipient_for("FAILED", candidate, MAPPING), "Remy")
+
+    def test_invalid_and_duplicate_assignments_fall_back_to_coordinator(self) -> None:
+        for config in (
+            "failure_owner_pr_155: starwolf0007",
+            "failure_owner_pr_155: @Eden",
+            "failure_owner_pr_155: SomeoneElse",
+            "failure_owner_pr_155: Codex",
+            "failure_owner_pr_155: Eden\nfailure_owner_pr_155: Lemmy",
+            "failure_owner_pr_155: Eden\nfailure_owner_pr_155:",
+        ):
+            with self.subTest(config=config):
+                self.assertEqual(relay.recipient_for("FAILED", pr(), relay.parse_mapping(config)), "Remy")
+
+    def test_exact_pr_number_mapping_only(self) -> None:
+        mapping = relay.parse_mapping("failure_owner_pr_155: Eden")
+        self.assertEqual(relay.recipient_for("FAILED", pr(number=155), mapping), "Eden")
+        self.assertEqual(relay.recipient_for("FAILED", pr(number=1550), mapping), "Remy")
 
     def test_missing_routes_to_coordinator(self) -> None:
         self.assertEqual(relay.recipient_for("MISSING", pr(), MAPPING), "Remy")
@@ -518,10 +544,14 @@ authenticated_ack_login: octocat
             },
         ]
         self.assertEqual(self.pickup(comments, notice=notice, status="FAILED"), "n/a")
-        gate = relay.next_gate("FAILED", "acked", "cursor[bot]", "Remy")
+        gate = relay.next_gate("FAILED", "acked", "Eden", "Remy")
         self.assertIn("verified", gate.lower())
         self.assertIn("fix and push", gate.lower())
         self.assertNotIn("review can proceed", gate.lower())
+        self.assertNotIn("@Eden", gate)
+        fallback = relay.next_gate("FAILED", "n/a", "Remy", "Remy")
+        self.assertIn("Coordinator Remy", fallback)
+        self.assertNotIn("Implementer Remy", fallback)
 
     def test_unacked_after_window_uses_generation_start(self) -> None:
         notice = bot_notice(created="2026-12-31T06:00:00Z", started="2026-12-31T07:00:00Z")
@@ -695,6 +725,41 @@ class FakeGitHub:
 
 
 class PublishTests(unittest.TestCase):
+    def test_failed_notice_routes_to_mapped_owner_and_updates_same_comment(self) -> None:
+        gh = FakeGitHub()
+        gh.pr = pr(author="starwolf0007")
+        gh.runs = relay.RunLookup(ok=True, runs=[run(conclusion="failure")])
+        first_mapping = relay.parse_mapping("failure_owner_pr_155: Eden")
+        built = relay.build_notice_for_pr(gh, gh.pr, first_mapping, now=NOW)
+        self.assertEqual(built.status, "FAILED")
+        self.assertEqual(built.recipient, "Eden")
+        self.assertIn("Route: Eden", built.body)
+        self.assertIn("Wake: BLOCKED", built.body)
+        self.assertNotIn("@Eden", built.body)
+        self.assertNotIn("starwolf0007 should fix", built.body)
+        self.assertNotIn("Ack with a PR comment exactly", built.body)
+        self.assertIn("Authenticated pickup login: `not requested until PASSED`", built.body)
+        self.assertIn("action=create", relay.apply_notice(gh, gh.pr, built, first_mapping, dry_run=False))
+        self.assertEqual(len(gh.comments), 1)
+        second_mapping = relay.parse_mapping("failure_owner_pr_155: Lemmy")
+        updated = relay.build_notice_for_pr(gh, gh.pr, second_mapping, now=NOW)
+        self.assertEqual(updated.recipient, "Lemmy")
+        self.assertEqual(built.generation.nonce, updated.generation.nonce)
+        self.assertIn("action=update", relay.apply_notice(gh, gh.pr, updated, second_mapping, dry_run=False))
+        self.assertEqual(len(gh.comments), 1)
+        self.assertIn("Route: Lemmy", gh.comments[0]["body"])
+        self.assertNotIn("ci-relay:acked", gh.labels)
+
+    def test_unmapped_failure_names_coordinator_not_implementer(self) -> None:
+        gh = FakeGitHub()
+        gh.pr = pr(author="starwolf0007")
+        gh.runs = relay.RunLookup(ok=True, runs=[run(conclusion="failure")])
+        built = relay.build_notice_for_pr(gh, gh.pr, MAPPING, now=NOW)
+        self.assertEqual(built.recipient, "Remy")
+        self.assertIn("Coordinator Remy", built.body)
+        self.assertNotIn("Implementer Remy", built.body)
+        self.assertNotIn("@starwolf0007", built.body)
+
     def test_duplicate_bot_markers_are_reconciled(self) -> None:
         gh = FakeGitHub()
         first = bot_notice()
