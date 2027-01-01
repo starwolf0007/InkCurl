@@ -31,14 +31,18 @@ import java.util.UUID
  * avatars stay strictly on-device and never leak into cloud backups or Drive sync.
  * Fully backward-compatible with legacy single-profile `reader_profile_v1.json`.
  */
-@Inject
 @SingleIn(AppScope::class)
-class ReaderProfileStore(
-    context: Context,
+class ReaderProfileStore internal constructor(
+    private val file: AtomicFile,
+    private val avatarsDir: File,
     private val familyPreferences: FamilyModePreferences,
 ) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "reader_profile_v1.json"))
-    private val avatarsDir = File(context.noBackupFilesDir, "profile_avatars")
+    @Inject
+    constructor(context: Context, familyPreferences: FamilyModePreferences) : this(
+        file = AtomicFile(File(context.noBackupFilesDir, "reader_profile_v1.json")),
+        avatarsDir = File(context.noBackupFilesDir, "profile_avatars"),
+        familyPreferences = familyPreferences,
+    )
     private val mutex = Mutex()
 
     private val _activeProfileIdFlow = MutableStateFlow(readInitialActiveProfileId())
