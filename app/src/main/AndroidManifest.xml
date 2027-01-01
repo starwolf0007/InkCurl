@@ -49,6 +49,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Tachiyomi">
 
+        <!-- Keep auto-collection off until App.onCreate applies the user's crash reporting preference (default ON, immediate OFF) -->
+        <meta-data
+            android:name="firebase_crashlytics_collection_enabled"
+            android:value="false" />
+
         <activity
             android:name=".ui.main.MainActivity"
             android:exported="true"

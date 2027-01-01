@@ -8,6 +8,8 @@ name: Release InkCurl
 #   KEY_STORE_PASSWORD  the keystore's password
 #   ALIAS               the key's alias
 #   KEY_PASSWORD        the key's password
+# Crash reporting also requires the GOOGLE_SERVICES_JSON repository secret:
+#   GOOGLE_SERVICES_JSON  Firebase google-services.json for app.foldchiyomi.foss.dev
 on:
   push:
     tags:
@@ -70,6 +72,33 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
 
+      - name: Add Firebase crash reporting configuration
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
+          if not raw.strip():
+              print("::error::GOOGLE_SERVICES_JSON is not set. Crash reporting requires Firebase configuration for app.foldchiyomi.foss.dev.")
+              sys.exit(1)
+          try:
+              config = json.loads(raw)
+              packages = [
+                  client.get("client_info", {}).get("android_client_info", {}).get("package_name")
+                  for client in config.get("client", [])
+              ]
+          except (ValueError, AttributeError, TypeError):
+              print("::error::GOOGLE_SERVICES_JSON is not valid Firebase configuration JSON.")
+              sys.exit(1)
+          if "app.foldchiyomi.foss.dev" not in packages:
+              print("::error::GOOGLE_SERVICES_JSON does not contain Android app app.foldchiyomi.foss.dev.")
+              sys.exit(1)
+          Path("app/google-services.json").write_text(raw)
+          PY
+
       - name: Build
         run: |
           chmod +x gradlew
@@ -104,7 +133,7 @@ jobs:
 
             **Which file?** `InkCurl-${{ github.ref_name }}-arm64-v8a.apk` for almost every modern phone. If you're not sure, `InkCurl-${{ github.ref_name }}-universal.apk` works everywhere.
 
-            No analytics, no crash reporting. Built by GitHub Actions from this tag; checksums are in `SHA256SUMS.txt`.
+            No analytics. Sanitized crash reporting is on by default and can be turned off in Settings. Built by GitHub Actions from this tag; checksums are in `SHA256SUMS.txt`.
 
             **Found a bug?** Please [open an issue](https://github.com/starwolf0007/InkCurl/issues/new/choose) rather than a Reddit comment, with your device, the app version and a screenshot. Comments get lost; issues get fixed.
 

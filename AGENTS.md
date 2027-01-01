@@ -25,7 +25,7 @@ This repository (`starwolf0007/InkCurl`) is Bryan Hanbury's personal manga, comi
 ## Hard Product Fences (Never Break)
 1. **Palette & Visuals:** Use InkCurl's existing `MaterialTheme.colorScheme` / archival paper tokens only (warm paper `#FBF7F2`, deep ink `#100F12`, vermilion `#D93A1E`). Never hardcode random hex colors. Never add stacked `Modifier.blur()` (must stay smooth on 6 GB RAM TCL NXTPAPER tablets).
 2. **Covers:** Book, comic, and magazine covers must remain **true-shape and uncropped**, with **zero overlays** on cover art.
-3. **Privacy & Zero Telemetry:** Never add Crashlytics, analytics, tracking SDKs, webhooks, or outbound telemetry.
+3. **Privacy & Cloud Pipelines:** InkCurl is local-first with zero behavioral analytics, ad SDKs, tracking pixels, webhooks, or reading-history telemetry. **Sanitized crash reporting** (Firebase Crashlytics) is **ON by default** in all builds (`foss` and `personal` alike) and in Family Mode, with a user switch in Settings -> Advanced to turn it off immediately. Every crash report (both fatal and non-fatal) must pass through `CrashReportSanitizer` before reaching Crashlytics so reading content, titles, URLs, file paths, emails, and credentials are never sent. Every other cloud feature (Google Drive OAuth for magazines/sync, cloud AI backends) stays independent and explicit opt-in with zero implied cross-consent.
 4. **Sync Safety:** Never change sync payload schemas or `LayoutPreferenceStore` formats during cleanup tasks.
 5. **Dependency Injection:** This repo uses **Metro DI** (`@Inject`, `@SingleIn`, `@ContributesIntoMap`), not Hilt or Koin.
 

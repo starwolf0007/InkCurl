@@ -21,6 +21,19 @@ plugins {
     alias(libs.plugins.apollo)
 }
 
+val hasGoogleServices = file("google-services.json").exists()
+val requestedTasks = gradle.startParameter.taskNames
+val isCrashlyticsBuild = hasGoogleServices && (
+    requestedTasks.isEmpty() ||
+        requestedTasks.any {
+            it.contains("foss", ignoreCase = true) || it.contains("personal", ignoreCase = true)
+        }
+    )
+if (isCrashlyticsBuild) {
+    pluginManager.apply(libs.plugins.google.services.get().pluginId)
+    pluginManager.apply(libs.plugins.firebase.crashlytics.get().pluginId)
+}
+
 val keystorePropertiesFile = layout.settingsDirectory.file("keystore.properties").asFile
 
 android {
@@ -33,6 +46,7 @@ android {
         versionName = "1.8.48"
 
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
+        buildConfigField("boolean", "CRASHLYTICS_AVAILABLE", "false")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -92,6 +106,18 @@ android {
             // which silently removed "Check for updates" from the v1.8.16 local
             // build; pinning it here makes every foss build include it.
             buildConfigField("boolean", "UPDATER_ENABLED", "true")
+            buildConfigField("boolean", "CRASHLYTICS_AVAILABLE", "$isCrashlyticsBuild")
+
+            matchingFallbacks.addAll(commonMatchingFallbacks)
+        }
+        create("personal") {
+            initWith(release)
+
+            // Shares the shipped package ID so updates install cleanly in place on
+            // Bryan's Razr Fold and TCL tablet.
+            applicationIdSuffix = ".foss.dev"
+            buildConfigField("boolean", "UPDATER_ENABLED", "true")
+            buildConfigField("boolean", "CRASHLYTICS_AVAILABLE", "$isCrashlyticsBuild")
 
             matchingFallbacks.addAll(commonMatchingFallbacks)
         }
@@ -331,6 +357,15 @@ dependencies {
 
     // For detecting memory leaks; see https://square.github.io/leakcanary/
     implementation(libs.leakCanary.plumber)
+
+    // Sanitized Crashlytics linked in both `foss` and `personal` builds when app/google-services.json
+    // is supplied at build time (default ON with immediate user opt-out in Settings -> Advanced).
+    if (isCrashlyticsBuild) {
+        "fossImplementation"(platform(libs.firebase.bom))
+        "fossImplementation"(libs.firebase.crashlytics)
+        "personalImplementation"(platform(libs.firebase.bom))
+        "personalImplementation"(libs.firebase.crashlytics)
+    }
 
     testImplementation(libs.kotlinx.coroutines.test)
 }

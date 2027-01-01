@@ -106,6 +106,11 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     override fun onCreate() {
         super<Application>.onCreate()
 
+        // Crash recovery (Anchor 1) installs first so fatal sanitization wraps Crashlytics
+        // before any fallible startup work (preload threads, graph init, syncPolicy) and
+        // GlobalExceptionHandler chains onto it: crash → CrashActivity → flush → sanitized downstream.
+        eu.kanade.tachiyomi.crash.recovery.InkCurlCrashHandler.install(applicationContext)
+
         // Must run before the graph is built, since injecting dependencies initializes WebView and the
         // suffix can't be set once a provider exists in the process. Secondary processes die otherwise.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -122,9 +127,9 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         Injekt = InjektScope(MetroInjektRegistrar(application = this, graphProvider = this))
         graph.inject(this)
 
-        // Crash recovery (Anchor 1) installs first so GlobalExceptionHandler
-        // chains onto it: crash → CrashActivity launch → report flush → platform default.
-        eu.kanade.tachiyomi.crash.recovery.InkCurlCrashHandler.install(applicationContext)
+        eu.kanade.tachiyomi.crash.CrashReportingBridge.syncPolicy(
+            basePreferences = basePreferences,
+        )
 
         GlobalExceptionHandler.initialize(applicationContext, CrashActivity::class.java)
 
@@ -138,6 +143,15 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
 
         val scope = ProcessLifecycleOwner.get().lifecycleScope
+
+        basePreferences.crashReportingEnabled.changes()
+            .onEach { enabled ->
+                eu.kanade.tachiyomi.crash.CrashReportingBridge.syncPolicy(
+                    basePreferences = basePreferences,
+                    userEnabledOverride = enabled,
+                )
+            }
+            .launchIn(scope)
 
         // Show notification to disable Incognito Mode when it's enabled
         basePreferences.incognitoMode.changes()

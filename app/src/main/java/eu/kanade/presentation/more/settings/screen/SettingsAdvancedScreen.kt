@@ -91,6 +91,23 @@ object SettingsAdvancedScreen : SearchableSettings {
                 },
             ),
             Preference.PreferenceItem.SwitchPreference(
+                preference = basePreferences.crashReportingEnabled,
+                title = "Crash reporting",
+                subtitle = if (!eu.kanade.tachiyomi.BuildConfig.CRASHLYTICS_AVAILABLE) {
+                    "Not bundled in this build (built without app/google-services.json)"
+                } else {
+                    "Send sanitized JVM crash reports to help fix stability issues (on by default; native/WebGPU crashes stay local)"
+                },
+                enabled = eu.kanade.tachiyomi.BuildConfig.CRASHLYTICS_AVAILABLE,
+                onValueChanged = { enabled ->
+                    eu.kanade.tachiyomi.crash.CrashReportingBridge.syncPolicy(
+                        basePreferences = basePreferences,
+                        userEnabledOverride = enabled,
+                    )
+                    true
+                },
+            ),
+            Preference.PreferenceItem.SwitchPreference(
                 preference = networkPreferences.verboseLogging,
                 title = stringResource(MR.strings.pref_verbose_logging),
                 subtitle = stringResource(MR.strings.pref_verbose_logging_summary),

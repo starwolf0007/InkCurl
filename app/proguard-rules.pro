@@ -98,3 +98,13 @@
 
 # ONNX Runtime Android (AAR ships no consumer ProGuard rules; JNI invokes Java classes reflectively)
 -keep class ai.onnxruntime.** { *; }
+
+# Firebase Crashlytics (invoked reflectively by CrashReportingBridge)
+-keepclassmembers class com.google.firebase.crashlytics.FirebaseCrashlytics {
+    public static *** getInstance();
+    public void setCrashlyticsCollectionEnabled(boolean);
+    public void deleteUnsentReports();
+    public void setCustomKey(java.lang.String, java.lang.String);
+    public void log(java.lang.String);
+    public void recordException(java.lang.Throwable);
+}

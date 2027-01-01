@@ -19,7 +19,7 @@
 
 InkCurl is a manga and comics reader made for foldable phones and big tablets — the devices where the art finally has room. It opens straight into your library, shows every cover whole and at its real shape, and turns pages with a curl that follows your finger like paper.
 
-This is a personal project, built first for my own devices (a Motorola Razr Fold and TCL NXTPAPER tablets) and shared as-is. No telemetry, no accounts, nothing to sign up for.
+This is a personal project, built first for my own devices (a Motorola Razr Fold and TCL NXTPAPER tablets) and shared as-is. No analytics, no accounts, nothing to sign up for. Sanitized crash reporting is on by default and can be turned off in Settings.
 
 > **New name, same app.** This project was previously my fork of Foldchiyomi, published here as `starwolf0007/Foldchiyomi`. The repo was renamed, not replaced: your installed app, library, and settings carry over, and old links redirect here. See **Built on Foldchiyomi** below — that credit is permanent.
 
@@ -98,7 +98,7 @@ Coming from GarrettKK's Foldchiyomi? That's a different signing key, so Android 
 
 ## Privacy
 
-- **No analytics and no crash reporting.** Mihon's optional Firebase telemetry is not included in any InkCurl build: the telemetry module compiles to a no-op, and the Firebase code is gone from the project.
+- **No analytics. Sanitized crash reporting is on by default.** Builds configured with Firebase Crashlytics send sanitized JVM crash reports by default (with paths, URLs, credentials, hosts/IPs, and free-text messages stripped). You can turn it off anytime in **Settings → Advanced**.
 - **No accounts or servers of our own.** InkCurl doesn't phone home.
 - **Network traffic is only what you ask for.** That means the sources and extension repositories you add, the trackers you log into, the update check, which asks GitHub for this repository's latest release, and, if you turn sync on, the sync file saved to a folder you choose (for example in Google Drive).
 - **Builds are public.** Releases are built by GitHub Actions from this repository's source, and you can read each build's workflow and logs.
