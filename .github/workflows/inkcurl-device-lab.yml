@@ -108,7 +108,14 @@ jobs:
           yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
           "$sdkmanager" "platform-tools" "emulator" "$IMAGE"
           "$ANDROID_HOME/emulator/emulator" -accel-check
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name inkcurl-smoke --package "$IMAGE" --device pixel_6
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name inkcurl-smoke --package "$IMAGE" --device pixel_6 --path "$ANDROID_AVD_HOME/inkcurl-smoke.avd"
+          test -s "$ANDROID_AVD_HOME/inkcurl-smoke.avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-36\n' "$ANDROID_AVD_HOME/inkcurl-smoke.avd" > "$ANDROID_AVD_HOME/inkcurl-smoke.ini"
 
       - name: Boot a clean emulator and collect launch evidence
         run: |
@@ -123,7 +130,7 @@ jobs:
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           export PATH="$ANDROID_HOME/emulator:$PATH"
           adb start-server
-          emulator -list-avds | grep -Fx inkcurl-smoke
+          emulator -list-avds
           emulator -avd inkcurl-smoke -port 5554 \
             -accel on -gpu software -no-window -no-audio \
             -no-snapshot -no-boot-anim -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
