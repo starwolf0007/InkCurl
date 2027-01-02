@@ -120,12 +120,34 @@ jobs:
           test "$(cat commit.txt)" = "$EXPECTED_SHA"
           cp commit.txt SHA256SUMS.txt "$EVIDENCE/"
           # The first run uses no snapshots: no prior accounts or device data.
-          "$ANDROID_HOME/emulator/emulator" -avd inkcurl-smoke -port 5554 \
-            -accel on -gpu swiftshader_indirect -no-window -no-audio \
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export PATH="$ANDROID_HOME/emulator:$PATH"
+          adb start-server
+          emulator -list-avds | grep -Fx inkcurl-smoke
+          emulator -avd inkcurl-smoke -port 5554 \
+            -accel on -gpu software -no-window -no-audio \
             -no-snapshot -no-boot-anim -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
           trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
-          timeout 240 adb wait-for-device
-          timeout 240 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          deadline=$((SECONDS + 360))
+          booted=false
+          while (( SECONDS < deadline )); do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo "::error::Emulator process exited before boot"
+              break
+            fi
+            if [[ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+              booted=true
+              break
+            fi
+            sleep 4
+          done
+          if [[ "$booted" != true ]]; then
+            adb devices
+            grep -Ei 'ERROR|PANIC|FATAL|WARNING|failed|unsupported|cannot' "$RUNNER_TEMP/emulator.log" | grep -Eiv 'token|secret|password|authorization|credential' | tail -25 || true
+            exit 1
+          fi
+          echo 'Android boot completed.'
           adb shell input keyevent 82
           # Disconnected, empty disposable device: no accounts, extensions, backups or cloud AI.
           adb shell svc wifi disable
