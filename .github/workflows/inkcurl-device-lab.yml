@@ -112,6 +112,9 @@ jobs:
 
       - name: Boot a clean emulator and collect launch evidence
         run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          adb version
           cd "$CANDIDATE"
           sha256sum -c SHA256SUMS.txt
           test "$(cat commit.txt)" = "$EXPECTED_SHA"
